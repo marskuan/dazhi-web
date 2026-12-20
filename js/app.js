@@ -66,16 +66,8 @@ async function init() {
     T.__black = G.texSolid(gl, [0, 0, 0, 255]);
     T._DzSkyLocal = G.texFloat(gl, SkyGlow.AZ, SkyGlow.EL, SkyGlow.tex, { repeatU: true });
 
-    status('載入天空…');
-    const [mw, lm0, lm1, up, stars] = await Promise.all([
-        G.loadImage('data/tex/mw_4k.jpg'), G.loadImage('data/tex/T21_lm0.png'), G.loadImage('data/tex/T21_lm1.png'),
-        fetchBytes('data/T21_up.bytes').catch(() => null),
-        fetchBytes('data/DzStars.bytes').catch(() => null),
-    ]);
-    T._DzSkyMW = G.texFromImage(gl, mw, { srgb: true, repeatU: true });
-    T._DzLm0 = G.texFromImage(gl, lm0); T._DzLm1 = G.texFromImage(gl, lm1);
-    if (up) SkyGlow.Load(up);
-    if (stars) st.stars = new Float32Array(stars);
+    // 天空（銀河圖）、街景的光照圖只有街景用得到（共約 11 MB）→ 不在開頭等，走進街景前才載（loadSky）
+    T._DzSkyMW = T._DzLm0 = T._DzLm1 = T.__black;
     U._DzSkyLocalK = 0; U._DzSkyFade = 1; U._DzWalkFade = 1; U._DzCopy = 0; U._DzCopyA = 1; U._DzPanoK = [0, 0, 0, 0];
     bindUI();
     resize(); addEventListener('resize', resize);
@@ -96,16 +88,21 @@ async function startTable(useCam) {
     try {
         if (useCam && !Q.has('rec')) { const a0 = new AR(gl, T); await a0.askOrientation(); ar = a0; }      // iPhone：方向感測器要在按按鈕的當下問
         else if (useCam) ar = new AR(gl, T);
-        const info = await table.load('data/', status);
-        mountTableUI($('tableCtl'), () => { }, { save: !Q.has('shot') && !Q.has('nosave') });
-        if (Q.has('style')) applyStyle(+Q.get('style'));
-        for (const [k, v] of Q) if (k.startsWith('tp.')) tablePrm[k.slice(3)] = +v;
+        // 桌上光點（約 2 MB）和辨識（AI＋辨識資料，約 16 MB）同時下載
+        let arP = null;
         if (ar) {
             ar.onStatus = status;
             if (Q.has('hfov')) ar.hfov = +Q.get('hfov');
             if (Q.has('sensor')) ar.sensor = Q.get('sensor');
-            try { await ar.start({ rec: Q.get('rec') }); }
-            catch (e) { console.error(e); ar.stop(); ar = null; toast('相機開不起來，改成用手轉著看（' + e.message + '）', 5000); }
+            arP = ar.start({ rec: Q.get('rec') }).then(() => null, e => e);
+        }
+        const info = await table.load('data/', ar ? () => { } : status);
+        mountTableUI($('tableCtl'), () => { }, { save: !Q.has('shot') && !Q.has('nosave') });
+        if (Q.has('style')) applyStyle(+Q.get('style'));
+        for (const [k, v] of Q) if (k.startsWith('tp.')) tablePrm[k.slice(3)] = +v;
+        if (ar) {
+            const e = await arP;
+            if (e) { console.error(e); ar.stop(); ar = null; toast('相機開不起來，改成用手轉著看（' + e.message + '）', 5000); }
         }
         setMode('table');
         $('load').classList.add('off');
@@ -113,10 +110,26 @@ async function startTable(useCam) {
         loadStreet().catch(e => { console.error(e); });
     } catch (e) { console.error(e); status('啟動失敗：' + e.message); }
 }
+let skyP = null;
+function loadSky() {
+    skyP ??= Promise.all([
+        G.loadImage('data/tex/mw_4k.jpg'), G.loadImage('data/tex/T21_lm0.png'), G.loadImage('data/tex/T21_lm1.png'),
+        fetchBytes('data/T21_up.bytes').catch(() => null),
+        fetchBytes('data/DzStars.bytes').catch(() => null),
+    ]).then(([mw, lm0, lm1, up, stars]) => {
+        T._DzSkyMW = G.texFromImage(gl, mw, { srgb: true, repeatU: true });
+        T._DzLm0 = G.texFromImage(gl, lm0); T._DzLm1 = G.texFromImage(gl, lm1);
+        if (up) SkyGlow.Load(up);
+        if (stars) st.stars = new Float32Array(stars);
+    });
+    return skyP;
+}
 async function loadStreet() {
     if (link) return;
     link = new StreetLink();
+    const sky = loadSky();
     const info = await link.load(st.mode === 'street' ? status : () => { });
+    await sky;
     Object.assign(St, info.st);
     st.world = makeWorld(await link.world());
     st.streetReady = true;

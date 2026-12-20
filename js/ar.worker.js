@@ -7,12 +7,17 @@ import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 
 let eng = null, sess = null, camKey = '', lastState = DZM.NO_POSE, netDoneT = -1e9, useNet = true, t0 = -1;
 import { fetchBytes as getBytes } from './net.js';
+import { joinNet16 } from './net16.js';
 const fetchBytes = async u => new Uint8Array(await getBytes(u));
 
 async function init(base) {
     const say = s => postMessage({ type: 'status', text: s });
     say('載入辨識引擎…');
     const M = await createDzm();
+    // AI 模型（半精度權重，約 5.5 MB）跟辨識資料一起開始下載
+    fetch(new URL('../vendor/ort/ort-wasm-simd-threaded.wasm', import.meta.url)).then(r => r.arrayBuffer()).catch(() => { });   // AI 的執行程式（3.8 MB）也先開始下載
+    const netP = Promise.all([getBytes(base + 'kpnet.g'), getBytes(base + 'kpnet.w16')]).then(([g, w]) => joinNet16(g, w));
+    netP.catch(() => { });
     const [track, region, height] = await Promise.all(['T21_track.bytes', 'T21_region.bytes', 'T21_height.bytes'].map(f => fetchBytes(base + f)));
     eng = new Engine(M, track, region, height);
     eng.applyAppParams(true);
@@ -20,7 +25,7 @@ async function init(base) {
     try {
         ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
         ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
-        sess = await ort.InferenceSession.create(await fetchBytes(base + 'kpnet.onnx'), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+        sess = await ort.InferenceSession.create(await netP, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
     } catch (e) { sess = null; useNet = false; eng.setParam('use_net', 0); eng.setParam('use_guide', 1); postMessage({ type: 'status', text: 'AI 模型載不起來，改用對準輪廓的方式：' + e.message }); }
     postMessage({ type: 'ready', net: !!sess, threads: ort.env.wasm.numThreads });
 }

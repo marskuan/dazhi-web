@@ -38,14 +38,17 @@ button.pill:active { transform: scale(0.97); }
 /* 截圖對照用：?shot 把介面全部藏起來 */
 body.shot #info, body.shot #backBtn, body.shot #start, body.shot .dir, body.shot #panelBtn, body.shot #gyroBtn, body.shot #panel, body.shot #toast, body.shot #load { display: none !important; }
 
-/* 開始畫面 */
-#start { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 20px; background: radial-gradient(ellipse at 50% 60%, #1a1420 0%, #07070b 70%); z-index: 20; }
+/* 開始畫面：只有兩個按鈕，沒有標題、說明、外框 */
+#start { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center;
+  padding: 24px calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
+  background: #07070b; }
 #start.on { display: flex; }
-#start .card { max-width: 420px; padding: 26px 24px 22px; border-radius: 22px; text-align: center; }
-#start h1 { margin: 0 0 10px; font-size: 26px; letter-spacing: 0.08em; color: var(--acc); font-weight: 700; }
-#start p { margin: 0 0 20px; font-size: 15px; line-height: 1.7; opacity: 0.86; }
-#start button { display: block; width: 100%; margin-top: 10px; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); }
-#start button.big { background: var(--acc); color: #1f140d; font-weight: 700; font-size: 17px; padding: 14px 0; border-color: transparent; }
+#start .st-btns { width: 100%; max-width: 360px; }
+#start button { display: block; width: 100%; font: inherit; cursor: pointer; border: 0; background: none; padding: 14px 0; }
+#start button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 8px; }
+#start button:active { opacity: 0.6; }
+#start .st-main { color: var(--acc); font-size: 19px; font-weight: 700; }
+#start .st-alt { margin-top: 6px; color: rgba(255, 255, 255, 0.72); font-size: 15px; }
 
 /* 三種畫面各自顯示的東西：桌上模型沒有方位字和「跟著手機轉」；街景才有「回模型」和街景用的調光 */
 #backBtn { position: fixed; left: calc(14px + env(safe-area-inset-left)); top: calc(14px + env(safe-area-inset-top)); display: none; }
