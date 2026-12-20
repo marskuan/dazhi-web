@@ -2,6 +2,7 @@
 //   模型座標：x 東、y 上、z 北；網格頂點單位＝實體公尺（真實 1 m＝1/2500）
 //   這個檔案上半部（System.Random、半精度、生網格）不碰 WebGL，Node 也能直接 import 來測（test/table.test.mjs）
 import { U, prm } from './sky.js';
+import { fetchBytes } from './net.js';
 import * as SH from './table-shaders.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -514,7 +515,7 @@ export class Table {
     async load(base = 'data/', onStatus) {
         const gl = this.gl;
         onStatus?.('載入桌上模型的光點…');
-        const get = async url => { const r = await fetch(url); if (!r.ok) throw new Error('讀不到 ' + url); return r.arrayBuffer(); };
+        const get = fetchBytes;
         const [pts, mesh] = await Promise.all([get(base + 'T21_pts.bytes'), get(base + 'T21_mesh.bytes')]);
         onStatus?.('生成光點…');
         const m = buildTableMeshes(pts), o = parseOccluder(mesh);

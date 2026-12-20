@@ -6,7 +6,8 @@ import { Engine, DZM, NET } from './dzm-engine.js';
 import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 
 let eng = null, sess = null, camKey = '', lastState = DZM.NO_POSE, netDoneT = -1e9, useNet = true, t0 = -1;
-const fetchBytes = async u => { const r = await fetch(u); if (!r.ok) throw new Error('讀不到 ' + u); return new Uint8Array(await r.arrayBuffer()); };
+import { fetchBytes as getBytes } from './net.js';
+const fetchBytes = async u => new Uint8Array(await getBytes(u));
 
 async function init(base) {
     const say = s => postMessage({ type: 'status', text: s });

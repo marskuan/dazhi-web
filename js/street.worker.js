@@ -1,6 +1,7 @@
 // 街景的背景執行緒：載資料、算站的位置、生成粒子（street.js＝Unity 的 DzStreet.cs 搬過來的；這裡只做 DzSkyMode 裡呼叫它的那幾段）
 //   收：{ id, op, ... }　回：{ id, ok, ... }；進度另外發 { type: 'status', text }
 import * as S from './street.js';
+import { fetchBytes, fetchBlob, fetchText } from './net.js';
 
 const V = v => [v.x, v.y, v.z];
 let h2f = null;
@@ -34,9 +35,7 @@ function toInst(b) {
 }
 
 async function bytes(url, need = true) {
-    const r = await fetch(url);
-    if (!r.ok) { if (need) throw new Error('讀不到 ' + url + '（' + r.status + '）'); return null; }
-    return await r.arrayBuffer();
+    try { return await fetchBytes(url); } catch (e) { if (need) throw e; return null; }
 }
 let base = 'data/';
 async function load() {
@@ -45,7 +44,7 @@ async function load() {
     const [bld, gnd, pts, phys, ortho, trees, lmavg, list] = await Promise.all([
         bytes(base + 'T21_bld.bytes'), bytes(base + 'T21_gnd.bytes'), bytes(base + 'T21_street_pts.bytes'), bytes(base + 'T21_mesh.bytes'),
         bytes(base + 'T21_ortho.bytes', false), bytes(base + 'T21_trees.bytes', false), bytes(base + 'T21_lmavg.bytes', false),
-        fetch(base + 'Pmx/pmx_list.txt').then(r => r.ok ? r.text() : null).catch(() => null),
+        fetchText(base + 'Pmx/pmx_list.txt').catch(() => null),
     ]);
     say('整理街道和房子…');
     // 順序照 DzSkyMode：LoadOrtho → LoadTrees → Load → LoadPanos；光照圖平均表（DzSkyMode.LoadLm）
@@ -58,7 +57,7 @@ async function load() {
 }
 // 圖片解成像素（DzSkyMode.LoadPano）：照片和遮罩都是「第 0 列在最上面」
 async function pixels(url) {
-    const bmp = await createImageBitmap(await (await fetch(url)).blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const bmp = await createImageBitmap(await fetchBlob(url), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const c = new OffscreenCanvas(bmp.width, bmp.height), x = c.getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
     x.drawImage(bmp, 0, 0); bmp.close();
     return { px: new Uint8Array(x.getImageData(0, 0, c.width, c.height).data.buffer), w: c.width, h: c.height };

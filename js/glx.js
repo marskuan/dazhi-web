@@ -1,3 +1,4 @@
+import { fetchBlob } from './net.js';
 // WebGL2 的小工具：編譯著色器、照名稱把全域參數（sky.js 的 U）送進去、貼圖、畫面緩衝
 export function makeGL(canvas) {
     const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
@@ -59,8 +60,7 @@ export function use(gl, pr, U, T, extra) {
 export function set1(gl, pr, name, v) { const u = pr.uni.find(x => x.name === name); if (u) gl.uniform1f(u.loc, v); }
 
 export async function loadImage(url) {
-    const r = await fetch(url); if (!r.ok) throw new Error('讀不到 ' + url);
-    return await createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+    return await createImageBitmap(await fetchBlob(url), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
 }
 // srgb＝貼圖存的是顯示用的顏色（取樣時自動換成線性亮度，等同 Unity 匯入設定的 sRGB 打勾）
 export function texFromImage(gl, img, { srgb = false, repeatU = false, nearest = false } = {}) {

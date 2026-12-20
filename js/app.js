@@ -1,4 +1,5 @@
 // 大直光害・網頁版主程式（對應 Unity 版的 DzSkyMode.cs：每幀排繪製順序、街景走動、介面）
+import { fetchBytes } from './net.js';
 import { U, K, St, prm, applyParams, SkyGlow, ColorWave, updateLight, frame, EnterMix, WalkDur, smooth, Nelm, CountVisible, test } from './sky.js';
 import * as G from './glx.js';
 import * as SH from './shaders.js';
@@ -68,8 +69,8 @@ async function init() {
     status('載入天空…');
     const [mw, lm0, lm1, up, stars] = await Promise.all([
         G.loadImage('data/tex/mw_4k.jpg'), G.loadImage('data/tex/T21_lm0.png'), G.loadImage('data/tex/T21_lm1.png'),
-        fetch('data/T21_up.bytes').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null),
-        fetch('data/DzStars.bytes').then(r => r.ok ? r.arrayBuffer() : null).catch(() => null),
+        fetchBytes('data/T21_up.bytes').catch(() => null),
+        fetchBytes('data/DzStars.bytes').catch(() => null),
     ]);
     T._DzSkyMW = G.texFromImage(gl, mw, { srgb: true, repeatU: true });
     T._DzLm0 = G.texFromImage(gl, lm0); T._DzLm1 = G.texFromImage(gl, lm1);
