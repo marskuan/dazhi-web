@@ -1,0 +1,57 @@
+/* 介面沿用 App 的樣子：深色毛玻璃膠囊、白字、暖色強調 */
+:root { --acc: #ffc27a; --glass: rgba(18, 20, 28, 0.62); --line: rgba(255, 255, 255, 0.14); }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; overscroll-behavior: none;
+  font-family: "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; }
+#gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.glass { background: var(--glass); border: 1px solid var(--line); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.pill { border-radius: 999px; color: #fff; font: inherit; font-size: 15px; padding: 10px 18px; cursor: pointer; }
+button.pill:active { transform: scale(0.97); }
+
+#info { position: fixed; top: calc(12px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); max-width: min(92vw, 720px);
+  padding: 10px 22px; border-radius: 22px; text-align: center; pointer-events: none; }
+#info1 { font-size: 16px; font-weight: 600; }
+#info2 { font-size: 15px; margin-top: 2px; }
+#credit { font-size: 11px; line-height: 1.5; margin-top: 4px; opacity: 0.72; }
+
+.dir { position: fixed; transform: translate(-50%, -50%); font-size: 24px; font-weight: 700; color: rgba(255, 255, 255, 0.8);
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.8); pointer-events: none; display: none; }
+
+#panelBtn { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); color: var(--acc); font-weight: 700; }
+#gyroBtn { position: fixed; left: calc(14px + env(safe-area-inset-left)); bottom: calc(14px + env(safe-area-inset-bottom)); }
+#gyroBtn.on { color: #111; background: var(--acc); }
+@media (hover: hover) and (pointer: fine) { #gyroBtn { display: none; } }
+
+#panel { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(66px + env(safe-area-inset-bottom)); width: min(92vw, 360px);
+  padding: 14px 16px; border-radius: 20px; display: none; }
+#panel.open { display: block; }
+#panel label { display: grid; grid-template-columns: 58px 1fr 56px; align-items: center; gap: 8px; font-size: 14px; padding: 5px 0; }
+#panel output { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
+#panel input[type=range] { width: 100%; accent-color: var(--acc); height: 28px; }
+#reset { margin-top: 6px; width: 100%; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); }
+
+#toast { position: fixed; left: 50%; bottom: calc(74px + env(safe-area-inset-bottom)); transform: translateX(-50%); padding: 10px 20px; border-radius: 999px;
+  font-size: 15px; opacity: 0; transition: opacity 0.3s; pointer-events: none; white-space: nowrap; max-width: 92vw; overflow: hidden; text-overflow: ellipsis; }
+#toast.on { opacity: 1; }
+#load { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px 22px; border-radius: 999px; font-size: 15px; white-space: pre-line; text-align: center; }
+#load.off { display: none; }
+/* 截圖對照用：?shot 把介面全部藏起來 */
+body.shot #info, body.shot #backBtn, body.shot #start, body.shot .dir, body.shot #panelBtn, body.shot #gyroBtn, body.shot #panel, body.shot #toast, body.shot #load { display: none !important; }
+
+/* 開始畫面 */
+#start { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 20px; background: radial-gradient(ellipse at 50% 60%, #1a1420 0%, #07070b 70%); z-index: 20; }
+#start.on { display: flex; }
+#start .card { max-width: 420px; padding: 26px 24px 22px; border-radius: 22px; text-align: center; }
+#start h1 { margin: 0 0 10px; font-size: 26px; letter-spacing: 0.08em; color: var(--acc); font-weight: 700; }
+#start p { margin: 0 0 20px; font-size: 15px; line-height: 1.7; opacity: 0.86; }
+#start button { display: block; width: 100%; margin-top: 10px; background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); }
+#start button.big { background: var(--acc); color: #1f140d; font-weight: 700; font-size: 17px; padding: 14px 0; border-color: transparent; }
+
+/* 三種畫面各自顯示的東西：桌上模型沒有方位字和「跟著手機轉」；街景才有「回模型」和街景用的調光 */
+#backBtn { position: fixed; left: calc(14px + env(safe-area-inset-left)); top: calc(14px + env(safe-area-inset-top)); display: none; }
+body[data-mode=street][data-from=table] #backBtn { display: block; }
+body[data-mode=street][data-from=table] #info { top: calc(62px + env(safe-area-inset-top)); }
+body[data-mode=table] .dir, body[data-mode=table] #gyroBtn { display: none !important; }
+body:not([data-mode=table]) #tableCtl { display: none; }
+body:not([data-mode]) #info, body:not([data-mode]) #panelBtn, body:not([data-mode]) #gyroBtn, body:not([data-mode]) .dir { display: none; }
+#panel { max-height: calc(100dvh - 90px); overflow-y: auto; }

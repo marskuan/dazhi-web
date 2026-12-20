@@ -1,0 +1,210 @@
+// 相機 AR：一般的相機畫面（getUserMedia）＋自己的辨識引擎（背景執行緒）＋手機方向感測器
+//   為什麼不用瀏覽器內建的 AR（WebXR）：iPhone 的 Safari 不支援，所以兩種手機都走這條路
+//   顯示的方式：有認到模型時，畫面顯示的是「引擎剛算完的那一張」＋那一張的位置 → 光點和畫面永遠是同一張，不會滑動
+//     （代價：畫面更新速度＝辨識速度）；還沒認到時直接顯示即時畫面
+//   座標：引擎的相機＝OpenCV（x 右、y 下、z 往前）、模型座標 x 東、y 上、z＝−北；光點（Content）x 東、y 上、z 北 → 差一個 z 反向
+import * as G from './glx.js';
+import { FS_VS } from './shaders.js';
+
+const D2R = Math.PI / 180;
+const VIDEO_FS = `#version 300 es
+precision highp float;
+in vec2 vUV; out vec4 o;
+uniform sampler2D uTex; uniform vec2 uCover; uniform float uDim;
+void main() { vec2 uv = 0.5 + (vUV - 0.5) * uCover; o = vec4(texture(uTex, vec2(uv.x, 1.0 - uv.y)).rgb * uDim, 1.0); }`;
+const EDGE_VS = `#version 300 es
+layout(location = 0) in vec3 aV; uniform mat4 uVP;
+void main() { gl_Position = uVP * vec4(aV, 1.0); }`;
+const EDGE_FS = `#version 300 es
+precision highp float; out vec4 o; uniform vec4 uCol;
+void main() { o = uCol; }`;
+
+export class AR {
+    constructor(gl, T) {
+        this.gl = gl; this.T = T;
+        this.pVideo = G.program(gl, FS_VS, VIDEO_FS, '相機畫面'); this.pEdge = G.program(gl, EDGE_VS, EDGE_FS, '模型輪廓');
+        this.quad = gl.createVertexArray();
+        this.texA = this._tex(); this.texB = this._tex();          // texA＝正在顯示的、texB＝送去辨識中的
+        this.video = null; this.rec = null; this.worker = null; this.ready = false; this.busy = false; this.net = false;
+        this.w = 0; this.h = 0; this.vw = 0; this.vh = 0; this.fx = 0; this.fy = 0; this.cx = 0; this.cy = 0;
+        this.hfov = 68.4;                                         // 相機長邊的視角（度）。網頁拿不到真正的相機參數，用一般手機主鏡頭的數值；A22 量到的是 68.4
+        this.pose = null; this.last = null; this.shownSize = [1, 1]; this.id = 0; this.sent = new Map();
+        this.ori = null; this.oriOk = false; this.stats = { fps: 0, engMs: 0, netMs: 0, state: 0, conf: 0, source: 0 }; this.lastDone = 0;
+        this.c2d = document.createElement('canvas'); this.ctx = this.c2d.getContext('2d', { willReadFrequently: true });
+        this.onStatus = () => { }; this.edges = null; this.showEdges = false; this.sensor = 'gyro';
+    }
+    _tex() {
+        const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        return t;
+    }
+
+    // 開始：rec＝測試用的錄影資料夾網址（手機錄的那種：frames.u8、gyro.csv、meta.csv、intrinsics.txt）；沒給就開相機
+    async start({ rec = null, base = 'data/ar/', mesh = null } = {}) {
+        this.worker = new Worker(new URL('./ar.worker.js', import.meta.url), { type: 'module' });
+        const ready = new Promise((res, rej) => {
+            this.worker.onmessage = e => {
+                const m = e.data;
+                if (m.type === 'status') this.onStatus(m.text);
+                else if (m.type === 'ready') { this.ready = true; this.net = m.net; res(m); }
+                else if (m.type === 'result') this._result(m);
+                else if (m.type === 'error') { console.error('辨識執行緒：' + m.text); this.busy = false; if (!this.ready) rej(new Error(m.text)); }
+            };
+            this.worker.onerror = e => rej(new Error(e.message || '辨識執行緒啟動失敗'));
+        });
+        this.worker.postMessage({ type: 'init', base: new URL(base, location.href).href });
+        if (mesh) this._edges(mesh);
+        if (rec) await this._openRec(rec); else await this._openCamera();
+        await ready;
+    }
+    async _openCamera() {
+        if (!navigator.mediaDevices?.getUserMedia) throw new Error('這個瀏覽器開不了相機（要用 https 或 localhost）');
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } });
+        const v = document.createElement('video'); v.playsInline = true; v.muted = true; v.srcObject = stream;
+        await v.play(); this.video = v; this.stream = stream;
+        this._listenOrientation();
+    }
+    async _openRec(url) {
+        const txt = async f => (await fetch(url + f)).text();
+        const csv = s => s.split(/\r?\n/).filter(l => l.length).map(l => l.split(',').map(Number));
+        const [fx, fy, cx, cy, w, h] = (await txt('intrinsics.txt')).trim().split(/\s+/).map(Number);
+        const frames = new Uint8Array(await (await fetch(url + 'frames.u8')).arrayBuffer());
+        this.rec = { w, h, fx, fy, cx, cy, frames, n: Math.floor(frames.length / (w * h)), gyro: csv(await txt('gyro.csv')), meta: csv(await txt('meta.csv')).slice(1), i: 0, t0: performance.now(), fps: 15, loop: true, step: -1 };
+    }
+    stop() { this.stream?.getTracks().forEach(t => t.stop()); this.worker?.terminate(); this.video = null; this.rec = null; this.worker = null; this.ready = false; this.pose = null; }
+
+    // ---- 手機方向 → 相機到世界的旋轉（OpenCV 相機軸、世界 y 朝上、沒有位移）＋世界的「上」在相機座標的方向
+    async askOrientation() {   // iPhone 要在使用者按按鈕的當下問
+        try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) return (await DeviceOrientationEvent.requestPermission()) === 'granted'; } catch (e) { return false; }
+        return true;
+    }
+    _listenOrientation() {
+        addEventListener('deviceorientation', e => { if (e.beta !== null && e.gamma !== null) { this.ori = [e.alpha || 0, e.beta, e.gamma]; this.oriOk = true; } });
+    }
+    _sensor() {
+        if (!this.oriOk) return { T: null, up: null };
+        const [al, be, ga] = this.ori, a = al * D2R, b = be * D2R, g = ga * D2R, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+        // 裝置的三個軸在「東、北、上」裡的方向（W3C 的定義：R＝Rz(α)·Rx(β)·Ry(γ)）
+        const dx = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg, -cb * sg], dy = [-sa * cb, ca * cb, sb], dz = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
+        const ang = (screen.orientation && screen.orientation.angle) || 0, neg = v => [-v[0], -v[1], -v[2]];
+        const up = ang === 90 ? dx : ang === 270 ? neg(dx) : ang === 180 ? neg(dy) : dy, right = ang === 90 ? neg(dy) : ang === 270 ? dy : ang === 180 ? neg(dx) : dx;
+        const X = right, Y = neg(up), Z = neg(dz), W = v => [v[0], v[2], v[1]];         // 相機三軸（東北上）→ 世界（東、上、北）
+        const x = W(X), y = W(Y), z = W(Z);
+        const T = [x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, 0, 0, 0, 1];
+        return { T, up: [x[1], y[1], z[1]] };
+    }
+
+    // ---- 每幀呼叫：辨識有空就送一張新的畫面過去
+    tick() {
+        const gl = this.gl;
+        if (this.rec) return this._tickRec();
+        const v = this.video; if (!v || v.readyState < 2 || !v.videoWidth) return;
+        if (v.videoWidth !== this.vw || v.videoHeight !== this.vh) {
+            this.vw = v.videoWidth; this.vh = v.videoHeight;
+            const s = 640 / Math.max(this.vw, this.vh);
+            this.w = Math.round(this.vw * s); this.h = Math.round(this.vh * s); this.c2d.width = this.w; this.c2d.height = this.h;
+            this.fx = this.fy = Math.max(this.w, this.h) * 0.5 / Math.tan(this.hfov * 0.5 * D2R); this.cx = this.w * 0.5 - 0.5; this.cy = this.h * 0.5 - 0.5;
+            this.pose = null;
+        }
+        const live = !this.pose;      // 還沒認到：顯示即時畫面
+        if (live) { gl.bindTexture(gl.TEXTURE_2D, this.texA); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, v); this.shownSize = [this.vw, this.vh]; }
+        if (!this.ready || this.busy) return;
+        // 同一刻的畫面：一份留在顯示卡（之後顯示用）、一份縮小成灰階給引擎
+        gl.bindTexture(gl.TEXTURE_2D, this.texB); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, v);
+        this.ctx.drawImage(v, 0, 0, this.w, this.h);
+        const px = this.ctx.getImageData(0, 0, this.w, this.h).data, n = this.w * this.h, gray = new Uint8Array(n);
+        for (let i = 0, j = 0; i < n; i++, j += 4) gray[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
+        const s = this.sensor === 'off' ? { T: null, up: null } : this._sensor();
+        this._send(gray, s.T && this.sensor === 'gyro' ? s.T : null, s.T && this.sensor === 'gyro' ? 2 : 0, s.up, performance.now() / 1000, [this.vw, this.vh]);
+    }
+    _tickRec() {
+        const r = this.rec, gl = this.gl;
+        if (!this.ready || this.busy) return;
+        let i = r.step >= 0 ? r.step : Math.floor((performance.now() - r.t0) / 1000 * r.fps);
+        if (r.step < 0) { if (r.loop) i %= r.n; else if (i >= r.n) return; }
+        if (i === r.last) return; r.last = i;
+        if (r.w !== this.w) { this.w = r.w; this.h = r.h; this.vw = r.w; this.vh = r.h; this.fx = r.fx; this.fy = r.fy; this.cx = r.cx; this.cy = r.cy; }
+        const gray = r.frames.slice(i * r.w * r.h, (i + 1) * r.w * r.h), rgba = new Uint8Array(gray.length * 4);
+        for (let k = 0, j = 0; k < gray.length; k++, j += 4) { rgba[j] = rgba[j + 1] = rgba[j + 2] = gray[k]; rgba[j + 3] = 255; }
+        gl.bindTexture(gl.TEXTURE_2D, this.texB); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, r.w, r.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        const g = r.gyro[i], ok = g && g.length >= 16 && g[15] !== 0, m = r.meta[i];
+        const up = m ? [m[6], m[7], m[8]] : null;
+        const useGyro = this.sensor === 'gyro' && ok;
+        this._send(gray, useGyro ? g : null, useGyro ? 2 : 0, this.sensor === 'off' ? null : up, m ? m[2] : i / 30, [r.w, r.h], i);
+    }
+    _send(gray, T, vio, up, ts, size, frameNo = -1) {
+        const id = ++this.id; this.busy = true;
+        this.sent.set(id, { size, frameNo, t: performance.now() });
+        this.worker.postMessage({ type: 'frame', id, gray: gray.buffer, w: this.w, h: this.h, fx: this.fx, fy: this.fy, cx: this.cx, cy: this.cy, T, vio, up, ts }, [gray.buffer]);
+    }
+    _result(m) {
+        const s = this.sent.get(m.id); this.sent.delete(m.id); this.busy = false;
+        if (!s) return;
+        const now = performance.now();
+        if (this.lastDone) this.stats.fps += (1000 / Math.max(now - this.lastDone, 1) - this.stats.fps) * 0.2;
+        this.lastDone = now;
+        Object.assign(this.stats, { engMs: m.engMs, netMs: m.netMs || this.stats.netMs, state: m.state, conf: m.conf, source: m.source, frameNo: s.frameNo, npts: m.npts });
+        this.last = m;
+        const had = !!this.pose;
+        this.pose = m.state !== 0 ? { R: m.R, t: m.t, state: m.state, conf: m.conf } : null;
+        if (this.pose || this.rec || had) { const t = this.texA; this.texA = this.texB; this.texB = t; this.shownSize = s.size; }   // 顯示剛算完的那一張
+    }
+    reset() { this.worker?.postMessage({ type: 'reset' }); this.pose = null; }
+    // 對照測試用：固定一張圖＋一個已知的相機參數和姿態（不開相機、不跑辨識）
+    setStill(img, k, R, t) {
+        const gl = this.gl;
+        if (img) { gl.bindTexture(gl.TEXTURE_2D, this.texA); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img); }
+        Object.assign(this, { w: k.w, h: k.h, vw: k.w, vh: k.h, fx: k.fx, fy: k.fy, cx: k.cx, cy: k.cy }); this.shownSize = [k.w, k.h];
+        this.pose = { R, t, state: 1, conf: 1 };
+    }
+
+    // ---- 畫相機畫面（填滿畫布，多的裁掉），回傳裁切比例給投影用
+    cover(cw, ch) {
+        const Av = this.shownSize[0] / this.shownSize[1], Ac = cw / ch;
+        return Ac > Av ? [1, Av / Ac] : [Ac / Av, 1];
+    }
+    drawVideo(cw, ch, dim = 1) {
+        const gl = this.gl;
+        gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.BLEND);
+        G.use(gl, this.pVideo, {}, this.T, { uTex: this.texA, uCover: this.cover(cw, ch), uDim: dim });
+        gl.bindVertexArray(this.quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    // 現在顯示的那一張的相機（給光點的著色器用；世界＝光點座標，x 東、y 上、z 北，單位＝實體公尺）
+    camera(cw, ch, near = 0.01, far = 20) {
+        const p = this.pose; if (!p) return null;
+        const R = p.R, t = p.t, [sx, sy] = this.cover(cw, ch);
+        const Rc = [R[0], R[1], -R[2], R[3], R[4], -R[5], R[6], R[7], -R[8]];      // X_cam＝Rc·X_content＋t
+        const A = 2 * this.fx / (this.w * sx), B = (2 * (this.cx + 0.5) / this.w - 1) / sx, C = 2 * this.fy / (this.h * sy), D = (2 * (this.cy + 0.5) / this.h - 1) / sy;
+        const a = (far + near) / (far - near), b = -2 * far * near / (far - near);
+        // clip＝P·(Rc·X＋t)：P 的四列＝(A,0,B,0)、(0,−C,−D,0)、(0,0,a,b)、(0,0,1,0)
+        const row = (k0, k1, k2, k3) => [k0 * Rc[0] + k1 * Rc[3] + k2 * Rc[6], k0 * Rc[1] + k1 * Rc[4] + k2 * Rc[7], k0 * Rc[2] + k1 * Rc[5] + k2 * Rc[8], k0 * t[0] + k1 * t[1] + k2 * t[2] + k3];
+        const r0 = row(A, 0, B, 0), r1 = row(0, -C, -D, 0), r2 = row(0, 0, a, b), r3 = row(0, 0, 1, 0);
+        const uVP = new Float32Array([r0[0], r1[0], r2[0], r3[0], r0[1], r1[1], r2[1], r3[1], r0[2], r1[2], r2[2], r3[2], r0[3], r1[3], r2[3], r3[3]]);
+        const pos = [-(Rc[0] * t[0] + Rc[3] * t[1] + Rc[6] * t[2]), -(Rc[1] * t[0] + Rc[4] * t[1] + Rc[7] * t[2]), -(Rc[2] * t[0] + Rc[5] * t[1] + Rc[8] * t[2])];
+        return { uVP, uCamPos: pos, uCamR: [Rc[0], Rc[1], Rc[2]], uCamU: [-Rc[3], -Rc[4], -Rc[5]], uCamF: [Rc[6], Rc[7], Rc[8]], uP11: C, uScreen: [cw, ch], A, B, C, D, Rc };
+    }
+    // 螢幕上的一點（0…1，左上角是原點）→ 光點座標裡的一條射線（點兩下進街景用）
+    ray(nx, ny, cw, ch) {
+        const c = this.camera(cw, ch); if (!c) return null;
+        const d = [((nx * 2 - 1) - c.B) / c.A, -((1 - ny * 2) + c.D) / c.C, 1], Rc = c.Rc;
+        const w = [Rc[0] * d[0] + Rc[3] * d[1] + Rc[6] * d[2], Rc[1] * d[0] + Rc[4] * d[1] + Rc[7] * d[2], Rc[2] * d[0] + Rc[5] * d[1] + Rc[8] * d[2]], l = Math.hypot(...w);
+        return { o: c.uCamPos, d: [w[0] / l, w[1] / l, w[2] / l] };
+    }
+    // ---- 檢查用：把模型的稜線畫在畫面上（對不對得上一看就知道）
+    _edges(meshBytes) {
+        const gl = this.gl, dv = new DataView(meshBytes), nv = dv.getInt32(4, true), nt = dv.getInt32(8, true), ne = dv.getInt32(12, true);
+        const src = new Float32Array(meshBytes, 16 + nv * 12 + nt * 12, ne * 6), v = new Float32Array(src);
+        for (let i = 2; i < v.length; i += 3) v[i] = -v[i];                         // z＝−北 → z＝北
+        const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+        const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
+        this.edges = { vao, n: ne * 2 };
+    }
+    drawEdges(cam, col = [0.2, 1, 0.6, 1]) {
+        if (!this.edges || !cam) return;
+        const gl = this.gl; gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+        G.use(gl, this.pEdge, {}, this.T, { uVP: cam.uVP, uCol: col });
+        gl.bindVertexArray(this.edges.vao); gl.drawArrays(gl.LINES, 0, this.edges.n);
+    }
+}

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>大直的夜空・光害模型</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div id="info" class="glass">
+  <div id="info1">街景</div>
+  <div id="info2"></div>
+  <div id="credit"></div>
+</div>
+
+<div class="dir">北</div><div class="dir">東</div><div class="dir">南</div><div class="dir">西</div>
+
+<button id="gyroBtn" class="glass pill" title="跟著手機轉">跟著手機轉</button>
+<button id="backBtn" class="glass pill">回模型</button>
+<button id="panelBtn" class="glass pill">調光</button>
+
+<div id="panel" class="glass">
+  <label><span>亮度</span><input id="sBright" type="range" min="0" max="4" step="0.01"><output id="sBrightV"></output></label>
+  <label><span>密度</span><input id="sDensity" type="range" min="0" max="1" step="0.01"><output id="sDensityV"></output></label>
+  <label><span>白平衡</span><input id="sTemp" type="range" min="-1" max="1" step="0.01"><output id="sTempV"></output></label>
+  <label><span>彩度</span><input id="sSat" type="range" min="0" max="2" step="0.01"><output id="sSatV"></output></label>
+  <label><span>色相</span><input id="sHue" type="range" min="-180" max="180" step="1"><output id="sHueV"></output></label>
+  <button id="reset" class="pill">回到預設</button>
+  <div id="tableCtl"></div>
+</div>
+
+<div id="start">
+  <div class="glass card">
+    <h1>大直的夜空</h1>
+    <p>把鏡頭對準桌上的大直模型，光點會疊在模型上。<br>在模型上點兩下，可以走進那個位置的街景。</p>
+    <button id="camBtn" class="pill big">開相機對準模型</button>
+    <button id="noCamBtn" class="pill">手邊沒有模型，直接看</button>
+  </div>
+</div>
+
+<div id="toast" class="glass"></div>
+<div id="load" class="glass">載入中…</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

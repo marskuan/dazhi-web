@@ -1,0 +1,56 @@
+// 辨識的背景執行緒：C++ 引擎（WebAssembly）＋ AI 關鍵點模型（onnxruntime-web）
+//   流程照手機 App（DiyMtApp）：還沒認到模型時，先讓 AI 在這張畫面找 9 個關鍵點，再連同關鍵點交給引擎；
+//   已經追蹤到就只跑引擎（快）。App 裡 AI 和引擎是同時跑的，這裡只有一條執行緒，所以是先後做
+import createDzm from '../vendor/dzm/dzm.mjs';
+import { Engine, DZM, NET } from './dzm-engine.js';
+import * as ort from '../vendor/ort/ort.wasm.min.mjs';
+
+let eng = null, sess = null, camKey = '', lastState = DZM.NO_POSE, netDoneT = -1e9, useNet = true, t0 = -1;
+const fetchBytes = async u => { const r = await fetch(u); if (!r.ok) throw new Error('讀不到 ' + u); return new Uint8Array(await r.arrayBuffer()); };
+
+async function init(base) {
+    const say = s => postMessage({ type: 'status', text: s });
+    say('載入辨識引擎…');
+    const M = await createDzm();
+    const [track, region, height] = await Promise.all(['T21_track.bytes', 'T21_region.bytes', 'T21_height.bytes'].map(f => fetchBytes(base + f)));
+    eng = new Engine(M, track, region, height);
+    eng.applyAppParams(true);
+    say('載入 AI 模型…');
+    try {
+        ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
+        ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+        sess = await ort.InferenceSession.create(await fetchBytes(base + 'kpnet.onnx'), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+    } catch (e) { sess = null; useNet = false; eng.setParam('use_net', 0); eng.setParam('use_guide', 1); postMessage({ type: 'status', text: 'AI 模型載不起來，改用對準輪廓的方式：' + e.message }); }
+    postMessage({ type: 'ready', net: !!sess, threads: ort.env.wasm.numThreads });
+}
+
+async function frame(m) {
+    const key = [m.w, m.h, m.fx.toFixed(2), m.fy.toFixed(2), m.cx.toFixed(1), m.cy.toFixed(1)].join(',');
+    if (key !== camKey) { camKey = key; eng.setCamera(m.w, m.h, m.fx, m.fy, m.cx, m.cy); eng.reset(); lastState = DZM.NO_POSE; }
+    if (t0 < 0) t0 = m.ts;
+    eng.setParam('now', m.ts - t0);
+    const gray = new Uint8Array(m.gray);
+    let kps = null, netMs = 0;
+    if (sess && useNet && lastState !== DZM.TRACKED && m.ts - netDoneT > 0.1) {
+        const tA = performance.now();
+        const input = eng.makeNetInput(gray, m.w, m.up);
+        const out = await sess.run({ input: new ort.Tensor('float32', input, [1, 1, NET, NET]) });
+        kps = eng.decodeHeatmaps(out.heatmaps.data);
+        netMs = performance.now() - tA; netDoneT = m.ts;
+    }
+    eng.setGravity(m.vio === 0 ? m.up : null);
+    const tB = performance.now();
+    const r = eng.process(gray, m.w, m.T, m.vio, kps);
+    lastState = r.state;
+    postMessage({ type: 'result', id: m.id, ...r, netMs, engMs: performance.now() - tB, kps: kps ? Array.from(kps) : null, gray: m.gray }, [m.gray]);
+}
+
+onmessage = async e => {
+    const m = e.data;
+    try {
+        if (m.type === 'init') await init(m.base);
+        else if (m.type === 'frame') await frame(m);
+        else if (m.type === 'reset') { eng?.reset(); lastState = DZM.NO_POSE; }
+        else if (m.type === 'param') eng?.setParam(m.name, m.value);
+    } catch (err) { postMessage({ type: 'error', text: String(err && err.message || err), id: m.id }); }
+};
