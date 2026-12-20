@@ -47,7 +47,7 @@ export class AR {
             this.worker.onmessage = e => {
                 const m = e.data;
                 if (m.type === 'status') this.onStatus(m.text);
-                else if (m.type === 'ready') { this.ready = true; this.net = m.net; res(m); }
+                else if (m.type === 'ready') { this.ready = true; this.net = m.net; this.dl = m.dl || []; res(m); }
                 else if (m.type === 'result') this._result(m);
                 else if (m.type === 'error') { console.error('辨識執行緒：' + m.text); this.busy = false; if (!this.ready) rej(new Error(m.text)); }
             };
@@ -55,9 +55,11 @@ export class AR {
         });
         this.worker.postMessage({ type: 'init', base: new URL(base, location.href).href });
         if (mesh) this._edges(mesh);
-        if (rec) await this._openRec(rec); else await this._openCamera();
+        if (rec) await this._openRec(rec); else await this.openCam();
         await ready;
     }
+    // 相機可以先開（按按鈕的當下），辨識的資料晚一點再下載
+    openCam() { this.camP ??= this._openCamera(); return this.camP; }
     async _openCamera() {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('這個瀏覽器開不了相機（要用 https 或 localhost）');
         const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } });

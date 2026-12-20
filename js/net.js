@@ -2,6 +2,14 @@
 //   還是不行就在錯誤訊息寫出是哪個檔，才知道卡在哪裡
 const WAIT = [700, 1800, 4000];
 const name = url => String(url).split('?')[0].split('/').slice(-2).join('/');
+// 每個下載完的檔記一筆（檔名、位元組、開始和結束的時間；時間用絕對毫秒，主程式和背景執行緒才能放在一起比）
+export const NETLOG = [];
+const now = () => performance.timeOrigin + performance.now();
+async function logged(url, read) {
+    const t0 = now(), v = await read();
+    NETLOG.push({ f: name(url), b: v.byteLength ?? v.size ?? v.length, s: t0, e: now() });
+    return v;
+}
 
 export async function fetchOk(url, opt) {
     let last = null;
@@ -23,7 +31,7 @@ export async function fetchOk(url, opt) {
 export async function fetchBytes(url) {
     let last = null;
     for (let i = 0; i < 3; i++) {
-        try { return await (await fetchOk(url)).arrayBuffer(); }
+        try { return await logged(url, async () => (await fetchOk(url)).arrayBuffer()); }
         catch (e) { last = e; if (/HTTP 4/.test(e.message)) break; }
     }
     throw last;
@@ -31,7 +39,7 @@ export async function fetchBytes(url) {
 export async function fetchBlob(url) {
     let last = null;
     for (let i = 0; i < 3; i++) {
-        try { return await (await fetchOk(url)).blob(); }
+        try { return await logged(url, async () => (await fetchOk(url)).blob()); }
         catch (e) { last = e; if (/HTTP 4/.test(e.message)) break; }
     }
     throw last;
@@ -39,7 +47,7 @@ export async function fetchBlob(url) {
 export async function fetchText(url) {
     let last = null;
     for (let i = 0; i < 3; i++) {
-        try { return await (await fetchOk(url)).text(); }
+        try { return await logged(url, async () => (await fetchOk(url)).text()); }
         catch (e) { last = e; if (/HTTP 4/.test(e.message)) break; }
     }
     throw last;

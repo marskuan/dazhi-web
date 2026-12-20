@@ -1,7 +1,7 @@
 // 街景的背景執行緒：載資料、算站的位置、生成粒子（street.js＝Unity 的 DzStreet.cs 搬過來的；這裡只做 DzSkyMode 裡呼叫它的那幾段）
 //   收：{ id, op, ... }　回：{ id, ok, ... }；進度另外發 { type: 'status', text }
 import * as S from './street.js';
-import { fetchBytes, fetchBlob, fetchText } from './net.js';
+import { fetchBytes, fetchBlob, fetchText, NETLOG } from './net.js';
 
 const V = v => [v.x, v.y, v.z];
 let h2f = null;
@@ -43,7 +43,7 @@ async function load() {
     say('載入街景資料…');
     const [bld, gnd, pts, phys, ortho, trees, lmavg, list] = await Promise.all([
         bytes(base + 'T21_bld.bytes'), bytes(base + 'T21_gnd.bytes'), bytes(base + 'T21_street_pts.bytes'), bytes(base + 'T21_mesh.bytes'),
-        bytes(base + 'T21_ortho.bytes', false), bytes(base + 'T21_trees.bytes', false), bytes(base + 'T21_lmavg.bytes', false),
+        orthoJpg(base + 'T21_ortho.jpg'), bytes(base + 'T21_trees.bytes', false), bytes(base + 'T21_lmavg.bytes', false),
         fetchText(base + 'Pmx/pmx_list.txt').catch(() => null),
     ]);
     say('整理街道和房子…');
@@ -54,6 +54,15 @@ async function load() {
     S.LoadPanos(list);
     if (lmavg) S.SetLmAvg(lmavg);
     return { st: { LM_LAMP_MAX: S.LM_LAMP_MAX, LM_WIN_MAX: S.LM_WIN_MAX, LM_SKY_MAX: S.LM_SKY_MAX, LmMean: S.LmMean }, info: S.LoadInfo, panos: S.Panos.length };
+}
+// 空拍圖：下載的是 JPEG（1.1 MB，tools/shrink_street.py 從 T21_ortho.bytes 轉的），解回 LoadOrtho 要的格式（寬、高兩個 int＋RGB，第 0 列在最上面）
+async function orthoJpg(url) {
+    try {
+        const a = await pixels(url), n = a.w * a.h, out = new Uint8Array(8 + n * 3), dv = new DataView(out.buffer);
+        dv.setInt32(0, a.w, true); dv.setInt32(4, a.h, true);
+        for (let i = 0, j = 8, k = 0; i < n; i++, k += 4) { out[j++] = a.px[k]; out[j++] = a.px[k + 1]; out[j++] = a.px[k + 2]; }
+        return out;
+    } catch (e) { console.warn('空拍圖讀不到', e); return null; }
 }
 // 圖片解成像素（DzSkyMode.LoadPano）：照片和遮罩都是「第 0 列在最上面」
 async function pixels(url) {
@@ -66,7 +75,7 @@ const lum = p => { const r = S.StreetLum(p); return { ok: r.ok, lamp: r.lamp, wi
 // DzSkyMode.SetPlace：站在 stand、眼睛高 1.6 公尺，生成那裡看出去的粒子
 async function build(pl) {
     const stand = { x: pl.stand[0], y: pl.stand[1], z: pl.stand[2] }, eye = { x: stand.x, y: Math.fround(stand.y + S.EYE), z: stand.z };
-    const p = S.PanoAt(stand);
+    const t0 = performance.now(), p = S.PanoAt(stand);
     let pp = null, pano = null, panoInfo = null;
     if (p) {
         const k = String(p.k).padStart(2, '0'), url = base + 'Pmx/p_' + k + '.jpg', maskUrl = base + 'Pmx/p_' + k + '_m.png';
@@ -76,16 +85,17 @@ async function build(pl) {
             pano = { url, maskUrl }; panoInfo = { yaw: p.yaw, gain: p.gain, who: p.who };
         } catch (e) { console.warn('實景照片讀不到', e); }
     }
-    const b = S.BuildData(eye, S.BUDGET, pp);
-    const r = toInst(b);
+    const t1 = performance.now(), b = S.BuildData(eye, S.BUDGET, pp);
+    const t2 = performance.now(), r = toInst(b), t3 = performance.now();
     return {
         ...r, spacing: b.A, eye: V(b.eye), stand: pl.stand, kind: pl.kind, houseAt: pl.houseAt || [0, 0, 0], isDefault: !!pl.isDefault, info: b.info, ms: b.stats.ms,
         pano, panoInfo, lumStand: lum(stand), lumEye: lum(eye), lightFactor: S.LightFactor(stand),
+        tm: { pano: t1 - t0, build: t2 - t1, inst: t3 - t2 },
     };
 }
 
 const ops = {
-    async load(m) { base = m.base || base; return await load(); },
+    async load(m) { base = m.base || base; const r = await load(); r.dl = NETLOG.splice(0); return r; },
     world() { const w = S.WorldMesh(); return { pos: w.attrs.POSITION, col: w.attrs.COLOR, uv: w.attrs.TEXCOORD0, index: w.index.slice() }; },
     // 測試用（DiyGlow.FxPlaces）：直接指定地面上的一點
     go(m) { const hit = { x: m.x, y: S.Ground(m.x, m.z), z: m.z }, r = S.Place(hit); return { stand: V(r.stand), kind: r.kind, houseAt: V(hit) }; },
@@ -103,7 +113,7 @@ const ops = {
         const r = S.PlaceToward(m.stand, has, h, m.dh);
         return { ok: r.ok, stand: V(r.stand), kind: r.kind, houseAt: V(r.at), far: Math.hypot(r.stand.x - m.stand[0], r.stand.z - m.stand[2]) };
     },
-    async build(m) { return await build(m.pl); },
+    async build(m) { const r = await build(m.pl); r.dl = NETLOG.splice(0); return r; },
 };
 const transfers = r => { const t = []; if (r) for (const v of Object.values(r)) { if (v instanceof ArrayBuffer) t.push(v); else if (ArrayBuffer.isView(v)) t.push(v.buffer); } return [...new Set(t)]; };
 onmessage = async e => {

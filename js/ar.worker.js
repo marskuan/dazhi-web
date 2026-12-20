@@ -6,7 +6,7 @@ import { Engine, DZM, NET } from './dzm-engine.js';
 import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 
 let eng = null, sess = null, camKey = '', lastState = DZM.NO_POSE, netDoneT = -1e9, useNet = true, t0 = -1;
-import { fetchBytes as getBytes } from './net.js';
+import { fetchBytes as getBytes, NETLOG } from './net.js';
 import { joinNet16 } from './net16.js';
 const fetchBytes = async u => new Uint8Array(await getBytes(u));
 
@@ -27,7 +27,7 @@ async function init(base) {
         ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
         sess = await ort.InferenceSession.create(await netP, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
     } catch (e) { sess = null; useNet = false; eng.setParam('use_net', 0); eng.setParam('use_guide', 1); postMessage({ type: 'status', text: 'AI 模型載不起來，改用對準輪廓的方式：' + e.message }); }
-    postMessage({ type: 'ready', net: !!sess, threads: ort.env.wasm.numThreads });
+    postMessage({ type: 'ready', net: !!sess, threads: ort.env.wasm.numThreads, dl: NETLOG.splice(0) });
 }
 
 async function frame(m) {

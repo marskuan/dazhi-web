@@ -1,5 +1,5 @@
 // 大直光害・網頁版主程式（對應 Unity 版的 DzSkyMode.cs：每幀排繪製順序、街景走動、介面）
-import { fetchBytes } from './net.js';
+import { fetchBytes, NETLOG } from './net.js';
 import { U, K, St, prm, applyParams, SkyGlow, ColorWave, updateLight, frame, EnterMix, WalkDur, smooth, Nelm, CountVisible, test } from './sky.js';
 import * as G from './glx.js';
 import * as SH from './shaders.js';
@@ -39,6 +39,22 @@ if (Q.has('snap') || Q.has('t')) test.snap = true;
 
 function toast(msg, ms = 2600) { const e = $('toast'); e.textContent = msg; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
 function status(msg) { $('load').textContent = msg; }
+// ---- 載入時間：從按按鈕起算，每一段「下載了多少、最後一個檔幾秒下載完、幾秒可以用」（?timing 顯示在畫面上，也印在主控台）
+const TM = {
+    t0: 0, rows: [],
+    now: () => performance.timeOrigin + performance.now(),
+    start() { this.t0 = this.now(); this.rows = []; NETLOG.splice(0); },
+    mark(label, dl = []) {
+        if (!this.t0) return;
+        const all = [...NETLOG.splice(0), ...dl], mb = all.reduce((a, e) => a + (e.b || 0), 0) / 1048576;
+        const sec = t => ((t - this.t0) / 1000).toFixed(1);
+        const lastDl = all.length ? Math.max(...all.map(e => e.e)) : 0;
+        this.rows.push(label + '：' + sec(this.now()) + ' 秒' + (all.length ? `（下載 ${mb.toFixed(1)} MB，${all.length} 個檔，最後一個在 ${sec(lastDl)} 秒下載完）` : ''));
+        this.show();
+    },
+    span(label, t1) { this.rows.push(label + '：' + ((this.now() - t1) / 1000).toFixed(1) + ' 秒'); this.show(); },
+    show() { console.log('[載入時間]\n' + this.rows.join('\n')); if (Q.has('timing')) { $('timing').textContent = this.rows.join('\n'); $('timing').classList.add('on'); } },
+};
 
 // ---------------------------------------------------------------- 初始化
 async function init() {
@@ -73,6 +89,9 @@ async function init() {
     resize(); addEventListener('resize', resize);
     requestAnimationFrame(loop);
 
+    // 下載過的檔存在瀏覽器裡（sw.js）；本機開發時不開，免得改了資料還讀到舊的（?sw 強制開）
+    if ('serviceWorker' in navigator && (Q.has('sw') || !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) && !Q.has('nosw'))
+        navigator.serviceWorker.register('sw.js').catch(e => console.warn('離線存檔開不起來', e));
     table = new Table(gl, G, U, T);
     status('');
     $('load').classList.add('off');
@@ -83,37 +102,46 @@ async function init() {
 }
 
 // ---- 桌上模型（相機 AR，或沒有模型時用手轉著看）
+// 順序：桌上光點（約 2 MB）先下載、先顯示 → 辨識（AI＋辨識資料，約 16 MB）在背景載，好了自動切到相機 → 再預先載街景
+//   一個一個來，光點才不會跟大檔搶網路；相機在按按鈕的當下就先開（不佔網路）
 async function startTable(useCam) {
     $('start').classList.remove('on'); $('load').classList.remove('off');
+    TM.start();
     try {
-        if (useCam && !Q.has('rec')) { const a0 = new AR(gl, T); await a0.askOrientation(); ar = a0; }      // iPhone：方向感測器要在按按鈕的當下問
-        else if (useCam) ar = new AR(gl, T);
-        // 桌上光點（約 2 MB）和辨識（AI＋辨識資料，約 16 MB）同時下載
-        let arP = null;
-        if (ar) {
-            ar.onStatus = status;
-            if (Q.has('hfov')) ar.hfov = +Q.get('hfov');
-            if (Q.has('sensor')) ar.sensor = Q.get('sensor');
-            arP = ar.start({ rec: Q.get('rec') }).then(() => null, e => e);
-        }
-        const info = await table.load('data/', ar ? () => { } : status);
+        let pend = null;
+        if (useCam && !Q.has('rec')) { pend = new AR(gl, T); await pend.askOrientation(); pend.openCam().catch(() => { }); }   // iPhone：方向感測器要在按按鈕的當下問
+        else if (useCam) pend = new AR(gl, T);
+        await table.load('data/', status);
         mountTableUI($('tableCtl'), () => { }, { save: !Q.has('shot') && !Q.has('nosave') });
         if (Q.has('style')) applyStyle(+Q.get('style'));
         for (const [k, v] of Q) if (k.startsWith('tp.')) tablePrm[k.slice(3)] = +v;
-        if (ar) {
-            const e = await arP;
-            if (e) { console.error(e); ar.stop(); ar = null; toast('相機開不起來，改成用手轉著看（' + e.message + '）', 5000); }
-        }
         setMode('table');
         $('load').classList.add('off');
-        if (!Q.has('shot')) toast(ar ? '把鏡頭對準模型；在模型上點兩下可以走進街景' : '拖曳旁邊可以轉、在模型上點兩下可以走進街景', 5000);
-        loadStreet().catch(e => { console.error(e); });
+        TM.mark('看到桌上光點');
+        if (!pend) {
+            if (!Q.has('shot')) toast('拖曳旁邊可以轉、在模型上點兩下可以走進街景', 5000);
+            prefetchStreet();
+            return;
+        }
+        st.arPending = pend;
+        if (!Q.has('shot')) toast('辨識準備中，先用手轉著看；好了會自動切到相機', 4000);
+        if (Q.has('hfov')) pend.hfov = +Q.get('hfov');
+        if (Q.has('sensor')) pend.sensor = Q.get('sensor');
+        pend.onStatus = () => { };
+        pend.start({ rec: Q.get('rec') }).then(() => {
+            ar = pend; TM.mark('辨識可以用', pend.dl);
+            if (!Q.has('shot')) toast('把鏡頭對準模型；在模型上點兩下可以走進街景', 5000);
+        }, e => {
+            console.error(e); pend.stop(); TM.mark('辨識失敗');
+            toast('相機開不起來，改成用手轉著看（' + e.message + '）', 5000);
+        }).finally(() => { st.arPending = null; prefetchStreet(); });
     } catch (e) { console.error(e); status('啟動失敗：' + e.message); }
 }
+function prefetchStreet() { loadStreet().catch(e => { console.error(e); }); }
 let skyP = null;
 function loadSky() {
     skyP ??= Promise.all([
-        G.loadImage('data/tex/mw_4k.jpg'), G.loadImage('data/tex/T21_lm0.png'), G.loadImage('data/tex/T21_lm1.png'),
+        G.loadImage('data/tex/mw_4k.jpg'), G.loadImage('data/tex/T21_lm0.webp'), G.loadImage('data/tex/T21_lm1.webp'),      // 無損 WebP，像素跟 png 一樣
         fetchBytes('data/T21_up.bytes').catch(() => null),
         fetchBytes('data/DzStars.bytes').catch(() => null),
     ]).then(([mw, lm0, lm1, up, stars]) => {
@@ -124,8 +152,9 @@ function loadSky() {
     });
     return skyP;
 }
-async function loadStreet() {
-    if (link) return;
+let streetP = null;
+function loadStreet() { return streetP ??= loadStreetOnce(); }     // 只載一次；之後再呼叫就是等同一個
+async function loadStreetOnce() {
     link = new StreetLink();
     const sky = loadSky();
     const info = await link.load(st.mode === 'street' ? status : () => { });
@@ -133,11 +162,13 @@ async function loadStreet() {
     Object.assign(St, info.st);
     st.world = makeWorld(await link.world());
     st.streetReady = true;
+    TM.mark('街景資料好了', info.dl);
 }
 async function startStreetOnly() {
     $('start').classList.remove('on'); $('load').classList.remove('off');
     try {
         status('載入街景資料…'); st.mode = 'street';
+        TM.start();
         await loadStreet();
         status('生成粒子…');
         const x = Q.has('x') ? +Q.get('x') : null, z = Q.has('z') ? +Q.get('z') : null;
@@ -150,14 +181,17 @@ async function startStreetOnly() {
 }
 // 在桌上模型點兩下（DzSkyMode.RequestStreet）：o、d＝光點座標（實體公尺）裡的視線
 async function requestStreet(o, d) {
-    if (!st.streetReady) { toast('街景準備中，稍等'); return; }
     if (st.busy) { toast('街景準備中…'); return; }
     st.busy = true;
     try {
+        if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或還輪不到）就現在載
         const pl = await link.enter(o, d);
         if (!pl) { toast('點在模型上再試一次'); return; }
         toast('走進街景…', 6000);
-        const np = await makePlace(await link.build(pl));
+        const tb = TM.now();
+        const bd = await link.build(pl), tm = bd.tm, tc = TM.now();
+        const np = await makePlace(bd);
+        TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
         freePlace(st.old); st.old = null; freePlace(st.place); st.place = np; st.walkT = 1;
         st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(BOARD[0] * 2500 - np.stand[0], BOARD[2] * 2500 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         setMode('street');
@@ -417,7 +451,7 @@ function placeText() {
 const AR_STATE = ['把鏡頭對準模型…', '追蹤中', '追蹤中（靠感測器撐著）', '追蹤中（不太穩）'];
 function refreshUI() {
     if (st.mode === 'table') {
-        $('info1').textContent = ar ? (ar.ready ? AR_STATE[ar.stats.state] || '' : '準備辨識…') : '大直・桌上模型';
+        $('info1').textContent = ar ? (ar.ready ? AR_STATE[ar.stats.state] || '' : '準備辨識…') : st.arPending ? '辨識準備中…（先用手轉著看）' : '大直・桌上模型';
         $('info2').textContent = ar && Q.has('debug') ? `辨識 ${ar.stats.fps.toFixed(1)} 次／秒　引擎 ${ar.stats.engMs.toFixed(0)} ms　AI ${ar.stats.netMs.toFixed(0)} ms　信心 ${ar.stats.conf.toFixed(2)}　感測器${ar.oriOk ? '有' : '沒有'}` : '';
         $('credit').textContent = '';
         return;
