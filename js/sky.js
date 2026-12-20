@@ -334,6 +334,7 @@ export function StreetGlobals(sqm, tint, Ladapt) {
 // ------------------------------------------------------------------ DzColorWave：調色時新顏色像水波一樣往外傳
 export const ColorWave = (() => {
     const N = 24, RATE = 15, T_MODEL = 1.2, T_STREET = 1.4, PULSE = 0.6, MODEL_R = 390;
+    const MIN_PULSE = 0.5;   // 0.53：有在改顏色時，波的強度至少這麼多（0…1）
     const RIPPLE = 1, STIR = 1, TAIL = 8, RIP_P = 0.36, STIR_T = 0.13;
     let hist = [], activeUntil = -1, t0 = -1;
     const arr = new Float32Array(N * 4), arr2 = new Float32Array(N * 4), ws = new Float32Array(N + TAIL + 1);
@@ -361,7 +362,7 @@ export const ColorWave = (() => {
         for (let k = 0; k <= N + TAIL; k++) {
             const b = At(now - (k + 1) / RATE);
             const rate = (Math.abs(a[0] - b[0]) / 2 + Math.abs(a[1] - b[1]) / 360 + Math.abs(a[2] - b[2]) / 2) * RATE;
-            ws[k] = clamp01(rate * PULSE);
+            ws[k] = rate > 0.02 ? Math.max(MIN_PULSE, clamp01(rate * PULSE)) : clamp01(rate * PULSE);   // 0.53 保底：慢慢拉也看得到
             if (k < N) { arr[k * 4] = a[0]; arr[k * 4 + 1] = a[1]; arr[k * 4 + 2] = a[2]; arr[k * 4 + 3] = ws[k]; }
             a = b;
         }

@@ -194,7 +194,7 @@ void main()
     c *= _DzBody.z * (0.7 + 0.6 * h2);
     vec3 tm = 1.0 - exp(-c);
     float mx0 = max(tm.r, max(tm.g, tm.b));
-    c *= 1.0 + 1.2 * gPulse + 0.5 * max(gRip, 0.0);
+    c *= 1.0 + 2.6 * gPulse + 1.0 * max(gRip, 0.0);   // 0.53：1.2／0.5 → 2.6／1.0
     // ---- 密度 ----
     float sc = uScreen.y / 1080.0;
     float pxk1 = uScreen.y * 0.5 * abs(uP11);
