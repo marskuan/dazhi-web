@@ -22,6 +22,13 @@ const CORE = `
 uniform float _DzDensity, _DzSize, _DzSizeVar, _DzBright, _DzWaveStr, _DzWavePeriod, _DzFlow;
 uniform float _DzCityLight, _DzTimeOverride, _DzPxK, _DzBR, _DzWL, _DzMeter;
 uniform vec4 _DzColHome, _DzColShop, _DzColTower;
+// 0.54「我的設計」（DzPlan）：照分區換成規劃的光色、每盞光設上限；_DzPlan＝0 現在、1 我的設計
+uniform float _DzPlan, _DzPlanTyp; uniform sampler2D _DzZoneTex; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneCol[4];
+vec4 PlanZone(vec2 real)
+{
+    vec4 z = textureLod(_DzZoneTex, real * _DzZoneSize.zw, 0.0);
+    return z / max(dot(z, vec4(1.0)), 1e-4);
+}
 // 色彩（調光面板）：色相（度）、彩度（倍）、白平衡（−1 冷～＋1 暖）
 uniform float _DzHue, _DzSat, _DzTemp;
 // 動態：六種模式的權重。_DzModeA＝(呼吸, 游動, 漩渦, 上升)　_DzModeB＝(波紋, 閃爍, –, –)
@@ -264,7 +271,18 @@ void main()
     lc = (aUV3.x > 1.5) ? _DzColTower.rgb : lc;
     lc = mix(lc, _DzSilkCol.rgb, sat(silkA * 1.6));      // 飄遠的：從亮心的白紫變成深藍
     lc = GradeP(lc, gp);
-    vCol = lc * silkB * fade * k * aUV3.y * _DzBR * max(_DzBright, 0.0) * (0.6 + 1.3 * crest) / (0.6 + 0.4 * m0) * max(bm, 0.0) * vis * areaK;
+    float planK = 1.0;
+    if (_DzPlan > 0.001)
+    {   // 0.54 我的設計：光色換成這一區規劃的色溫（亮度照原本的光）；這一盞的亮度（光本身 × 亮度滑桿）超過這一區的上限就壓到上限
+        vec4 zw = PlanZone(pr.xz);
+        vec3 zc = zw.x * _DzZoneCol[0].rgb + zw.y * _DzZoneCol[1].rgb + zw.z * _DzZoneCol[2].rgb + zw.w * _DzZoneCol[3].rgb;
+        float cap = dot(zw, vec4(_DzZoneCol[0].a, _DzZoneCol[1].a, _DzZoneCol[2].a, _DzZoneCol[3].a));
+        float lum0 = max(dot(lc, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+        lc = mix(lc, zc / max(dot(zc, vec3(0.2126, 0.7152, 0.0722)), 1e-4) * lum0, _DzPlan);
+        float lvl = aUV3.y / max(_DzPlanTyp, 0.1) * max(_DzBright, 0.0);     // 1＝現在一般的一盞
+        planK = mix(1.0, min(1.0, cap / max(lvl, 1e-4)), _DzPlan);
+    }
+    vCol = lc * planK * silkB * fade * k * aUV3.y * _DzBR * max(_DzBright, 0.0) * (0.6 + 1.3 * crest) / (0.6 + 0.4 * m0) * max(bm, 0.0) * vis * areaK;
     vC = c;
 }
 `;
@@ -407,4 +425,53 @@ void main()
         m = mix(m, vec3(l, l, l), 0.7) * (0.45 + 0.9 * h);        // 掉色：條紋偏灰白，每欄亮度不同
     }
     o = vec4(m * on, 1.0);
+}`;
+
+// ---------------------------------------------------------------- 0.56「規劃圖」（DzZone.shader）：畫在實體模型網格上
+//   房子整棟一個分區（aZ＝0–3）、地面（aZ＝4）用 1 m 分區圖點取樣；顏色＝規劃的光色；明度：房子最亮、街道中間、山區最暗
+//   不畫線條、不加花紋、不做柔邊；打開時從模型中央往外鋪開（邊緣是硬的）
+export const ZONE_VS = HEAD + `
+uniform mat4 uVP, uObjToWorld;
+uniform vec3 uCamPos;
+uniform float _DzDiagram, _DzMeter;
+layout(location = 0) in vec3 aV;
+layout(location = 1) in float aZ;
+out vec2 vR; out vec3 vOp; out vec3 vVd; out float vZb;
+void main()
+{
+    gl_Position = uVP * (uObjToWorld * vec4(aV, 1.0));
+    float m = max(_DzMeter, 1e-6);
+    vR = aV.xz / m; vOp = aV / m;
+    vec3 camO = (inverse(uObjToWorld) * vec4(uCamPos, 1.0)).xyz;
+    vVd = camO - aV;
+    vZb = aZ;
+    if (_DzDiagram <= 0.001) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+export const ZONE_FS = HEAD + `
+uniform float _DzDiagram; uniform sampler2D _DzZoneFine; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneCol[4]; uniform vec4 _DzZoneBW, _DzZoneBL;
+in vec2 vR; in vec3 vOp; in vec3 vVd; in float vZb;
+out vec4 o;
+void main()
+{
+    // 面的明暗（物件空間的面法線，翻成朝向鏡頭那一面）：屋頂亮、牆暗一點
+    vec3 n = normalize(cross(dFdy(vOp), dFdx(vOp)));
+    if (dot(n, vVd) < 0.0) n = -n;
+    float ndl = clamp(dot(n, normalize(vec3(-0.35, 1.0, 0.45))), 0.0, 1.0);
+    float lit = 0.66 + 0.34 * ndl;
+    bool bldg = vZb < 3.5;
+    float v = bldg ? floor(vZb + 0.5) : floor(texture(_DzZoneFine, vR * _DzZoneSize.zw).r * 255.0 / 30.0 + 0.5);
+    bool hill = !bldg && v > 3.5;
+    float zf = hill ? v - 4.0 : v;
+    vec4 w = vec4(zf < 0.5 ? 1.0 : 0.0, abs(zf - 1.0) < 0.5 ? 1.0 : 0.0, abs(zf - 2.0) < 0.5 ? 1.0 : 0.0, zf > 2.5 ? 1.0 : 0.0);
+    float b = dot(w, bldg ? _DzZoneBW : _DzZoneBL);
+    vec3 col = w.x * _DzZoneCol[0].rgb + w.y * _DzZoneCol[1].rgb + w.z * _DzZoneCol[2].rgb + w.w * _DzZoneCol[3].rgb;
+    // 房子：淺（規劃色淡一點、接近白模）；街道：中；山：暗（數值是線性色彩）
+    float val = bldg ? 0.50 + 0.45 * b : (hill ? 0.035 + 0.05 * b : 0.16 + 0.16 * b);
+    float sat = bldg ? 0.55 : 0.85;
+    vec3 tint = pow(mix(vec3(1.0), pow(col, vec3(1.0 / 2.2)), sat), vec3(2.2));   // 在螢幕色彩上混白：2200K 保持琥珀、不偏粉紅
+    vec3 c = tint * val * lit;
+    // 打開時從模型中央往外鋪開：硬邊
+    float d = length(vR - _DzZoneSize.xy * 0.5);
+    float a = d < _DzDiagram * 520.0 ? 0.97 : 0.0;
+    o = vec4(c, a);
 }`;

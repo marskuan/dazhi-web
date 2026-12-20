@@ -37,16 +37,26 @@ uniform mat4 uVP;
 uniform float uP11;
 uniform vec2 uScreen;
 vec3 gGp; vec3 gLamp; vec3 gWin; float gPulse; float gRip; float gEnv;
+// 0.54「我的設計」（DzPlan）：分區、每區的光色和上限；_DzPlanOrg＝世界座標 − 真實座標（appendStreet 送）
+uniform float _DzPlan; uniform sampler2D _DzZoneTex; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneCol[4]; uniform vec4 _DzZoneLamp; uniform vec4 _DzPlanOrg;
+float gPlanM = 0.0, gPlanW = 1.0, gPlanL = 1.0; vec3 gPlanCol = vec3(1.0);
+vec3 PlanCol(vec3 c)      // 0.54：光色換成這一區規劃的色溫（亮度不變）
+{
+    if (gPlanM <= 0.0) return c;
+    float l = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    return mix(c, gPlanCol / max(dot(gPlanCol, vec3(0.2126, 0.7152, 0.0722)), 1e-4) * l, gPlanM);
+}
 
 vec3 LmParts(vec2 uv, float skyK, vec3 lampC, vec3 winC, out vec3 part, out vec3 usr)
 {
     vec3 a = textureLod(_DzLm0, uv, 0.0).rgb; a *= a;
     vec3 b = textureLod(_DzLm1, uv, 0.0).rgb; b *= b;
     float win = dot(vec4(a.g, a.b, b.r, b.g), _DzLmBin);
-    float sl = a.r * _DzLmK.x, sw = win * _DzLmK.y;
-    vec3 cl = sl * _DzLmLampCol0.rgb, cw = sw * _DzLmWinCol0.rgb, cs = b.b * _DzLmK.z * skyK * _DzStreetAmb.rgb;
+    float sl = a.r * _DzLmK.x * gPlanL, sw = win * _DzLmK.y * gPlanW;
+    vec3 l0 = PlanCol(_DzLmLampCol0.rgb), w0 = PlanCol(_DzLmWinCol0.rgb);
+    vec3 cl = sl * l0, cw = sw * w0, cs = b.b * _DzLmK.z * skyK * _DzStreetAmb.rgb;
     part = vec3(dot(cl, vec3(0.333)), dot(cw, vec3(0.333)), dot(cs, vec3(0.333)));
-    usr = sl * lampC + sw * winC + cs;
+    usr = sl * mix(lampC, l0, gPlanM) + sw * mix(winC, w0, gPlanM) + cs;
     return cl + cw + cs;
 }
 vec3 LmLight(vec2 uv, float skyK)
@@ -83,6 +93,20 @@ void CwSet(float dist)
     }
 }
 vec3 KindCol(float k) { return k > 1.5 ? _DzStColTower.rgb : (k > 0.5 ? _DzStColShop.rgb : _DzStColHome.rgb); }
+void PlanAt(vec3 w)         // 0.54：這一點在哪一區 → 光色、窗的上限、街燈的上限（要在 CwSet 之後）
+{
+    gPlanM = 0.0; gPlanW = 1.0; gPlanL = 1.0; gPlanCol = vec3(1.0);
+    if (_DzPlan <= 0.001) return;
+    vec2 r = (w - _DzPlanOrg.xyz).xz;
+    vec4 z = textureLod(_DzZoneTex, r * _DzZoneSize.zw, 0.0); z /= max(dot(z, vec4(1.0)), 1e-4);
+    gPlanCol = z.x * _DzZoneCol[0].rgb + z.y * _DzZoneCol[1].rgb + z.z * _DzZoneCol[2].rgb + z.w * _DzZoneCol[3].rgb;
+    gPlanM = _DzPlan;
+    gPlanW = mix(1.0, dot(z, vec4(_DzZoneCol[0].a, _DzZoneCol[1].a, _DzZoneCol[2].a, _DzZoneCol[3].a)), _DzPlan);
+    gPlanL = mix(1.0, dot(z, _DzZoneLamp), _DzPlan);
+    gLamp = PlanCol(gLamp) * gPlanL; gWin = PlanCol(gWin) * gPlanW;
+}
+vec3 PlanEm(vec3 c) { return PlanCol(c) * gPlanW; }      // 亮窗、招牌本身
+vec3 PlanLamp(vec3 c) { return PlanCol(c) * gPlanL; }    // 燈芯、光暈
 float H1(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
 float Spike(vec2 q, vec2 d)
 {
@@ -150,7 +174,7 @@ void main()
     if (dot(nrm, ov) > 0.0) nrm = -nrm;
     vec3 wc = ov + uObj;
     float d0 = max(length(wc - uCamPos), 0.05);
-    CwSet(d0);
+    CwSet(d0); PlanAt(wc);
     float bright = max(_DzBright, 0.0);
     float winOn = isWin * step(aE.w, _DzStreetWin.w) * step(1e-3, bright);
     float ek = floor(aE.w * 0.5 + 1e-3), ew = aE.w - 2.0 * ek, edge = ek / 15.0;
@@ -164,7 +188,7 @@ void main()
     else if (isWin > 0.5)
     {
         float kf = aE.x > 1.5 ? 1.5 : (aE.x > 0.5 ? 2.5 : 1.0);
-        vec3 em = Grade(KindCol(aE.x)) * aC.rgb * (aE.y * kf * _DzStreetWin.x);
+        vec3 em = PlanEm(Grade(KindCol(aE.x))) * aC.rgb * (aE.y * kf * _DzStreetWin.x);
         c = mix(vec3(0.030, 0.036, 0.048) * (_DzStreetAmb.rgb * (0.6 + aE.z)), em, winOn);
     }
     else
@@ -316,7 +340,7 @@ void main()
     vec3 wc = aV + uObj;
     vec3 V = wc - uCamPos;
     float dist = max(length(V), 0.05);
-    CwSet(dist);
+    CwSet(dist); PlanAt(wc);
     vec3 toCam = -V / dist;
     float pxk = uScreen.y * 0.5 * abs(uP11) / dist;
     float bright = max(_DzBright, 0.0);
@@ -331,7 +355,7 @@ void main()
     float gpx = _DzStreetLens.z * (uScreen.y / 1080.0) * sqrt(app);
     float s3 = (_DzLens > 0.5 && halo > 0.5) ? max(spx * s2, gpx) / max(spx, 1e-4) : s2;
     vec3 w = wc + (uCamR * q.x + uCamU * q.y) * (sig * s3 * 2.0 * vis) + toCam * 0.4;
-    vec3 lc0 = Grade(KindCol(aE.x)) * aE.y * bright * (_DzLens > 0.5 ? max(_DzDensity, 0.0) / 0.8 : 1.0);
+    vec3 lc0 = PlanLamp(Grade(KindCol(aE.x))) * aE.y * bright * (_DzLens > 0.5 ? max(_DzDensity, 0.0) / 0.8 : 1.0);
     float fxK = 1.0 - ss(0.0, 0.5, _DzFx.x) * mix(0.6, 1.0, halo);
     vec3 lc = lc0 * mix(_DzStreetK.y, _DzStreetK.z, halo) / (s2 * s2) * fxK;
     x.y = halo * sat((spx * s2 - 7.0) / 10.0);
@@ -384,7 +408,7 @@ void main()
     vec3 cell = floor(vOp * 5.0);
     float cn = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     vec3 V = vWp - uCamPos;
-    CwSet(length(V));
+    CwSet(length(V)); PlanAt(vWp);
     float hole = sat(_DzFx.z) * (0.10 + 0.55 * ss(45.0, 200.0, length(V)));
     if (1.0 - max(ss(0.0, 0.7, _DzFx.x), hole) * 1.02 - (ign * 0.70 + cn * 0.29) < 0.0) discard;
     vec3 n = normalize(cross(dFdx(vWp), dFdy(vWp)));

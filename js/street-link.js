@@ -19,4 +19,6 @@ export class StreetLink {
     enter(o, d) { return this.call('enter', { o, d }); }
     walk(eye, d, stand, dh) { return this.call('walk', { eye, d, stand, dh }); }
     build(pl) { return this.call('build', { pl }); }
+    enterAt(x, z) { return this.call('enterAt', { x, z }); }
+    mapPixels() { return this.call('mapPixels'); }
 }

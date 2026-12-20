@@ -114,7 +114,71 @@ const ops = {
         return { ok: r.ok, stand: V(r.stand), kind: r.kind, houseAt: V(r.at), far: Math.hypot(r.stand.x - m.stand[0], r.stand.z - m.stand[2]) };
     },
     async build(m) { const r = await build(m.pl); r.dl = NETLOG.splice(0); return r; },
+    // 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z) 從正上方往下找落腳點，跟點兩下一樣站上去
+    enterAt(m) {
+        const hit = S.Raycast({ x: m.x, y: 2000, z: m.z }, { x: 0, y: -1, z: 0 });
+        if (!hit || hit.ok === false) return null;
+        const h = hit.hit, r = S.Place(h);
+        return { stand: V(r.stand), kind: r.kind, houseAt: V(h) };
+    },
+    // 0.59 小地圖的圖層（DzControlUI.BuildMapPixels）：房子外框、雞南山邊界、模型邊界畫成細線；回傳每格的不透明度（第 0 列＝z＝0）
+    async mapPixels() {
+        let zf = null;
+        try { zf = new Uint8Array(await bytes(base + 'T21_zone_fine.bytes', false) || new ArrayBuffer(0)); } catch (e) { zf = null; }
+        return { w: S.NX * MAP_PX, h: S.NY * MAP_PX, a: buildMapPixels(zf) };
+    },
 };
+// ---------------------------------------------------------------- 小地圖（DzControlUI 0.59／0.63）：等值線（marching squares）→ 細線（反鋸齒）
+const MAP_PX = 2;                       // 1 m＝2 px
+function segDist(px, py, ax, ay, bx, by) {
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+    const t = l2 > 0 ? Math.min(Math.max(((px - ax) * dx + (py - ay) * dy) / l2, 0), 1) : 0;
+    return Math.hypot(px - ax - dx * t, py - ay - dy * t);
+}
+function seg(a, W, H, x0, y0, x1, y1, wid, alpha) {
+    const r = wid * 0.5 + 1;
+    const ia = Math.max(0, (Math.min(x0, x1) - r) | 0), ib = Math.min(W - 1, (Math.max(x0, x1) + r) | 0);
+    const ja = Math.max(0, (Math.min(y0, y1) - r) | 0), jb = Math.min(H - 1, (Math.max(y0, y1) + r) | 0);
+    for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) {
+        const d = segDist(i + 0.5, j + 0.5, x0, y0, x1, y1), cov = Math.min(Math.max(wid * 0.5 + 0.5 - d, 0), 1) * alpha, k = j * W + i;
+        if (cov > a[k]) a[k] = cov;
+    }
+}
+function contour(a, W, H, NX, NY, inside, wid, alpha) {
+    const S2 = MAP_PX, h = 0.5 * S2;
+    for (let j = 0; j + 1 < NY; j++) for (let i = 0; i + 1 < NX; i++) {
+        const c = (inside(j * NX + i) ? 1 : 0) | (inside(j * NX + i + 1) ? 2 : 0) | (inside((j + 1) * NX + i + 1) ? 4 : 0) | (inside((j + 1) * NX + i) ? 8 : 0);
+        if (c === 0 || c === 15) continue;
+        const x0 = (i + 0.5) * S2, y0 = (j + 0.5) * S2;
+        const B = [x0 + h, y0], Rt = [x0 + S2, y0 + h], T = [x0 + h, y0 + S2], L = [x0, y0 + h];
+        const g = (p, q) => seg(a, W, H, p[0], p[1], q[0], q[1], wid, alpha);
+        switch (c) {
+            case 1: case 14: g(L, B); break;
+            case 2: case 13: g(B, Rt); break;
+            case 3: case 12: g(L, Rt); break;
+            case 4: case 11: g(Rt, T); break;
+            case 6: case 9: g(B, T); break;
+            case 7: case 8: g(L, T); break;
+            case 5: g(L, T); g(B, Rt); break;
+            case 10: g(L, B); g(Rt, T); break;
+        }
+    }
+}
+function buildMapPixels(zf) {
+    const NX = S.NX, NY = S.NY, W = NX * MAP_PX, H = NY * MAP_PX, a = new Float32Array(W * H), bm = new Uint8Array(NX * NY);
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const x = i + 0.5, z = j + 0.5; bm[j * NX + i] = S.Top(x, z) > S.Ground(x, z) + 2.5 ? 1 : 0; }
+    contour(a, W, H, NX, NY, k => bm[k] === 1, 1.4, 0.95);
+    if (zf && zf.length >= 16 + NX * NY) {
+        const dv = new DataView(zf.buffer, zf.byteOffset, zf.byteLength);
+        if (dv.getInt32(4, true) === NX && dv.getInt32(8, true) === NY) contour(a, W, H, NX, NY, k => (zf[16 + k] & 3) === 0, 1.4, 0.6);   // 雞南山（E1）的邊界：淡一點的線
+    }
+    const m = 1.5 * MAP_PX;                                                    // 模型邊界（往內縮一點）
+    seg(a, W, H, m, m, W - m, m, 1.4, 0.9); seg(a, W, H, W - m, m, W - m, H - m, 1.4, 0.9);
+    seg(a, W, H, W - m, H - m, m, H - m, 1.4, 0.9); seg(a, W, H, m, H - m, m, m, 1.4, 0.9);
+    const out = new Uint8Array(W * H);
+    for (let j = 2; j < H - 2; j++) for (let i = 2; i < W - 2; i++) out[j * W + i] = Math.round(Math.min(Math.max(a[j * W + i], 0), 1) * 255);   // 0.63 最外兩圈清空
+    return out;
+}
 const transfers = r => { const t = []; if (r) for (const v of Object.values(r)) { if (v instanceof ArrayBuffer) t.push(v); else if (ArrayBuffer.isView(v)) t.push(v.buffer); } return [...new Set(t)]; };
 onmessage = async e => {
     const m = e.data;

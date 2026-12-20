@@ -1,6 +1,7 @@
 // 天空與燈光的計算：Unity 版 DzSky.cs、DzSkyGlow.cs、DzColorWave.cs，以及 DzSkyMode.cs 裡跟畫面亮度有關的算式
 //   座標跟 Unity 版一樣：x 東、y 上、z 北（公尺）；向量一律用 [x, y, z] 陣列
 //   U＝全域著色器參數（等同 Unity 的 Shader.SetGlobal*，名稱也一樣）；畫的時候每個著色器自己去 U 找同名的值
+import { Plan } from './plan.js';
 export const U = {};
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.min(Math.max(x, a), b);
@@ -117,6 +118,7 @@ export const SkyGlow = (() => {
     const AZ = 48, EL = 12, CH = 5;
     const BA0 = 3.0e-4, HA = 1500, BR0 = 1.16e-5, HR = 8000, GHG = 0.65, NAT = 1.71e-4;
     let nx = 0, ny = 0, G = 0, Ug = null;
+    let ZF = null; const NZ = Plan.N;                   // 0.54 每格四區各佔幾成（Plan）→ Trace 另外分區記一份，「我的設計」照每區的上限加起來
     const Mbar = new Float32Array(CH);
     const st = { AZ, EL, CH, Ready: false, Kc: 0, LocZen0: 0, Cal: 0, CityShare: 0, PhysRatio: 0, T0: null, tex: new Float32Array(AZ * EL * 4), texDirty: false, LastFlux: 0, LastLocalZen: 0, Mbar };
     const PhA = c => (1 - GHG * GHG) / (4 * Math.PI * Math.pow(1 + GHG * GHG - 2 * GHG * c, 1.5));
@@ -142,8 +144,9 @@ export const SkyGlow = (() => {
     }
     // 站在 stand：模型裡每一格往上的光，在每個方向的天空造成多少亮度。回傳 [種類][高度][方位]
     function Trace(stand) {
-        const T = new Float32Array(CH * EL * AZ);
+        const T = new Float32Array((ZF ? 1 + NZ : 1) * CH * EL * AZ);
         if (!Ug) return T;
+        const accz = new Float64Array(NZ * CH);
         const NS = 16, q = Math.pow(6000 / 4, 1 / NS); let soft = 0.35 * G; soft *= soft;
         const acc = new Float64Array(CH), ext0 = Ext(0);
         // 先把有光的格子挑出來（跟原本逐格跳過是同一件事）
@@ -154,7 +157,7 @@ export const SkyGlow = (() => {
             for (let i = 0; i < AZ; i++) {
                 const az = (i + 0.5) / AZ * 2 * Math.PI;
                 const dx = Math.sin(az) * ce, dz = Math.cos(az) * ce, dy = se;
-                acc.fill(0);
+                acc.fill(0); accz.fill(0);
                 let tau = 0;
                 for (let a = 0; a < NS; a++) {
                     const s0 = 4 * Math.pow(q, a), s = s0 * Math.sqrt(q), ds = s0 * (q - 1);
@@ -170,9 +173,14 @@ export const SkyGlow = (() => {
                         const cs = -(rx * dx + rz * dz + h * dy) / rho;
                         const w = G * G * (ct / Math.PI) / r2 * Math.exp(-rho * 0.5 * (ext0 + ext)) * (ba * PhA(cs) + br * PhR(cs)) * ds * tEye;
                         acc[0] += Ug[o] * w; acc[1] += Ug[o + 1] * w; acc[2] += Ug[o + 2] * w; acc[3] += Ug[o + 3] * w; acc[4] += Ug[o + 4] * w;
+                        if (ZF) {
+                            const zo = (cells[c + 1] * nx + cells[c]) * NZ;
+                            for (let z = 0; z < NZ; z++) { const fz = ZF[zo + z]; if (fz <= 0) continue; for (let k = 0; k < CH; k++) accz[z * CH + k] += Ug[o + k] * w * fz; }
+                        }
                     }
                 }
                 for (let k = 0; k < CH; k++) T[(k * EL + j) * AZ + i] = acc[k];
+                if (ZF) for (let z = 0; z < NZ; z++) for (let k = 0; k < CH; k++) T[(((1 + z) * CH + k) * EL + j) * AZ + i] = accz[z * CH + k];
             }
         }
         return T;
@@ -184,6 +192,7 @@ export const SkyGlow = (() => {
         Ug = new Float32Array(nx * ny * CH);
         Ug.set(new Float32Array(buf.slice(12, 12 + Math.min(Ug.length * 4, (buf.byteLength - 12) & ~3))));
         for (let k = 0; k < CH; k++) { let s = 0; for (let o = 0; o < nx * ny; o++) s += Ug[o * CH + k]; Mbar[k] = s / (nx * ny); }
+        ZF = Plan.CellFrac(nx, ny, G);
         const R0 = Math.sqrt(nx * G * ny * G / Math.PI);
         st.Kc = CityKernel(R0, 30000);
         st.T0 = Trace([nx * G * 0.5, 0, ny * G * 0.5]);
@@ -199,11 +208,49 @@ export const SkyGlow = (() => {
         c[0] = b * d / 0.8; c[1] = bins[0] * m; c[2] = bins[1] * m; c[3] = bins[2] * m; c[4] = bins[3] * m;
     }
     const Lum = c => Math.max(dot(c, LUMA), 1e-5);
+    // 0.54 我的設計：模型裡的光照分區上限重新加起來（mix＝0 現在、1 我的設計）；回傳的陣列只有前面那一份（CH 種光）
+    let planT = null, planSrc = null, planKey = '';
+    function PlanT(T, bright, mix) {
+        const n = CH * EL * AZ;
+        if (mix <= 0 || !T || T.length < (1 + NZ) * n) return T;
+        const key = bright + ',' + mix;
+        if (planT && planSrc === T && planKey === key) return planT;
+        const out = new Float32Array(n);
+        const sk = new Float32Array(NZ * CH);
+        for (let z = 0; z < NZ; z++) for (let k = 0; k < CH; k++) sk[z * CH + k] = k === 0 ? Plan.LampK(z, bright) * Plan.QUOTA_LAMP : Plan.WinK(z, bright);   // 街燈：開幾成 × 燈具全遮光後往上只剩三成
+        for (let k = 0; k < CH; k++) for (let o = 0; o < EL * AZ; o++) {
+            let d = 0;
+            for (let z = 0; z < NZ; z++) d += sk[z * CH + k] * T[((1 + z) * CH + k) * EL * AZ + o];
+            const a = T[k * EL * AZ + o]; out[k * EL * AZ + o] = a + (d - a) * mix;
+        }
+        planT = out; planSrc = T; planKey = key;                    // 每次新開一份：Eval 用 T !== lastT 判斷要不要重算貼圖
+        return out;
+    }
+    // 我的設計：光色照規劃變暖（不跟白平衡滑桿）→ 散射少一些
+    const PlanSpec = (spec, mix) => spec + (1 - 0.35 * Plan.WARM - spec) * mix;
+    // 模型外的臺北：我的設計＝全臺北夜空額度（往上的光固定只剩現在的 QUOTA，亮度滑桿再推也不會變多）
+    const CityPart = (F, spec, mix) => {
+        const a = st.Kc * F * st.Cal * spec / L_CITY, b = st.Kc * (Plan.QUOTA_LAMP * Mbar[0] + Plan.QUOTA_WIN * Mbar[1]) * st.Cal * PlanSpec(spec, 1) / L_CITY;
+        return a + (b - a) * mix;
+    };
+    // 比較用（不動貼圖）：站在 T 那裡，天頂的燈量（城市＋模型裡的光；1＝大直現在）
+    function Zenith(T, bright, density, temp, mix) {
+        if (!st.Ready) return LightAmount(bright, density, temp);
+        if (!T) T = st.T0;
+        const c = new Float32Array(CH); Coef(bright, density, c);
+        const spec = temp < 0 ? 1 + 0.6 * -temp : 1 - 0.35 * temp;
+        const F = c[0] * Mbar[0] + c[1] * Mbar[1] + c[2] * Mbar[2] + c[3] * Mbar[3] + c[4] * Mbar[4];
+        const Tp = PlanT(T, bright, mix), k = st.Cal * PlanSpec(spec, mix); let zen = 0;
+        for (let o = AZ * (EL - 1); o < AZ * EL; o++) for (let q = 0; q < CH; q++) zen += c[q] * Tp[q * AZ * EL + o] * k / AZ;
+        return CityPart(F, spec, mix) + zen / L_CITY;
+    }
     const cf = new Float32Array(CH); let lastT = null, lastKey = '';
     // 回傳「城市那一部分」的燈量（1＝大直現在）；tint＝往上的光的顏色跟預設比；模型內的光照方向存進 st.tex（_DzSkyLocal）
     function Eval(T, bright, density, temp, lamp0, win0, lampG, winG) {
         if (!st.Ready) return { f: LightAmount(bright, density, temp), tint: [1, 1, 1] };
         if (!T) T = st.T0;
+        const pm = Plan.M;
+        T = PlanT(T, bright, pm);
         Coef(bright, density, cf);
         const spec = temp < 0 ? 1 + 0.6 * -temp : 1 - 0.35 * temp;
         const fl = cf[0] * Mbar[0], fw = cf[1] * Mbar[1] + cf[2] * Mbar[2] + cf[3] * Mbar[3] + cf[4] * Mbar[4], F = fl + fw;
@@ -213,10 +260,10 @@ export const SkyGlow = (() => {
         rl = [rl[0] / ref0[0], rl[1] / ref0[1], rl[2] / ref0[2]]; rw = [rw[0] / ref0[0], rw[1] / ref0[1], rw[2] / ref0[2]];
         let tint = [1, 1, 1];
         if (F > 1e-6) { const c = v3s(v3add(v3s(rl, fl), v3s(rw, fw)), 1 / F); tint = [clamp(c[0], 0.15, 3), clamp(c[1], 0.15, 3), clamp(c[2], 0.15, 3)]; }
-        const key = [bright, density, temp, ...rl, ...rw].map(x => x.toFixed(5)).join(',');
+        const key = [bright, density, temp, pm, ...rl, ...rw].map(x => x.toFixed(5)).join(',');
         if (T !== lastT || key !== lastKey) {
             lastT = T; lastKey = key;
-            const k = st.Cal * spec, N = AZ * EL; let zen = 0;
+            const k = st.Cal * PlanSpec(spec, pm), N = AZ * EL; let zen = 0;
             for (let o = 0; o < N; o++) {
                 const l = cf[0] * T[o] * k, w = (cf[1] * T[N + o] + cf[2] * T[2 * N + o] + cf[3] * T[3 * N + o] + cf[4] * T[4 * N + o]) * k;
                 st.tex[o * 4] = l * rl[0] + w * rw[0]; st.tex[o * 4 + 1] = l * rl[1] + w * rw[1]; st.tex[o * 4 + 2] = l * rl[2] + w * rw[2]; st.tex[o * 4 + 3] = 1;
@@ -225,9 +272,9 @@ export const SkyGlow = (() => {
             st.LastLocalZen = zen; st.texDirty = true;
         }
         U._DzSkyLocalK = 1;
-        return { f: st.Kc * F * st.Cal * spec / L_CITY, tint };
+        return { f: CityPart(F, spec, pm), tint };
     }
-    return Object.assign(st, { Load, Trace, Coef, Eval });
+    return Object.assign(st, { Load, Trace, Coef, Eval, Zenith });
 })();
 
 // ------------------------------------------------------------------ DzSkyMode 的設定值（手機版用的就是程式裡的預設值）

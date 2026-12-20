@@ -2,6 +2,7 @@
 //   模型座標：x 東、y 上、z 北；網格頂點單位＝實體公尺（真實 1 m＝1/2500）
 //   這個檔案上半部（System.Random、半精度、生網格）不碰 WebGL，Node 也能直接 import 來測（test/table.test.mjs）
 import { U, prm } from './sky.js';
+import { Plan, planVertexZones } from './plan.js';
 import { fetchBytes } from './net.js';
 import * as SH from './table-shaders.js';
 
@@ -504,6 +505,7 @@ export class Table {
             down: G.program(gl, SH.BLIT_VS, SH.DOWN_FS, '柔焦縮小'),
             comp: G.program(gl, SH.BLIT_VS, SH.COMP_FS, '柔焦疊回'),
             drip: G.program(gl, SH.BLIT_VS, SH.DRIP_FS, '柔焦直條'),
+            zone: G.program(gl, SH.ZONE_VS, SH.ZONE_FS, '規劃圖'),
         };
         this.quad = gl.createVertexArray();
         // 小圖優先用半精度浮點（Unity：ARGBHalf），不能畫進去就退回 8 位元
@@ -543,11 +545,37 @@ export class Table {
         const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, o.idx, gl.STATIC_DRAW);
         this.occ = { vao, vb, ib, n: o.nt * 3 };
         gl.bindVertexArray(null);
+        this.occData = o; this.zoneMesh = null; this.zoneAnchors = null;   // 規劃圖第一次打開時才算每棟的分區
 
         this.ready = true;
         return { points: m.n, subs: m.total, segments: m.segments, occTris: o.nt };
     }
 
+    // 0.56 規劃圖：實體模型網格每個頂點的分區（planVertexZones）＋ 標籤釘的位置（Unity DzControlUI.EnsureAnchors）
+    ensureZone() {
+        if (this.zoneMesh || !this.occData || !Plan.Fine) return this.zoneMesh;
+        const gl = this.gl, o = this.occData, z = planVertexZones(o.pos, o.idx, Plan.Fine);
+        const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.occ.vb); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(0, 0);
+        const zb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, zb); gl.bufferData(gl.ARRAY_BUFFER, z, gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(1, 0);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.occ.ib);
+        gl.bindVertexArray(null);
+        this.zoneMesh = { vao, zb, n: this.occ.n };
+        // 標籤的點放在 8 m 一格的最高點（含屋頂）上面
+        const m = 1 / 2500, C = 8, W = 76, H = 64, hm = new Float32Array(W * H);
+        for (let v = 0; v < o.pos.length; v += 3) {
+            const i = Math.floor(o.pos[v] / m / C), j = Math.floor(o.pos[v + 2] / m / C);
+            if (i >= 0 && j >= 0 && i < W && j < H) hm[j * W + i] = Math.max(hm[j * W + i], o.pos[v + 1]);
+        }
+        this.zoneAnchors = [];
+        for (let k = 0; k < Plan.N; k++) {
+            const p = Plan.anc[k], ci = Math.floor(p[0] / C), cj = Math.floor(p[1] / C); let h = 0;
+            for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) h = Math.max(h, hm[Math.min(Math.max(cj + dj, 0), H - 1) * W + Math.min(Math.max(ci + di, 0), W - 1)]);
+            this.zoneAnchors.push([p[0] * m, h + 0.0015, p[1] * m]);
+        }
+        return this.zoneMesh;
+    }
     // 一張小圖。depth＝要不要深度；nearest＝點取樣（直條要一格一格硬邊）
     _target(w, h, depth, nearest) {
         const gl = this.gl, fb = gl.createFramebuffer(), tex = gl.createTexture();
@@ -652,6 +680,15 @@ export class Table {
         // ---- 主畫面：遮擋 → 光點 → 線條（Unity 是場景裡的三個物件）
         gl.viewport(0, 0, W, H);
         this._scene(P.splat, ex, lineOn, 1, opt.keepDepth ? 0 : 1);
+        // ---- 0.56 規劃圖（DzZone：Transparent、ZWrite Off、ZTest LEqual、Cull Off、Offset −1 −1、一般的透明混色）
+        if ((U._DzDiagram ?? 0) > 0.001 && this.ensureZone()) {
+            gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
+            gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -1);
+            gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            this.G.use(gl, P.zone, U, T, ex);
+            gl.bindVertexArray(this.zoneMesh.vao); gl.drawElements(gl.TRIANGLES, this.zoneMesh.n, gl.UNSIGNED_INT, 0);
+            gl.disable(gl.POLYGON_OFFSET_FILL);
+        }
 
         // ---- 柔焦（DzGlow）：光點畫到 1/4 小圖 → 直條 → 高斯模糊 → 再縮一半、模糊更寬 → 兩層加起來疊回畫面
         const amt = U._DzGlow ?? 0, drip = U._DzDripAmt ?? 0;
