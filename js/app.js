@@ -1,5 +1,5 @@
 // 大直光害・網頁版主程式（對應 Unity 版的 DzSkyMode.cs：每幀排繪製順序、街景走動、介面）
-import { fetchBytes, NETLOG } from './net.js';
+import { fetchBytes, NETLOG, NETBYTES } from './net.js';
 import { U, K, St, prm, applyParams, SkyGlow, ColorWave, updateLight, frame, EnterMix, WalkDur, smooth, Nelm, CountVisible, test } from './sky.js';
 import * as G from './glx.js';
 import * as SH from './shaders.js';
@@ -38,7 +38,11 @@ if (Q.has('utc')) test.utcMs = Date.parse(Q.get('utc'));
 if (Q.has('snap') || Q.has('t')) test.snap = true;
 
 function toast(msg, ms = 2600) { const e = $('toast'); e.textContent = msg; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), ms); }
-function status(msg) { $('load').textContent = msg; }
+// 載入中的字；下載時每 0.3 秒在下面補一行「已下載幾 MB」（手機上才看得出是慢慢在下載，還是卡住了）
+const LD = { msg: '', b0: 0, tick: 0 };
+function status(msg) { LD.msg = msg; drawLoad(); }
+function drawLoad() { const mb = (NETBYTES.n - LD.b0) / 1048576; $('load').textContent = LD.msg + (LD.tick && LD.msg && mb >= 0.05 ? '\n已下載 ' + mb.toFixed(1) + ' MB' : ''); }
+function loadTicker(on) { clearInterval(LD.tick); LD.tick = 0; if (on) { LD.b0 = NETBYTES.n; LD.tick = setInterval(drawLoad, 300); } }
 // ---- 載入時間：從按按鈕起算，每一段「下載了多少、最後一個檔幾秒下載完、幾秒可以用」（?timing 顯示在畫面上，也印在主控台）
 const TM = {
     t0: 0, rows: [],
@@ -106,12 +110,13 @@ async function init() {
 //   一個一個來，光點才不會跟大檔搶網路；相機在按按鈕的當下就先開（不佔網路）
 async function startTable(useCam) {
     $('start').classList.remove('on'); $('load').classList.remove('off');
-    TM.start();
+    TM.start(); loadTicker(true);
     try {
         let pend = null;
         if (useCam && !Q.has('rec')) { pend = new AR(gl, T); await pend.askOrientation(); pend.openCam().catch(() => { }); }   // iPhone：方向感測器要在按按鈕的當下問
         else if (useCam) pend = new AR(gl, T);
         await table.load('data/', status);
+        loadTicker(false);
         mountTableUI($('tableCtl'), () => { }, { save: !Q.has('shot') && !Q.has('nosave') });
         if (Q.has('style')) applyStyle(+Q.get('style'));
         for (const [k, v] of Q) if (k.startsWith('tp.')) tablePrm[k.slice(3)] = +v;
@@ -135,7 +140,7 @@ async function startTable(useCam) {
             console.error(e); pend.stop(); TM.mark('辨識失敗');
             toast('相機開不起來，改成用手轉著看（' + e.message + '）', 5000);
         }).finally(() => { st.arPending = null; prefetchStreet(); });
-    } catch (e) { console.error(e); status('啟動失敗：' + e.message); }
+    } catch (e) { console.error(e); loadTicker(false); status('啟動失敗：' + e.message); }
 }
 function prefetchStreet() { loadStreet().catch(e => { console.error(e); }); }
 let skyP = null;
