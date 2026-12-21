@@ -539,11 +539,13 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const pt = innerHeight > innerWidth;
         const top = pt ? 148 : M, lx = M + 84 + 20;                         // 0.63 最左邊讓給教學的「?」
         exit.style.left = `calc(${lx} * var(--u) + env(safe-area-inset-left))`; exit.style.top = `calc(${top} * var(--u) + env(safe-area-inset-top))`;
-        D.baseX = lx; D.baseY = streetFromTable ? top + 116 + 20 : top;
+        D.baseX = lx; const gy = pt && getComputedStyle(gyro).display !== 'none'; D.baseY = streetFromTable || gy ? top + 116 + 20 : top;
         info.style.maxWidth = `calc(${Math.min(innerWidth / U() - lx - M, 1000)} * var(--u))`;
         T.half = pt ? 470 : 700; tape.style.width = `calc(${T.half * 2} * var(--u))`;
         dial.style.right = `calc(${M} * var(--u) + env(safe-area-inset-right))`; dial.style.top = `calc(${pt ? 136 : 36} * var(--u) + env(safe-area-inset-top))`;
-        gyro.style.right = dial.style.right; gyro.style.top = `calc(${(pt ? 136 : 36) + 120 + 28} * var(--u) + env(safe-area-inset-top))`;
+        // 「跟著手機轉」：直拿放在「回到模型」右邊（放指北針下面會蓋到說明框）；橫拿在指北針下面
+        gyro.style.right = pt ? 'auto' : dial.style.right; gyro.style.left = pt ? `calc(${streetFromTable ? lx + (exit.offsetWidth / U() || 290) + 20 : lx} * var(--u) + env(safe-area-inset-left))` : 'auto';
+        gyro.style.top = `calc(${pt ? top : 36 + 120 + 28} * var(--u) + env(safe-area-inset-top))`;
     }
 
     // ---------------------------------------------------------------- 0.62 收起（只留一條線）
