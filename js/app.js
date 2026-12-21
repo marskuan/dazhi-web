@@ -568,12 +568,13 @@ function refreshUI() {
     const when = frame.sim.sim ? '今晚 21:00（模擬）' : '現在 ' + hh;
     const pl = st.place;
     const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const em = (...a) => a.filter(Boolean).map(t => '<em>' + esc(t) + '</em>').join('');   // 一段一段的：要換行就整段換，不會拆開「345 顆星」
     // 說明框（DzSkyMode.RefreshUI）：在哪裡・時間／天空亮度・幾等星・幾顆星／小字出處（網頁多標星空的出處）
-    ui.setInfo(esc(placeText() + '　' + (lt.getMonth() + 1) + '/' + lt.getDate() + ' ' + when) + '<br>'
-        + esc('天空亮度 ' + frame.sqm.toFixed(1) + '　最暗看到 ' + Nelm(frame.eyeSqm).toFixed(1) + ' 等星' + (st.stars ? '　看得到 ' + st.visible + ' 顆星' : ''))
+    ui.setInfo('<b>' + em(placeText(), (lt.getMonth() + 1) + '/' + lt.getDate() + ' ' + when) + '</b>'
+        + em('天空亮度 ' + frame.sqm.toFixed(1), '最暗看到 ' + Nelm(frame.eyeSqm).toFixed(1) + ' 等星', st.stars ? '看得到 ' + st.visible + ' 顆星' : '')
         + (Plan.On ? '<small>' + esc('我的設計：照明分區＋全臺北夜空額度（往上的光約四成）') + '</small>' : '')
-        + (pl && pl.panoInfo ? '<small>' + esc('實景照片：' + pl.panoInfo.who + '／Panoramax（CC BY-SA 4.0）') + '</small>' : '')
-        + '<small>空拍影像：內政部國土測繪中心（NLSC）　星空：NASA Scientific Visualization Studio</small>');
+        + (pl && pl.panoInfo ? '<small>' + esc('實景照片：' + pl.panoInfo.who + '／Panoramax（CC\u00a0BY\u2011SA\u00a04.0）') + '</small>' : '')
+        + '<small>空拍影像：內政部國土測繪中心（NLSC）</small><small>星空：NASA Scientific Visualization Studio</small>');
 }
 function bindUI() {
     // App 的調光介面（下方七顆鈕＋上方滑桿卡）：亮度、大小（光點大小／密度／線條）、特效、白平衡、彩度、色相、動態

@@ -474,19 +474,25 @@ function buildPages() {
 }
 
 // ---------------------------------------------------------------- 面板（DOM）＋ 換頁
-const STW = 600, STH = 440, PAD = 48, TUT_R = 72;
-const NUM_H = 30, TTL_H = 72, BODY_H = 230, G1 = 14, G2 = 22, G4 = 58;
+// 尺寸單位（dock.js 的 --u 也用這兩個上下限）：短邊 ÷ 1080；最小的字（29u）不小於 11 px、電腦上也不會放太大
+export const UMIN = +(11 / 29).toFixed(4), UMAX = 0.52;
+export const U = () => Math.min(Math.max(Math.min(innerWidth, innerHeight) / 1080, UMIN), UMAX);
+
+// 0.68 排版：標題和內文都靠左，跟插圖的左邊對齊；頁碼靠右、跟標題同一行（Adobe Fonts 的標題列就是這樣排）。字級見 dock.js
+const STW = 600, STH = 440, PAD = 42, TUT_R = 74;
+const TTL_H = 80, NUM_W = 140, BODY_H = 230, G2 = 20, G4 = 46;
 const CSS = `
-#dz-tbtn { width: calc(76 * var(--u)); height: calc(76 * var(--u)); border-radius: 50%; border: 0; padding: 0; color: rgb(245,245,247); font: inherit; font-size: calc(40 * var(--u)); font-weight: 700; line-height: 1; cursor: pointer; z-index: 39; }
+#dz-tbtn { width: calc(84 * var(--u)); height: calc(84 * var(--u)); border-radius: 50%; border: 0; padding: 0; color: rgb(245,245,247); font: inherit; font-size: var(--t4); font-weight: 700; line-height: 1; cursor: pointer; z-index: 39; }
+#dz-tbtn::after { content: ''; position: absolute; inset: calc(-16 * var(--u)); }
 #dz-tut { inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: none; }
 #dz-tut .pn { position: absolute; left: 50%; top: 50%; border-radius: calc(${TUT_R} * var(--u)); touch-action: none; }
-#dz-tut .st { position: absolute; background: rgba(0,0,0,.32); border-radius: calc(24 * var(--u)); overflow: hidden; }
+#dz-tut .st { position: absolute; background: rgba(0,0,0,.32); border-radius: calc(32 * var(--u)); overflow: hidden; }
 #dz-tut .st canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #dz-tut .tx { position: absolute; white-space: pre; }
-#dz-tut .num { font-size: calc(22 * var(--u)); line-height: calc(${NUM_H} * var(--u)); color: rgba(148,148,150,.95); }
-#dz-tut .ttl { font-size: calc(58 * var(--u)); line-height: calc(${TTL_H} * var(--u)); color: rgb(245,245,247); }
-#dz-tut .bd { font-size: calc(36 * var(--u)); line-height: calc(57.5 * var(--u)); color: rgba(245,245,247,.78); }
-#dz-tut .nb { position: absolute; width: calc(110 * var(--u)); height: calc(110 * var(--u)); margin: calc(-55 * var(--u)) 0 0 calc(-55 * var(--u)); border: 0; padding: 0; background: none; cursor: pointer; }
+#dz-tut .num { font-size: var(--t1); line-height: calc(${TTL_H + 14} * var(--u)); color: rgba(148,148,150,.95); text-align: right; font-variant-numeric: tabular-nums; }
+#dz-tut .ttl { font-size: var(--t5); font-weight: 700; line-height: calc(${TTL_H} * var(--u)); color: rgb(245,245,247); }
+#dz-tut .bd { font-size: var(--t3); line-height: calc(57.5 * var(--u)); color: rgba(245,245,247,.78); }
+#dz-tut .nb { position: absolute; width: calc(116 * var(--u)); height: calc(116 * var(--u)); margin: calc(-58 * var(--u)) 0 0 calc(-58 * var(--u)); border: 0; padding: 0; background: none; cursor: pointer; }
 #dz-tut .nb svg { width: 100%; height: 100%; display: block; overflow: visible; }
 #dz-tut .dots { position: absolute; width: 0; height: 0; }
 #dz-tut .dots i { position: absolute; width: calc(11 * var(--u)); height: calc(11 * var(--u)); margin: calc(-5.5 * var(--u)) 0 0 calc(-5.5 * var(--u)); border-radius: 50%; background: rgb(245,245,247); }
@@ -511,10 +517,9 @@ export function makeTutorial({ el, H, onOpen }) {
     let on = false, A = 0, T = 0, page = 0, sc = 1.5, w = 900;
     let off = 0, offV = 0, vel = 0, anim = 0, dir = 0, drag = false, dragEnd = -9, edgeBuzz = false, fid = null, sx = 0, sy = 0, lastX = 0, lastT = 0;
     const now = () => performance.now() / 1000;
-    const U = () => Math.min(innerWidth, innerHeight) / 1080;
-    const P = (e, x, y, wd, hh, center) => {           // 照 Unity 的 anchoredPosition（面板中心為 0、y 朝上、pivot 上緣）
-        e.style.left = `calc(${PW / 2 + x - (center ? wd / 2 : 0)} * var(--u))`; e.style.top = `calc(${PH / 2 - y} * var(--u))`;
-        e.style.width = `calc(${wd} * var(--u))`; e.style.height = `calc(${hh} * var(--u))`; e.style.textAlign = center ? 'center' : 'left';
+    const P = (e, x, y, wd, hh) => {                   // 照 Unity 的 anchoredPosition（面板中心為 0、y 朝上、pivot 左上）
+        e.style.left = `calc(${PW / 2 + x} * var(--u))`; e.style.top = `calc(${PH / 2 - y} * var(--u))`;
+        e.style.width = `calc(${wd} * var(--u))`; e.style.height = `calc(${hh} * var(--u))`;
     };
     const at = (e, x, y) => { e.style.left = `calc(${PW / 2 + x} * var(--u))`; e.style.top = `calc(${PH / 2 - y} * var(--u))`; };
     let PW = 1840, PH = 804, txt = [], fit = 1;
@@ -524,18 +529,17 @@ export function makeTutorial({ el, H, onOpen }) {
             PW = 1840; PH = 804;
             sc = (PH - 2 * PAD) / STH; const sw = STW * sc, left = -PW / 2 + PAD;
             box.style.left = `calc(${PAD} * var(--u))`; box.style.top = `calc(${PAD} * var(--u))`;
-            const X = left + sw + 72, WD = PW / 2 - PAD - X, blk = NUM_H + G1 + TTL_H + G2 + BODY_H, top = 40 + blk / 2;
-            txt = [[num, X, top, WD, NUM_H, false], [ttl, X, top - NUM_H - G1, WD, TTL_H, false], [bd, X, top - NUM_H - G1 - TTL_H - G2, WD, BODY_H, false]];
+            const X = left + sw + 72, WD = PW / 2 - PAD - X, blk = TTL_H + G2 + BODY_H, top = 24 + blk / 2;
+            txt = [[ttl, X, top, WD - NUM_W, TTL_H], [num, X + WD - NUM_W, top, NUM_W, TTL_H], [bd, X, top - TTL_H - G2, WD, BODY_H]];
             const ny = -PH / 2 + PAD + 40;
             at(dotRow, X + WD / 2, ny); at(prev, X + 30, ny); at(next, X + WD - 30, ny); at(cls, PW / 2 - PAD - 30, PH / 2 - PAD - 30);
         } else {
-            PW = 1000; sc = (PW - 2 * PAD) / STW; const sh = STH * sc;
-            PH = PAD + sh + G4 + NUM_H + G1 + TTL_H + G2 + BODY_H + G4 + 60 + PAD;
+            PW = Math.min(996, innerWidth / U() - 2 * PAD); sc = (PW - 2 * PAD) / STW; const sh = STH * sc;
+            PH = PAD + sh + G4 + TTL_H + G2 + BODY_H + G4 + 60 + PAD;
             box.style.left = `calc(${PAD} * var(--u))`; box.style.top = `calc(${PAD} * var(--u))`;
-            let y = PH / 2 - PAD - sh - G4;
-            txt = [[num, 0, y, 880, NUM_H, true]]; y -= NUM_H + G1;
-            txt.push([ttl, 0, y, 880, TTL_H, true]); y -= TTL_H + G2;
-            txt.push([bd, 0, y, 880, BODY_H, true]); y -= BODY_H + G4;
+            let y = PH / 2 - PAD - sh - G4; const X = -PW / 2 + PAD, WD = PW - 2 * PAD;
+            txt = [[ttl, X, y, WD - NUM_W, TTL_H], [num, X + WD - NUM_W, y, NUM_W, TTL_H]]; y -= TTL_H + G2;
+            txt.push([bd, X, y, WD, BODY_H]); y -= BODY_H + G4;
             const ny = y - 30;
             at(dotRow, 0, ny); at(prev, -PW / 2 + PAD + 50, ny); at(next, PW / 2 - PAD - 50, ny); at(cls, PW / 2 - PAD - 50, PH / 2 - PAD - 50);
         }
@@ -629,7 +633,7 @@ export function makeTutorial({ el, H, onOpen }) {
         ctx.drawImage(sheet, 0, 0); ctx.globalAlpha = 1;
         // 文字走 30%、淡得比較快（還沒滑出面板就看不到）；頁點跟著滑動的進度變亮
         const ta = 1 - clamp01(f * 2.4);
-        for (const [e, x, y, wd, hh, c] of txt) { P(e, x + off * 0.3, y, wd, hh, c); e.style.opacity = ta; }
+        for (const [e, x, y, wd, hh] of txt) { P(e, x + off * 0.3, y, wd, hh); e.style.opacity = ta; }
         const nbI = page + (off < 0 ? 1 : -1);
         dots.forEach((d, i) => {
             const o = i === page ? 1 - f : (i === nbI ? f : 0);
@@ -639,8 +643,8 @@ export function makeTutorial({ el, H, onOpen }) {
     // 每幀（dock.js 的 update 叫）
     function tick(dt, skyHide) {
         const pt = innerHeight > innerWidth;
-        btn.style.left = `calc(${pt ? 24 : 36} * var(--u) + env(safe-area-inset-left))`;
-        btn.style.top = `calc(${skyHide ? (pt ? 160 : 36) : 36} * var(--u) + env(safe-area-inset-top))`;
+        btn.style.left = `calc(42 * var(--u) + env(safe-area-inset-left))`;
+        btn.style.top = `calc(${skyHide && pt ? 164 : 42} * var(--u) + env(safe-area-inset-top))`;
         A = Math.abs((on ? 1 : 0) - A) <= dt * 6 ? (on ? 1 : 0) : A + Math.sign((on ? 1 : 0) - A) * dt * 6;
         ov.style.opacity = A; ov.style.pointerEvents = on ? 'auto' : 'none';
         pn.style.transform = `scale(${lerp(0.96, 1, A) * fit})`;
