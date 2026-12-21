@@ -307,11 +307,11 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         p.thumb = el('div', 'dz-th', s);
         if (!bare) p.out = el('div', 'dz-val', row);
         const rb = el('button', 'dz-def', row); rb.type = 'button'; rb.textContent = '預設';
-        rb.addEventListener('click', () => { H.tap(); setVal(p, p.def); save(); });
+        rb.addEventListener('click', () => { H.tap(); if (locked(p)) return; setVal(p, p.def); save(); });
         p.hstep = hstep(p, p.get());
         const at = e => { const r = s.getBoundingClientRect(); return p.min + (p.max - p.min) * clamp01((e.clientX - r.left) / Math.max(r.width, 1)); };
         let drag = false;
-        s.addEventListener('pointerdown', e => { drag = true; s.setPointerCapture(e.pointerId); H.touch(); setVal(p, at(e)); });
+        s.addEventListener('pointerdown', e => { if (locked(p)) { H.touch(); return; } drag = true; s.setPointerCapture(e.pointerId); H.touch(); setVal(p, at(e)); });
         s.addEventListener('pointermove', e => { if (drag) setVal(p, at(e)); });
         const end = () => { if (drag) { drag = false; save(); } };
         s.addEventListener('pointerup', end); s.addEventListener('pointercancel', end);
@@ -589,15 +589,32 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         needPlan().then(() => { toast('分區資料好了', 1000); open(); }, () => toast('分區資料讀不到，檢查網路後再按一次', 4000)).finally(() => { planWait = false; });
         return false;
     }
+    // 我的設計＝固定的一組光（Plan.SET）：亮度、密度、白平衡、彩度、色相跟著切換慢慢換過去，再按一次換回按之前的
+    //   開著（和切換途中）這五條鎖住，免得設計又被滑桿帶走；大小、特效、動態只是呈現方式，照樣可以調
+    const isLight = p => p.key in Plan.SET;
+    function locked(p) {
+        if (!snap || !isLight(p)) return false;
+        lastTouch = now(); toast('先關掉我的設計再調', 2500); return true;
+    }
+    function tickDesign() {
+        if (!snap) return;
+        const done = !Plan.On && Plan.Mix <= 0, k = done ? 0 : Plan.Mix * Plan.Mix * (3 - 2 * Plan.Mix);
+        let moved = false;
+        all.forEach((p, i) => { if (!isLight(p)) return; const v = snap[i] + (Plan.SET[p.key] - snap[i]) * k; if (v !== p.get()) { p.set(v); p.hstep = hstep(p, v); moved = true; } });
+        if (done) { snap = null; snapMode = -1; save(); }
+        if (moved || done) { applyTableParams(); refresh(); buildTracks(); }
+    }
+    // 上方那顆的星星數：「現在」用按之前的設定，「我的設計」用固定的那組
+    const lightNow = () => Object.fromEntries(all.map((p, i) => [p.key, snap ? snap[i] : p.get()]).filter(([k]) => k in Plan.SET));
     function setDesign(on) {
         if (on === Plan.On || (on && !withPlan(() => setDesign(true)))) return;
         if (on) {
-            snap = all.map(p => p.get()); snapMode = tablePrm.motionMode;
+            if (!snap) { snap = all.map(p => p.get()); snapMode = tablePrm.motionMode; }   // 還在換回去的途中又按開：沿用原本記下的那組
             Plan.On = true; Plan.Diagram = false; H.heavy();
         } else {
             Plan.On = false;
-            if (snap) { all.forEach((p, i) => p.set(snap[i])); if (snapMode >= 0) Modes.set(snapMode); applyTableParams(); save(); }
-            snap = null; snapMode = -1; H.double();
+            if (snap) { all.forEach((p, i) => { if (!isLight(p)) p.set(snap[i]); }); if (snapMode >= 0) Modes.set(snapMode); applyTableParams(); save(); }   // 五條光的滑桿由 tickDesign 換回去
+            H.double();
         }
         modeOffAt = on ? -1 : now() + 2.5; modeNext = 0; refresh();
     }
@@ -618,7 +635,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     function refreshMode() {
         if (Plan.Diagram) { modeDot.style.background = MAG; modeText.textContent = '規劃圖'; modeSub.textContent = '大直 2040 照明分區'; }
         else if (Plan.On) {
-            const r = planStars?.(); if (r) modeStars = '　看得到的星 ' + r[0] + ' → ' + r[1] + ' 顆';
+            const r = planStars?.(lightNow()); if (r) modeStars = '　看得到的星 ' + r[0] + ' → ' + r[1] + ' 顆';
             modeDot.style.background = ACC; modeText.textContent = '我的設計'; modeSub.textContent = '照明分區＋全臺北夜空額度' + modeStars;
         } else { modeDot.style.background = '#fff'; modeText.textContent = '現在的大直'; modeSub.textContent = '已回到按之前的設定'; }
     }
@@ -809,6 +826,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     function update() {
         requestAnimationFrame(update);
         const t = now(), dt = Math.min(t - lastT, 0.1); lastT = t;
+        tickDesign();
         toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA;
         if (open && t - lastTouch > 12) close();                              // 放著不動就自己收起
         if (chipHideAt > 0 && t > chipHideAt) { chip.classList.remove('on'); chipHideAt = -1; }

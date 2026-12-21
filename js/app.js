@@ -293,16 +293,16 @@ function zoneScreen() {
         return [r.left + (x / w * 0.5 + 0.5) * r.width, r.top + (0.5 - y / w * 0.5) * r.height];
     });
 }
-// 上方那顆的「看得到的星 a → b 顆」（DzSkyMode.PlanStars）：同一組滑桿，現在 vs 我的設計
+// 上方那顆的「看得到的星 a → b 顆」（DzSkyMode.PlanStars）：現在（cur＝使用者自己的設定）vs 我的設計（固定的 Plan.SET）
 //   滑桿沒動、同一分鐘就用上次數好的（星星每秒只移動 0.004°）
 let psKey = '', psVal = null;
-function planStars() {
+function planStars(cur) {
     if (!st.stars || !SkyGlow.Ready) return null;
-    const ms = SimTime().ms, b = prm.bright, d = prm.density, t = prm.temp, key = [b, d, t, Math.floor(ms / 60000), st.skyZoned].join();
+    const ms = SimTime().ms, b = cur.bright, d = cur.dens, t = cur.temp, S = Plan.SET, key = [b, d, t, Math.floor(ms / 60000), st.skyZoned].join();
     if (key === psKey) return psVal;
     psKey = key;
     const M = EqToWorld(ms, Site.lat, Site.lon);
-    return psVal = [CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, b, d, t, 0)), Site), CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, b, d, t, 1)), Site)];
+    return psVal = [CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, b, d, t, 0)), Site), CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, S.bright, S.dens, S.temp, 1)), Site)];
 }
 // 小人放下來（DzControlUI.DropPeg）：地圖上＝那個位置；模型上＝跟點兩下一樣；街景裡＝往那裡走
 function pegDrop(r) {
