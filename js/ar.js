@@ -22,9 +22,7 @@ void main() { o = uCol; }`;
 export class AR {
     constructor(gl, T) {
         this.gl = gl; this.T = T;
-        this.pVideo = G.program(gl, FS_VS, VIDEO_FS, '相機畫面'); this.pEdge = G.program(gl, EDGE_VS, EDGE_FS, '模型輪廓');
-        this.quad = gl.createVertexArray();
-        this.texA = this._tex(); this.texB = this._tex();          // texA＝正在顯示的、texB＝送去辨識中的
+        this.initGPU();
         this.video = null; this.rec = null; this.worker = null; this.ready = false; this.busy = false; this.net = false;
         this.w = 0; this.h = 0; this.vw = 0; this.vh = 0; this.fx = 0; this.fy = 0; this.cx = 0; this.cy = 0;
         this.hfov = 68.4;                                         // 相機長邊的視角（度）。網頁拿不到真正的相機參數，用一般手機主鏡頭的數值；A22 量到的是 68.4
@@ -32,6 +30,13 @@ export class AR {
         this.ori = null; this.oriOk = false; this.stats = { fps: 0, engMs: 0, netMs: 0, state: 0, conf: 0, source: 0 }; this.lastDone = 0;
         this.c2d = document.createElement('canvas'); this.ctx = this.c2d.getContext('2d', { willReadFrequently: true });
         this.onStatus = () => { }; this.edges = null; this.showEdges = false; this.sensor = 'gyro';
+    }
+    // 顯示卡上的東西（被收回之後會再呼叫一次）
+    initGPU() {
+        const gl = this.gl;
+        this.pVideo = G.program(gl, FS_VS, VIDEO_FS, '相機畫面'); this.pEdge = G.program(gl, EDGE_VS, EDGE_FS, '模型輪廓');
+        this.quad = gl.createVertexArray();
+        this.texA = this._tex(); this.texB = this._tex();          // texA＝正在顯示的、texB＝送去辨識中的
     }
     _tex() {
         const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);

@@ -1540,7 +1540,7 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     const H = Horizon(eye);
     const tH = Math.round(now() - t0);
     const ex = eye.x, ey = eye.y, ez = eye.z;
-    let A = f(0.0095);
+    let A = f(0.0125);                      // 起始間距：大部分位置最後都落在 0.0095–0.014，從中間開始，通常排一、兩次就剛好（原本 0.0095 幾乎每次都太密）
     const gsOn = gsN > 0 && Hz(ex, ez, GsSpot) < f(GsR * f(0.85));
     const gsCut = f(GsR * f(0.9));
     if (gsOn) budget = Math.max(60000, budget - gsN);

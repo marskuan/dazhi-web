@@ -146,38 +146,41 @@ export const SkyGlow = (() => {
     function Trace(stand) {
         const T = new Float32Array((ZF ? 1 + NZ : 1) * CH * EL * AZ);
         if (!Ug) return T;
-        const accz = new Float64Array(NZ * CH);
         const NS = 16, q = Math.pow(6000 / 4, 1 / NS); let soft = 0.35 * G; soft *= soft;
-        const acc = new Float64Array(CH), ext0 = Ext(0);
-        // 先把有光的格子挑出來（跟原本逐格跳過是同一件事）
+        const acc = new Float64Array(CH), accz = new Float64Array(NZ * CH), ext0 = Ext(0), pa = (1 - GHG * GHG) / (4 * Math.PI), pb = 1 + GHG * GHG, pc = 2 * GHG;
+        // 先把有光的格子挑出來，記下每格的中心
         const cells = [];
-        for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) { const o = (cy * nx + cx) * CH; if (Ug[o] + Ug[o + 1] + Ug[o + 2] + Ug[o + 3] + Ug[o + 4] > 0) cells.push(cx, cy, o); }
+        for (let cy = 0; cy < ny; cy++) for (let cx = 0; cx < nx; cx++) { const o = (cy * nx + cx) * CH; if (Ug[o] + Ug[o + 1] + Ug[o + 2] + Ug[o + 3] + Ug[o + 4] > 0) cells.push(cy * nx + cx); }
+        const n = cells.length, CX = new Float64Array(n), CZ = new Float64Array(n), WC = new Float64Array(n);
+        for (let c = 0; c < n; c++) { CX[c] = (cells[c] % nx + 0.5) * G; CZ[c] = (Math.floor(cells[c] / nx) + 0.5) * G; }
         for (let j = 0; j < EL; j++) {
             const el = ElDeg(j) * D2R, ce = Math.cos(el), se = Math.sin(el);
             for (let i = 0; i < AZ; i++) {
                 const az = (i + 0.5) / AZ * 2 * Math.PI;
                 const dx = Math.sin(az) * ce, dz = Math.cos(az) * ce, dy = se;
-                acc.fill(0); accz.fill(0);
+                acc.fill(0); accz.fill(0); WC.fill(0);
                 let tau = 0;
+                // 這個方向上，每一格的光有多少散射進眼睛（跟光的種類、分區無關）→ 先整條視線加完，最後才乘每格的光
                 for (let a = 0; a < NS; a++) {
                     const s0 = 4 * Math.pow(q, a), s = s0 * Math.sqrt(q), ds = s0 * (q - 1);
                     const px = stand[0] + dx * s, pz = stand[2] + dz * s, h = 1.6 + dy * s;
                     if (h > 8000) break;
                     const ext = Ext(h); tau += ext * ds;
                     const ba = BA0 * Math.exp(-h / HA), br = BR0 * Math.exp(-h / HR), tEye = Math.exp(-tau + ext * ds * 0.5);
-                    for (let c = 0; c < cells.length; c += 3) {
-                        const o = cells[c + 2];
-                        const rx = px - (cells[c] + 0.5) * G, rz = pz - (cells[c + 1] + 0.5) * G;
-                        const r2 = rx * rx + rz * rz + h * h + soft, rho = Math.sqrt(r2), ct = h / rho;
+                    const k0 = G * G / Math.PI * ds * tEye, ke = -0.5 * (ext0 + ext), h2 = h * h + soft, hdy = h * dy;
+                    for (let c = 0; c < n; c++) {
+                        const rx = px - CX[c], rz = pz - CZ[c];
+                        const r2 = rx * rx + rz * rz + h2, rho = Math.sqrt(r2), ct = h / rho;
                         if (ct < 0.12) continue;
-                        const cs = -(rx * dx + rz * dz + h * dy) / rho;
-                        const w = G * G * (ct / Math.PI) / r2 * Math.exp(-rho * 0.5 * (ext0 + ext)) * (ba * PhA(cs) + br * PhR(cs)) * ds * tEye;
-                        acc[0] += Ug[o] * w; acc[1] += Ug[o + 1] * w; acc[2] += Ug[o + 2] * w; acc[3] += Ug[o + 3] * w; acc[4] += Ug[o + 4] * w;
-                        if (ZF) {
-                            const zo = (cells[c + 1] * nx + cells[c]) * NZ;
-                            for (let z = 0; z < NZ; z++) { const fz = ZF[zo + z]; if (fz <= 0) continue; for (let k = 0; k < CH; k++) accz[z * CH + k] += Ug[o + k] * w * fz; }
-                        }
+                        const cs = -(rx * dx + rz * dz + hdy) / rho, pd = pb - pc * cs;                    // pd^1.5＝pd·√pd（PhA）
+                        WC[c] += k0 * ct / r2 * Math.exp(rho * ke) * (ba * pa / (pd * Math.sqrt(pd)) + br * PhR(cs));
                     }
+                }
+                for (let c = 0; c < n; c++) {
+                    const w = WC[c]; if (w === 0) continue;
+                    const o = cells[c] * CH, zo = cells[c] * NZ;
+                    for (let k = 0; k < CH; k++) acc[k] += Ug[o + k] * w;
+                    if (ZF) for (let z = 0; z < NZ; z++) { const fz = ZF[zo + z]; if (fz <= 0) continue; for (let k = 0; k < CH; k++) accz[z * CH + k] += Ug[o + k] * w * fz; }
                 }
                 for (let k = 0; k < CH; k++) T[(k * EL + j) * AZ + i] = acc[k];
                 if (ZF) for (let z = 0; z < NZ; z++) for (let k = 0; k < CH; k++) T[(((1 + z) * CH + k) * EL + j) * AZ + i] = accz[z * CH + k];
@@ -185,17 +188,27 @@ export const SkyGlow = (() => {
         }
         return T;
     }
-    function Load(buf) {
-        if (!buf || buf.byteLength < 12) return;
+    // 載入分三段：Prepare（讀檔）→ Trace（模型正中央那一份，在背景執行緒算）→ Finish（校正）
+    //   背景執行緒用 SetSource 拿到同一份資料，之後每站到一個新地方就在那裡 Trace（主畫面才不會卡住）
+    const Source = () => ({ nx, ny, G, Ug, ZF });
+    function SetSource(s) { nx = s.nx; ny = s.ny; G = s.G; Ug = s.Ug; ZF = s.ZF; }
+    const Center = () => [nx * G * 0.5, 0, ny * G * 0.5];
+    // 分區資料比天空晚到：補上每格屬於哪一區（之後要重新 Trace）
+    function SetZones() { ZF = Plan.CellFrac(nx, ny, G); }
+    function Prepare(buf) {
+        if (!buf || buf.byteLength < 12) return false;
         const dv = new DataView(buf);
         nx = dv.getInt32(0, true); ny = dv.getInt32(4, true); G = dv.getFloat32(8, true);
         Ug = new Float32Array(nx * ny * CH);
         Ug.set(new Float32Array(buf.slice(12, 12 + Math.min(Ug.length * 4, (buf.byteLength - 12) & ~3))));
         for (let k = 0; k < CH; k++) { let s = 0; for (let o = 0; o < nx * ny; o++) s += Ug[o * CH + k]; Mbar[k] = s / (nx * ny); }
-        ZF = Plan.CellFrac(nx, ny, G);
+        SetZones();
+        return true;
+    }
+    function Finish(T0) {
         const R0 = Math.sqrt(nx * G * ny * G / Math.PI);
         st.Kc = CityKernel(R0, 30000);
-        st.T0 = Trace([nx * G * 0.5, 0, ny * G * 0.5]);
+        st.T0 = T0;
         st.LocZen0 = 0; for (let i = 0; i < AZ; i++) st.LocZen0 += (st.T0[(0 * EL + EL - 1) * AZ + i] + st.T0[(1 * EL + EL - 1) * AZ + i]) / AZ;
         const F0 = Mbar[0] + Mbar[1], phys = st.Kc * F0 + st.LocZen0;
         if (phys <= 0) return;
@@ -274,7 +287,7 @@ export const SkyGlow = (() => {
         U._DzSkyLocalK = 1;
         return { f: CityPart(F, spec, pm), tint };
     }
-    return Object.assign(st, { Load, Trace, Coef, Eval, Zenith });
+    return Object.assign(st, { Prepare, Finish, Source, SetSource, SetZones, Center, Trace, Coef, Eval, Zenith });
 })();
 
 // ------------------------------------------------------------------ DzSkyMode 的設定值（手機版用的就是程式裡的預設值）

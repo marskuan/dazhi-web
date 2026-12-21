@@ -11,6 +11,8 @@ export class StreetLink {
         };
         this.w.onerror = e => { for (const p of this.wait.values()) p.rej(new Error('街景執行緒出錯：' + (e.message || ''))); this.wait.clear(); };
     }
+    // 載入失敗要重來時：關掉這條執行緒，還在等的都算失敗
+    stop() { this.w.terminate(); for (const p of this.wait.values()) p.rej(new Error('已停止')); this.wait.clear(); }
     call(op, args = {}) { return new Promise((res, rej) => { const id = ++this.seq; this.wait.set(id, { res, rej }); this.w.postMessage({ id, op, ...args }); }); }
     load(status) { if (status) this.onStatus = status; return this.call('load', { base: new URL('../data/', import.meta.url).href }); }
     world() { return this.call('world'); }
@@ -20,5 +22,7 @@ export class StreetLink {
     walk(eye, d, stand, dh) { return this.call('walk', { eye, d, stand, dh }); }
     build(pl) { return this.call('build', { pl }); }
     enterAt(x, z) { return this.call('enterAt', { x, z }); }
+    sky(src) { return this.call('sky', { src }); }                       // 天空光照的資料 → 回傳模型正中央那一份；之後 build 都會附上那個位置的（skyT）
+    skyAt(stand) { return this.call('skyAt', { stand }); }
     mapPixels() { return this.call('mapPixels'); }
 }

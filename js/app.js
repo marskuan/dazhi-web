@@ -63,12 +63,11 @@ const TM = {
 };
 
 // ---------------------------------------------------------------- 初始化
-async function init() {
-    gl = G.makeGL(canvas);
+// 顯示卡上的東西：著色器和基本貼圖（顯示卡資源被收回之後要整份重建，見 restoreGPU）
+function makeGPU() {
     P.sky = G.program(gl, SH.FS_VS, SH.SKY_FS, '天空');
     P.lens = G.program(gl, SH.FS_VS, SH.LENS_FS, '鏡頭');
     P.present = G.program(gl, SH.FS_VS, SH.PRESENT_FS, '送上螢幕');
-    for (const [k, v] of Q) if (k.startsWith('k.') && k.slice(2) in K) K[k.slice(2)] = +v;      // 測試用：?k.COPIES=1 這種寫法改參數（等同 Unity 出圖時的 DZ_FX_TUNE）
     {   // 除錯用（?dbg=）：把某一類粒子標成顏色或拿掉，找畫面差異用
         let vs = SH.P9_VS, fs = SH.P9_FS; const d = Q.get('dbg') || '';
         const rep = (src, a, b) => { if (!src.includes(a)) throw new Error('除錯開關對不到：' + a); return src.replace(a, b); };
@@ -90,16 +89,22 @@ async function init() {
 
     // 天空（銀河圖）、街景的光照圖只有街景用得到（共約 11 MB）→ 不在開頭等，走進街景前才載（loadSky）
     T._DzSkyMW = T._DzLm0 = T._DzLm1 = T.__black;
+}
+async function init() {
+    gl = G.makeGL(canvas);
+    for (const [k, v] of Q) if (k.startsWith('k.') && k.slice(2) in K) K[k.slice(2)] = +v;      // 測試用：?k.COPIES=1 這種寫法改參數（等同 Unity 出圖時的 DZ_FX_TUNE）
+    makeGPU();
     U._DzSkyLocalK = 0; U._DzSkyFade = 1; U._DzWalkFade = 1; U._DzCopy = 0; U._DzCopyA = 1; U._DzPanoK = [0, 0, 0, 0];
     bindUI();
-    resize(); addEventListener('resize', resize);
+    resize(); addEventListener('resize', () => { if (gen.ok) resize(); });
+    canvas.addEventListener('webglcontextlost', onLost); canvas.addEventListener('webglcontextrestored', restoreGPU);
     requestAnimationFrame(loop);
 
     // 下載過的檔存在瀏覽器裡（sw.js）；本機開發時不開，免得改了資料還讀到舊的（?sw 強制開）
     if ('serviceWorker' in navigator && (Q.has('sw') || !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) && !Q.has('nosw'))
         navigator.serviceWorker.register('sw.js').catch(e => console.warn('離線存檔開不起來', e));
     table = new Table(gl, G, U, T);
-    planP = Plan.load('data/').catch(e => console.warn('分區資料載入失敗（我的設計／規劃圖不能用）', e));   // 0.54 我的設計（19 KB＋300 KB）
+    loadPlan().catch(e => console.warn('分區資料載入失敗（按「我的設計」時會再試一次）', e));
     status('');
     $('load').classList.add('off');
     if (Q.has('x') || Q.has('street')) await startStreetOnly();
@@ -113,11 +118,12 @@ async function init() {
 //   一個一個來，光點才不會跟大檔搶網路；相機在按按鈕的當下就先開（不佔網路）
 async function startTable(useCam) {
     $('start').classList.remove('on'); $('load').classList.remove('off');
-    TM.start(); loadTicker(true);
+    TM.start(); loadTicker(true); st.tableOn = true;
     try {
         let pend = null;
         if (useCam && !Q.has('rec')) { pend = new AR(gl, T); await pend.askOrientation(); pend.openCam().catch(() => { }); }   // iPhone：方向感測器要在按按鈕的當下問
         else if (useCam) pend = new AR(gl, T);
+        st.arPending = pend;
         await table.load('data/', status);
         loadTicker(false);
         if (Q.has('style')) applyStyle(+Q.get('style'));
@@ -130,7 +136,6 @@ async function startTable(useCam) {
             prefetchStreet();
             return;
         }
-        st.arPending = pend;
         if (!Q.has('shot')) toast('辨識準備中，先用手轉著看；好了會自動切到相機', 4000);
         if (Q.has('hfov')) pend.hfov = +Q.get('hfov');
         if (Q.has('sensor')) pend.sensor = Q.get('sensor');
@@ -142,34 +147,88 @@ async function startTable(useCam) {
             console.error(e); pend.stop(); TM.mark('辨識失敗');
             toast('相機開不起來，改成用手轉著看（' + e.message + '）', 5000);
         }).finally(() => { st.arPending = null; prefetchStreet(); });
-    } catch (e) { console.error(e); loadTicker(false); status('啟動失敗：' + e.message); }
+    } catch (e) {                                                  // 下載失敗：回到開始畫面，可以再按一次
+        console.error(e); st.arPending?.stop(); st.arPending = null; loadTicker(false); status(''); $('load').classList.add('off'); $('start').classList.add('on');
+        toast('啟動失敗，再按一次試試（' + e.message + '）', 6000);
+    }
 }
 function prefetchStreet() { loadStreet().catch(e => { console.error(e); }); }
-let skyP = null, planP = null;
-function loadSky() {
-    skyP ??= Promise.all([
-        G.loadImage('data/tex/mw_4k.jpg'), G.loadImage('data/tex/T21_lm0.webp'), G.loadImage('data/tex/T21_lm1.webp'),      // 無損 WebP，像素跟 png 一樣
+// 各種資料都只載一次；失敗就清掉，下次要用的時候再載（不然網路斷過一次就再也進不去）
+let skyP = null, planP = null, streetP = null;
+function loadPlan() { return planP ??= Plan.load('data/').catch(e => { planP = null; throw e; }); }      // 0.54 我的設計（19 KB＋300 KB）
+const gen = { n: 0, ok: true };                                    // 顯示卡資源的第幾份（被收回一次就換一份）
+async function loadSkyTex() {
+    const [mw, lm0, lm1] = await Promise.all([G.loadImage('data/tex/mw_4k.jpg'), G.loadImage('data/tex/T21_lm0.webp'), G.loadImage('data/tex/T21_lm1.webp')]);      // 無損 WebP，像素跟 png 一樣
+    T._DzSkyMW = G.texFromImage(gl, mw, { srgb: true, repeatU: true });
+    T._DzLm0 = G.texFromImage(gl, lm0); T._DzLm1 = G.texFromImage(gl, lm1);
+}
+function loadSky(lk) {
+    return skyP ??= Promise.all([
+        loadSkyTex(),
         fetchBytes('data/T21_up.bytes').catch(() => null),
         fetchBytes('data/DzStars.bytes').catch(() => null),
-    ]).then(async ([mw, lm0, lm1, up, stars]) => {
-        T._DzSkyMW = G.texFromImage(gl, mw, { srgb: true, repeatU: true });
-        T._DzLm0 = G.texFromImage(gl, lm0); T._DzLm1 = G.texFromImage(gl, lm1);
-        if (up) { await planP; SkyGlow.Load(up); }        // 天空要先知道每格是哪一區（我的設計）
+        loadPlan().catch(e => console.warn('分區資料載入失敗（按「我的設計」時會再試一次）', e)),      // 天空要先知道每格是哪一區（我的設計）
+    ]).then(async ([, up, stars]) => {
         if (stars) st.stars = new Float32Array(stars);
-    });
-    return skyP;
+        if (up && SkyGlow.Prepare(up)) { st.skyZoned = Plan.Ready; SkyGlow.Finish((await lk.sky(SkyGlow.Source())).T); }
+    }).catch(e => { skyP = null; throw e; });
 }
-let streetP = null;
-function loadStreet() { return streetP ??= loadStreetOnce(); }     // 只載一次；之後再呼叫就是等同一個
+// 按「我的設計／規劃圖」時分區還沒載到：現在載，天空也補算每一區的光
+async function needPlan() {
+    await loadPlan();
+    if (st.streetReady && SkyGlow.Ready && !st.skyZoned) {
+        SkyGlow.SetZones(); SkyGlow.Finish((await link.sky(SkyGlow.Source())).T); st.skyZoned = true;
+        const pl = st.place; if (pl) pl.skyT = (await link.skyAt(pl.stand)).T;
+    }
+}
+function loadStreet() { return streetP ??= loadStreetOnce().catch(e => { streetP = skyP = null; link?.stop(); link = null; throw e; }); }
 async function loadStreetOnce() {
     link = new StreetLink();
-    const sky = loadSky();
+    const sky = loadSky(link); sky.catch(() => { });
     const info = await link.load(st.mode === 'street' ? status : () => { });
     await sky;
     Object.assign(St, info.st);
     st.world = makeWorld(await link.world());
     st.streetReady = true;
     TM.mark('街景資料好了', info.dl);
+}
+// ---- 顯示卡資源被收回（手機切到別的 App 再回來時可能發生）：瀏覽器通知可以重建時，把畫面上用到的東西全部重建，停在原本的地方
+let lostTick = 0;
+function onLost(e) {
+    e.preventDefault(); gen.ok = false; gen.n++;
+    status('畫面中斷了，正在恢復…'); $('load').classList.remove('off');
+    clearInterval(lostTick); let sec = 0;
+    lostTick = setInterval(() => {                                 // 回到這個分頁 8 秒還沒恢復：改成點一下重新整理
+        if (document.hidden || ++sec < 8) return;
+        clearInterval(lostTick); status('畫面沒有恢復，點這裡重新整理'); $('load').onclick = () => location.reload();
+    }, 1000);
+}
+async function restoreGPU() {
+    const g = ++gen.n, old = () => g !== gen.n;                    // 恢復到一半又被收回：放棄這次，等下一次通知
+    try {
+        makeGPU(); target = null; resize();
+        Plan.dropGPU(); SkyGlow.texDirty = true;
+        table = new Table(gl, G, U, T);
+        for (const a of new Set([ar, st.arPending])) a?.initGPU();
+        if (st.tableOn) await table.load('data/');
+        if (old()) return;
+        while (st.busy) { await new Promise(r => setTimeout(r, 100)); if (old()) return; }      // 正在走路／進街景：等那一份做完再重建
+        if (streetP) await streetP.catch(() => { });
+        if (st.streetReady) {
+            st.busy = true;
+            try {
+                const [w] = await Promise.all([link.world(), loadSkyTex()]); if (old()) return;
+                st.world = makeWorld(w);
+                st.old = null; st.walkT = 1;
+                if (st.place) { const np = await makePlace(await link.build(st.place.src)); if (old()) return; st.place = np; }
+            } finally { st.busy = false; }
+        }
+        if (old()) return;
+        gen.ok = true; clearInterval(lostTick); $('load').onclick = null; status(''); $('load').classList.add('off');
+    } catch (e) {
+        if (old() || gl.isContextLost()) return;
+        console.error(e); clearInterval(lostTick); status('畫面沒有恢復，點這裡重新整理'); $('load').onclick = () => location.reload();
+    }
 }
 async function startStreetOnly() {
     $('start').classList.remove('on'); $('load').classList.remove('off');
@@ -186,48 +245,34 @@ async function startStreetOnly() {
         if (!Q.has('shot')) toast('往想去的方向點兩下，就會走過去', 4000);
     } catch (e) { console.error(e); status('街景載入失敗：' + e.message); }
 }
-// 在桌上模型點兩下（DzSkyMode.RequestStreet）：o、d＝光點座標（實體公尺）裡的視線
-async function requestStreet(o, d) {
-    if (st.busy) { toast('街景準備中…'); return; }
+// 進街景／在街景裡走路共用。find()＝問背景執行緒要站在哪裡（沒有就回傳 null）；在模型畫面＝走進街景、已經在街景＝走過去
+async function travel(find, { miss, say = () => '走過去…', fail = '進不去：' }) {
+    if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
     st.busy = true;
     try {
-        if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或還輪不到）就現在載
-        const pl = await link.enter(o, d);
-        if (!pl) { toast('點在模型上再試一次'); return; }
-        toast('走進街景…', 6000);
-        const tb = TM.now();
-        const bd = await link.build(pl), tm = bd.tm, tc = TM.now();
-        const np = await makePlace(bd);
-        TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
-        freePlace(st.old); st.old = null; freePlace(st.place); st.place = np; st.walkT = 1;
-        st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(BOARD[0] * 2500 - np.stand[0], BOARD[2] * 2500 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
-        setMode('street');
-    } catch (e) { console.error(e); toast('進不去：' + e.message); }
-    finally { st.busy = false; }
-}
-// 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z)；在模型畫面＝走進街景、已經在街景＝走過去
-async function requestStreetAt(x, z) {
-    if (!st.streetReady) { toast('街景準備中，稍等'); return; }
-    if (st.busy || st.walkT < 1) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
-    st.busy = true;
-    try {
-        const pl = await link.enterAt(x, z);
-        if (!pl) { toast('放在模型範圍裡再試一次'); return; }
-        if (st.mode === 'street' && st.place) {
-            toast('走過去…', 6000);
-            const np = await makePlace(await link.build(pl));
-            freePlace(st.old); st.old = st.place; st.place = np;
+        if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或上次沒載成功）就現在載
+        const pl = await find();
+        if (!pl) { toast(miss); return; }
+        const walk = st.mode === 'street' && !!st.place;
+        toast(walk ? say(pl) : '走進街景…', 6000);
+        const tb = TM.now(), bd = await link.build(pl), tm = bd.tm, tc = TM.now(), np = await makePlace(bd);
+        freePlace(st.old); st.old = null;
+        if (walk) {
+            st.old = st.place; st.place = np;
             st.walkT = 0; st.walkDur = WalkDur(Math.hypot(...sub(np.eye, st.old.eye)));
             return;
         }
-        toast('走進街景…', 6000);
-        const np = await makePlace(await link.build(pl));
-        freePlace(st.old); st.old = null; freePlace(st.place); st.place = np; st.walkT = 1;
+        TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
+        freePlace(st.place); st.place = np; st.walkT = 1;
         st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(BOARD[0] * 2500 - np.stand[0], BOARD[2] * 2500 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         setMode('street');
-    } catch (e) { console.error(e); toast('進不去：' + e.message); }
+    } catch (e) { console.error(e); toast(fail + e.message, 4000); }
     finally { st.busy = false; }
 }
+// 在桌上模型點兩下（DzSkyMode.RequestStreet）：o、d＝光點座標（實體公尺）裡的視線
+const requestStreet = (o, d) => travel(() => link.enter(o, d), { miss: '點在模型上再試一次' });
+// 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z)
+const requestStreetAt = (x, z) => travel(() => link.enterAt(x, z), { miss: '放在模型範圍裡再試一次' });
 // 小地圖上「你在這裡」（DzControlUI.ArPose／DzSkyMode.MapPose）：真實公尺＋朝向（北＝0°、順時針）
 function mapPose() {
     if (st.mode === 'street' && st.place) {
@@ -249,10 +294,15 @@ function zoneScreen() {
     });
 }
 // 上方那顆的「看得到的星 a → b 顆」（DzSkyMode.PlanStars）：同一組滑桿，現在 vs 我的設計
+//   滑桿沒動、同一分鐘就用上次數好的（星星每秒只移動 0.004°）
+let psKey = '', psVal = null;
 function planStars() {
     if (!st.stars || !SkyGlow.Ready) return null;
-    const M = EqToWorld(SimTime().ms, Site.lat, Site.lon), b = prm.bright, d = prm.density, t = prm.temp;
-    return [CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, b, d, t, 0)), Site), CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, b, d, t, 1)), Site)];
+    const ms = SimTime().ms, b = prm.bright, d = prm.density, t = prm.temp, key = [b, d, t, Math.floor(ms / 60000), st.skyZoned].join();
+    if (key === psKey) return psVal;
+    psKey = key;
+    const M = EqToWorld(ms, Site.lat, Site.lon);
+    return psVal = [CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, b, d, t, 0)), Site), CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, b, d, t, 1)), Site)];
 }
 // 小人放下來（DzControlUI.DropPeg）：地圖上＝那個位置；模型上＝跟點兩下一樣；街景裡＝往那裡走
 function pegDrop(r) {
@@ -291,7 +341,7 @@ function instVAO(buf, firstByte) {
 }
 async function makePlace(b) {
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, b.inst, gl.STATIC_DRAW);
-    const pl = { ...b, buf, vao: instVAO(buf, 0), vaoLamp: b.nLamp > 0 ? instVAO(buf, (b.lampAt ?? b.n - b.nLamp) * INST) : null, pano: null, panoM: null };
+    const pl = { ...b, buf, vao: instVAO(buf, 0), vaoLamp: b.nLamp > 0 ? instVAO(buf, (b.lampAt ?? b.n - b.nLamp) * INST) : null, pano: null, panoM: null };       // skyT＝站在這裡時模型裡的光照亮天空多少（背景執行緒算好附上來）
     delete pl.inst;
     if (b.pano) {
         try {
@@ -299,7 +349,6 @@ async function makePlace(b) {
             pl.pano = G.texFromImage(gl, a, { srgb: true, repeatU: true }); pl.panoM = G.texFromImage(gl, m, { srgb: true, repeatU: true, nearest: true });
         } catch (e) { console.warn('實景照片載入失敗', e); }
     }
-    pl.skyT = SkyGlow.Ready ? SkyGlow.Trace(b.stand) : null;
     return pl;
 }
 function freePlace(pl) { if (!pl) return; gl.deleteBuffer(pl.buf); gl.deleteVertexArray(pl.vao); if (pl.vaoLamp) gl.deleteVertexArray(pl.vaoLamp); if (pl.pano) gl.deleteTexture(pl.pano); if (pl.panoM) gl.deleteTexture(pl.panoM); }
@@ -378,8 +427,8 @@ function appendStreet(pl, walk, splat, mix, fxT, fxv, lamps, withWorld) {
     U._DzWalkFade = splat;
     drawCloud(pl, [-walk[0], -walk[1], -walk[2]], lamps);
 }
-function loop(now) { requestAnimationFrame(loop); frameAt(now); }
-window.__frame = () => frameAt(performance.now());   // 分頁沒顯示時瀏覽器不會自己畫，測試時手動畫一張
+function loop(now) { requestAnimationFrame(loop); if (gen.ok) frameAt(now); }
+window.__frame = () => { if (gen.ok) frameAt(performance.now()); };   // 分頁沒顯示時瀏覽器不會自己畫，測試時手動畫一張
 function frameAt(now) {
     const tNow = st.fixedTime >= 0 ? st.fixedTime : now / 1000;
     const dt = Math.min(Math.max(tNow - lastT, 0), 0.25) || 1 / 60; lastT = tNow;
@@ -422,11 +471,18 @@ function frameAt(now) {
 
     present();
 
-    if (tNow > st.nextCount || tNow < st.nextCount - 1) { st.nextCount = tNow + 0.5; if (st.stars) st.visible = CountVisible(st.stars, frame.M, frame.eyeSqm, frame.site); refreshUI(); }
+    if (tNow > st.nextCount || tNow < st.nextCount - 1) { st.nextCount = tNow + 0.5; countStars(); refreshUI(); }
     ui.tick((Math.atan2(cam.F[0], cam.F[2]) / D2R + 360) % 360, dt);
     window.__dz = { frames: (window.__dz?.frames || 0) + 1, copyNow: st.copyNow, dt, ready: st.ready, sqm: frame.sqm, adaptL: frame.adaptL, n: pl?.n };
 }
 
+// 看得到幾顆星：天空亮度變了、或過了一分鐘才重數
+let csKey = '';
+function countStars() {
+    if (!st.stars) return;
+    const key = [frame.eyeSqm.toFixed(4), frame.site.dome.toFixed(4), Math.floor(frame.sim.ms / 60000)].join();
+    if (key !== csKey) { csKey = key; st.visible = CountVisible(st.stars, frame.M, frame.eyeSqm, frame.site); }
+}
 function present() {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
     G.use(gl, P.present, U, T, { uTex: target.col }); gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -473,23 +529,16 @@ function frameTable(tNow, dt) {
 // ---------------------------------------------------------------- 走路：往點的方向走（DzSkyMode.WalkTo）
 async function walkTo(px, py) {
     if (!st.ready || !st.place) return;
-    if (st.busy || st.walkT < 1) { toast('正在走過去…'); return; }
     const r = canvas.getBoundingClientRect(), nx = (px - r.left) / r.width * 2 - 1, ny = 1 - (py - r.top) / r.height * 2;
     const d = norm(add(add(cam.F, mul(cam.R, nx * camU.uTan[0])), mul(cam.Up, ny * camU.uTan[1])));
     let dh = [d[0], 0, d[2]];
     if (dh[0] * dh[0] + dh[2] * dh[2] < 0.01) dh = [cam.F[0], 0, cam.F[2]];
     if (dh[0] * dh[0] + dh[2] * dh[2] < 0.01) dh = [cam.Up[0], 0, cam.Up[2]];
-    st.busy = true;
-    try {
-        const w = await link.walk(st.place.eye, d, st.place.stand, dh);
-        if (!w.ok) { toast('這個方向到模型邊緣了，換個方向點'); return; }
-        const far = Math.hypot(w.stand[0] - st.place.stand[0], w.stand[2] - st.place.stand[2]);
-        toast('往這個方向走（' + Math.round(far) + ' 公尺）…', 6000);
-        const np = await makePlace(await link.build(w));
-        freePlace(st.old); st.old = st.place; st.place = np;
-        st.walkT = 0; st.walkDur = WalkDur(Math.hypot(...sub(np.eye, st.old.eye)));
-    } catch (e) { console.error(e); toast('走不過去：' + e.message); }
-    finally { st.busy = false; }
+    const from = st.place;
+    await travel(async () => { const w = await link.walk(from.eye, d, from.stand, dh); return w.ok ? w : null; }, {
+        miss: '這個方向到模型邊緣了，換個方向點', fail: '走不過去：',
+        say: w => '往這個方向走（' + Math.round(Math.hypot(w.stand[0] - from.stand[0], w.stand[2] - from.stand[2])) + ' 公尺）…',
+    });
 }
 
 // ---------------------------------------------------------------- 介面
@@ -534,7 +583,7 @@ function bindUI() {
         store: !Q.has('shot') && !Q.has('nosave'),
         onExit: () => { if (sensorOn) toggleSensor(); setMode('table'); },
         onGyro: () => toggleSensor(),
-        mapPose, onPegDrop: pegDrop, zoneScreen, planStars,
+        mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
         mapPixels: () => st.streetReady ? link.mapPixels() : Promise.resolve(null),
     });
     const over = {}; for (const k of ['bright', 'density', 'temp', 'sat', 'hue']) if (Q.has(k)) over[k] = +Q.get(k);

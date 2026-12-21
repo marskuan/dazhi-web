@@ -2,6 +2,7 @@
 //   收：{ id, op, ... }　回：{ id, ok, ... }；進度另外發 { type: 'status', text }
 import * as S from './street.js';
 import { fetchBytes, fetchBlob, fetchText, NETLOG } from './net.js';
+import { SkyGlow } from './sky.js';
 
 const V = v => [v.x, v.y, v.z];
 let h2f = null;
@@ -88,12 +89,13 @@ async function build(pl) {
     const t1 = performance.now(), b = S.BuildData(eye, S.BUDGET, pp);
     const t2 = performance.now(), r = toInst(b), t3 = performance.now();
     return {
-        ...r, spacing: b.A, eye: V(b.eye), stand: pl.stand, kind: pl.kind, houseAt: pl.houseAt || [0, 0, 0], isDefault: !!pl.isDefault, info: b.info, ms: b.stats.ms,
+        ...r, spacing: b.A, eye: V(b.eye), stand: pl.stand, kind: pl.kind, houseAt: pl.houseAt || [0, 0, 0], isDefault: !!pl.isDefault, src: pl, info: b.info, ms: b.stats.ms,
         pano, panoInfo, lumStand: lum(stand), lumEye: lum(eye), lightFactor: S.LightFactor(stand),
         tm: { pano: t1 - t0, build: t2 - t1, inst: t3 - t2 },
     };
 }
 
+let skyOn = false;
 const ops = {
     async load(m) { base = m.base || base; const r = await load(); r.dl = NETLOG.splice(0); return r; },
     world() { const w = S.WorldMesh(); return { pos: w.attrs.POSITION, col: w.attrs.COLOR, uv: w.attrs.TEXCOORD0, index: w.index.slice() }; },
@@ -113,7 +115,10 @@ const ops = {
         const r = S.PlaceToward(m.stand, has, h, m.dh);
         return { ok: r.ok, stand: V(r.stand), kind: r.kind, houseAt: V(r.at), far: Math.hypot(r.stand.x - m.stand[0], r.stand.z - m.stand[2]) };
     },
-    async build(m) { const r = await build(m.pl); r.dl = NETLOG.splice(0); return r; },
+    async build(m) { const r = await build(m.pl); r.skyT = skyOn ? SkyGlow.Trace(m.pl.stand) : null; r.dl = NETLOG.splice(0); return r; },
+    // 天空光照（sky.js 的 SkyGlow.Trace）：在這裡算，主畫面才不會停一下
+    sky(m) { SkyGlow.SetSource(m.src); skyOn = true; return { T: SkyGlow.Trace(SkyGlow.Center()) }; },
+    skyAt(m) { return { T: SkyGlow.Trace(m.stand) }; },
     // 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z) 從正上方往下找落腳點，跟點兩下一樣站上去
     enterAt(m) {
         const hit = S.Raycast({ x: m.x, y: 2000, z: m.z }, { x: 0, y: -1, z: 0 });

@@ -202,7 +202,7 @@ body[data-mode=street][data-from=table] #dz-exit { display: block; }
 body.shot .dz { display: none !important; }
 `;
 
-export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPose, mapPixels, onPegDrop, zoneScreen, planStars } = {}) {
+export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPose, mapPixels, onPegDrop, zoneScreen, planStars, needPlan } = {}) {
     const doc = document;
     const st = doc.createElement('style'); st.textContent = CSS; doc.head.appendChild(st);
     const el = (tag, cls, parent, html) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; (parent || doc.body).appendChild(e); return e; };
@@ -235,9 +235,10 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const hideInSky = g => g.name === '特效' || g.name === '動態' || g.diag;
     const MAG = 'rgb(255,147,41)';                                       // 規劃圖的重點色＝2200K（#FF9329）
 
+    // 我的設計開著時，存的是「按之前」的設定：直接關掉網頁，下次打開也會回到按之前的樣子
     function save() {
-        for (const p of all) store.set('dz_' + p.key, p.get());
-        store.set('dz_mode', tablePrm.motionMode);
+        all.forEach((p, i) => store.set('dz_' + p.key, snap ? snap[i] : p.get()));
+        store.set('dz_mode', snap && snapMode >= 0 ? snapMode : tablePrm.motionMode);
     }
     // DzControlUI.Load：先套風格，風格的數值＝各滑桿的「預設」，再蓋上存下來的
     function load(over = {}) {
@@ -579,8 +580,17 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     //   我的設計：一鍵開關。打開時記下所有數值，再按一次整組還原（回到按之前的樣子）；畫面只換光，不蓋色塊
     //   規劃圖：另外一顆。模型上每一區塗上規劃的光色（2200K 琥珀、3000K 暖白）、每一區釘一個標籤；光點淡掉
     let snap = null, snapMode = -1, modeOffAt = -1, modeNext = 0, modeA = 0, modeStars = '';
+    // 分區資料還沒載到（網路斷過）：說明一下、重新下載，好了再打開；不要顯示「開」卻沒有變化
+    let planWait = false;
+    function withPlan(open) {
+        if (Plan.Ready || !needPlan) return true;
+        if (planWait) return false;
+        planWait = true; toast('分區資料下載中…', 20000);
+        needPlan().then(() => { toast('分區資料好了', 1000); open(); }, () => toast('分區資料讀不到，檢查網路後再按一次', 4000)).finally(() => { planWait = false; });
+        return false;
+    }
     function setDesign(on) {
-        if (on === Plan.On) return;
+        if (on === Plan.On || (on && !withPlan(() => setDesign(true)))) return;
         if (on) {
             snap = all.map(p => p.get()); snapMode = tablePrm.motionMode;
             Plan.On = true; Plan.Diagram = false; H.heavy();
@@ -596,7 +606,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         Plan.Diagram = false; H.heavy(); modeOffAt = -1; modeNext = 0; refresh();
     }
     function setDiagram(on) {
-        if (on === Plan.Diagram) return;
+        if (on === Plan.Diagram || (on && !withPlan(() => setDiagram(true)))) return;
         Plan.Diagram = on; if (on) H.heavy(); else H.double();
         modeOffAt = (on || Plan.On) ? -1 : now() + 2.5; modeNext = 0; refresh();
     }
@@ -649,11 +659,10 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const mapEl = el('div', 'dz'); mapEl.id = 'dz-map';
     el('div', 'fr', mapEl); const mapVw = el('div', 'vw', mapEl), mapCv = el('canvas', '', mapVw), mctx = mapCv.getContext('2d');
     const peg = el('div', 'dz'); peg.id = 'dz-peg';
-    peg.innerHTML = `<div class="hit"></div><svg viewBox="-1 -1 2 2" preserveAspectRatio="none"><g transform="scale(1,-1)" fill="none" stroke="#fff" stroke-width=".15" stroke-linecap="round" vector-effect="non-scaling-stroke">
+    peg.innerHTML = `<div class="hit"></div><svg viewBox="-1 -1 2 2" preserveAspectRatio="none"><g transform="scale(1,-1)" fill="none" stroke="#fff" stroke-width=".15" stroke-linecap="round">
         <ellipse cx="0" cy=".72" rx=".24" ry=".24"/><path d="M0 .46 L0 -.22 M-.62 .02 L0 .3 L.62 .02 M-.42 -.94 L0 -.22 L.42 -.94"/></g></svg>`;
-    { const g = peg.querySelector('g'); g.removeAttribute('vector-effect'); g.setAttribute('stroke-width', '.15'); }
     const pegHit = peg.querySelector('.hit');
-    let mapOn = false, mapBig = false, bigT = 0, mapA = 0, mapC = [300, 250], mapSpan = SPAN_STREET, mapImg = null, mapJob = null, me = null;
+    let mapOn = false, mapBig = false, bigT = 0, mapA = 0, mapC = [300, 250], mapSpan = SPAN_STREET, mapImg = null, mapJob = null, mapKey = '';
     let pegId = null, pegXY = [0, 0], pegOver = false, pegHome = 1, pegPos = null, pegScale = 1;
     function ensureMap() {
         if (mapImg || mapJob || !mapPixels) return;
@@ -770,6 +779,9 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         peg.style.pointerEvents = +peg.style.opacity > 0.5 ? 'auto' : 'none';
         if (mapA <= 0) return;
         const dpr = Math.min(devicePixelRatio || 1, 2), W = Math.round(cw * dpr), Hh = Math.round(ch * dpr);
+        const key = [W, Hh, mapC[0], mapC[1], mapSpan, u, mapImg ? 1 : 0, pose ? pose.x + ',' + pose.z + ',' + pose.head : ''].join('|');
+        if (key === mapKey) return;                                            // 位置、方向、大小都沒變就不用重畫
+        mapKey = key;
         if (mapCv.width !== W || mapCv.height !== Hh) { mapCv.width = W; mapCv.height = Hh; }
         mctx.setTransform(1, 0, 0, 1, 0, 0); mctx.clearRect(0, 0, W, Hh);
         const wm = mapSpan, hm = Hh * mapSpan / Math.max(W, 1), px = W / wm;

@@ -101,6 +101,8 @@ export const Plan = {
         return this.fineTex = t;
     },
 
+    // 顯示卡資源被收回：貼圖要重建
+    dropGPU() { this.tex = this.fineTex = null; },
     // 每幀：慢慢切過去、送參數給著色器（U＝共用的參數表、T＝共用的貼圖表）
     tick(dt, bright, gl, U, T) {
         this.Mix = moveTo(this.Mix, this.On && this.Ready ? 1 : 0, dt / 0.9);
