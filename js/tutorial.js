@@ -21,56 +21,111 @@ const css = c => `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Mat
 // System.Random 換成固定種子的小亂數（數值跟 App 不同，排法一樣是隨機撒）
 const Rng = seed => { let s = seed * 9301 + 49297; return { next() { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; } }; };
 
-// ---------------------------------------------------------------- 手繪線（DzDoodle）
-let nextSeed = 1, boil = 0;
-function Hn(n, i) { const x = Math.sin((n.seed + boil * 1013) * 0.013 + i * 12.9898) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; }
-function stroke(path, n, src, h, wobK = 1) {
-    const wob = 2.2, p = [];
-    for (let i = 0; i + 1 < src.length; i++) {
-        const a = src[i], b = src[i + 1], d = vs(b, a), len = Math.hypot(d[0], d[1]);
-        const m = Math.max(1, Math.ceil(len / 16)), nr = len > 0.01 ? [-d[1] / len, d[0] / len] : [0, 0];
-        for (let k = 0; k < m; k++) {
-            const t = k / m, edge = (i === 0 && k === 0) ? 0.5 : 1;
-            p.push(va(vl(a, b, t), vm(nr, wob * wobK * edge * Hn(n, h.i++))));
-        }
+// ---------------------------------------------------------------- 鉛筆線（App 的 DzDoodle）：像一張一張重畫的素描動畫
+//   每秒 12 張（FPS），所有東西（手指、方框、光點）都一格一格動；同一樣東西每兩格重畫一次，各自錯開，不會整片一起跳
+//   重畫＝照著上一張描：線的歪法大半是固定的（KEEP），只有一小部分每張不同；歪是慢慢彎，不是每一點各跳各的
+//   筆觸：起筆收筆變細、中間粗細跟著力道；隔著一點再描一次淡的；圓多繞一點、頭尾不接；大的面用斜線來回塗
+//   開頭（INTRO 秒）一筆一筆畫出來；最後在整張紙上扣掉顆粒＝鉛筆在紙上的顆粒感（邊是硬的，不糊）
+const FPS = 12, INTRO = 0.8, KEEP = 0.68;
+let nextSeed = 1, frameNo = 0;
+const hs = (s, i) => { const x = Math.sin(s * 0.0131 + i * 12.9898) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; };
+const vn = (s, x) => { const i = Math.floor(x); return lerp(hs(s, i), hs(s, i + 1), Ez(x - i)); };          // 平滑的亂數
+const redraw = n => n.seed + (Math.floor((frameNo + n.id) / 2) + 1) * 1013;                                 // 這樣東西現在是第幾張
+const hand = (n, x) => KEEP * vn(n.seed, x) + (1 - KEEP) * 1.25 * vn(redraw(n), x);                          // 手的歪：大半照舊＋一點點新的
+// 一筆：src 折線、k 第幾筆（換一組亂數）、w 粗細、amp 歪多少、rev 畫到幾成
+function pencil(ctx, n, src, k, w, amp, rev) {
+    if (rev <= 0) return;
+    const at = [0]; for (let i = 1; i < src.length; i++) at.push(at[i - 1] + Math.hypot(src[i][0] - src[i - 1][0], src[i][1] - src[i - 1][1]));
+    const L = at[at.length - 1]; if (L < 0.5) return;
+    const m = Math.max(3, Math.ceil(L / 7)), end = Math.max(1, Math.round(m * Math.min(rev, 1))), o = k * 37.7;
+    const A = 2.3 * amp * Math.min(1, L / 70), B = Math.min(5, L * 0.016) * amp * hand(n, o + 500.5);
+    const p = []; let q = 0;
+    for (let i = 0; i <= end; i++) {
+        const d = L * i / m; while (q < src.length - 2 && at[q + 1] < d) q++;
+        const a = src[q], b = src[q + 1], sl = Math.max(at[q + 1] - at[q], 1e-4), nx = -(b[1] - a[1]) / sl, ny = (b[0] - a[0]) / sl;
+        const off = B * Math.sin(Math.PI * d / L) + A * hand(n, o + d / 80) + 0.28 * A * hand(n, o + 90 + d / 19);
+        const c = vl(a, b, (d - at[q]) / sl);
+        const pr = lerp(L < 60 ? 0.7 : 0.4, 1, Ez(d / Math.min(16, L * 0.2))) * lerp(L < 60 ? 0.62 : 0.22, 1, Ez((L - d) / Math.min(34, L * 0.3))) * (1 + 0.28 * hand(n, o + 200 + d / 38));
+        p.push([c[0] + nx * off, c[1] + ny * off, w * 0.5 * pr]);
     }
-    const e = src[src.length - 1], j = wob * 0.3 * Hn(n, h.i++); p.push([e[0] + j, e[1] + j]);
+    const l = [], r = [];
     for (let i = 0; i < p.length; i++) {
-        const w = n.width * (1 + 0.18 * Hn(n, h.i++)) * 0.5;
-        path.moveTo(p[i][0] + w, p[i][1]); path.arc(p[i][0], p[i][1], w, 0, Math.PI * 2);
-        if (i + 1 < p.length) {
-            const d = vs(p[i + 1], p[i]), len = Math.hypot(d[0], d[1]); if (len < 0.01) continue;
-            const q = [-d[1] / len * w, d[0] / len * w];
-            path.moveTo(p[i][0] + q[0], p[i][1] + q[1]); path.lineTo(p[i][0] - q[0], p[i][1] - q[1]);
-            path.lineTo(p[i + 1][0] - q[0], p[i + 1][1] - q[1]); path.lineTo(p[i + 1][0] + q[0], p[i + 1][1] + q[1]); path.closePath();
-        }
+        const a = p[Math.max(i - 1, 0)], b = p[Math.min(i + 1, p.length - 1)], dx = b[0] - a[0], dy = b[1] - a[1], q1 = Math.max(Math.hypot(dx, dy), 1e-4), h = p[i][2];
+        l.push([p[i][0] - dy / q1 * h, p[i][1] + dx / q1 * h]); r.push([p[i][0] + dy / q1 * h, p[i][1] - dx / q1 * h]);
     }
+    ctx.beginPath(); ctx.moveTo(l[0][0], l[0][1]);
+    for (const v of l) ctx.lineTo(v[0], v[1]);
+    for (let i = r.length - 1; i >= 0; i--) ctx.lineTo(r[i][0], r[i][1]);
+    ctx.closePath(); ctx.fill();
 }
-function side(path, n, a, b, h) {
-    const d0 = vs(b, a), len = Math.hypot(d0[0], d0[1]); if (len < 0.01) return;
-    const d = vm(d0, 1 / len), o = Math.min(7, len * 0.08), nr = [-d[1], d[0]], wob = 2.2;
-    const s0 = va(vs(a, vm(d, o * (0.4 + 0.6 * Math.abs(Hn(n, h.i++))))), vm(nr, wob * Hn(n, h.i++)));
-    const s1 = va(va(b, vm(d, o * (0.4 + 0.6 * Math.abs(Hn(n, h.i++))))), vm(nr, wob * Hn(n, h.i++)));
-    stroke(path, n, [s0, s1], h);
+// 描第二次：淡一點、細一點、旁邊一點（短的、還有大約三分之一的線不描）
+function twice(ctx, n, src, k, w, amp, rev, ca) {
+    ctx.globalAlpha = ca; pencil(ctx, n, src, k, w, amp, rev);
+    const a = src[0], b = src[src.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (rev < 0.99 || (src.length === 2 && L < 34) || hs(n.seed, k + 700) < -0.35) return;
+    const sh = [1.6 * hand(n, k + 800), 1.6 * hand(n, k + 820)];
+    ctx.globalAlpha = ca * 0.42; pencil(ctx, n, src.map(v => va(v, sh)), k + 11, w * 0.72, amp * 1.35, 1);
 }
-function doodlePath(n) {
-    const path = new Path2D(), h = { i: 0 };
-    if (n.kind === 'line') { if (n.pts && n.pts.length >= 2) stroke(path, n, n.pts, h); return path; }
-    const x0 = -n.w / 2, x1 = n.w / 2, y0 = -n.h / 2, y1 = n.h / 2;
-    if (n.kind === 'box') {
-        const p0 = [x0, y0], p1 = [x1, y0], p2 = [x1, y1], p3 = [x0, y1];
-        side(path, n, p0, p1, h); side(path, n, p1, p2, h); side(path, n, p2, p3, h); side(path, n, p3, p0, h);
-        return path;
-    }
-    // 圓圈：半徑抖一下、有一點點橢圓，多畫一小段讓頭尾疊在一起
-    const rad = Math.max(Math.min(n.w, n.h) * 0.5 - n.width * 0.5, 1), cnt = Math.min(Math.max(Math.round(rad / 3), 10), 30);
-    const a0 = Hn(n, h.i++) * Math.PI, sweep = Math.PI * 2 + 0.45, ex = 1 + 0.06 * Hn(n, h.i++), ring = [];
+function circle(n, rx, ry, k, turn) {
+    const a0 = hs(n.seed, k + 300) * Math.PI + 0.22 * hs(redraw(n), k + 301), cnt = Math.min(Math.max(Math.round(Math.max(rx, ry) / 2), 14), 60), ex = 1 + 0.05 * hand(n, k + 302), out = [];
     for (let i = 0; i <= cnt; i++) {
-        const a = a0 + sweep * i / cnt, rr = rad * (1 + 0.045 * Hn(n, h.i++)) + (i === cnt ? 2 : 0);
-        ring.push([Math.cos(a) * rr * ex, Math.sin(a) * rr / ex]);
+        const u = i / cnt, a = a0 + turn * u, rr = 1 + 0.055 * hand(n, k + 310 + u * 4) + 0.05 * (u - 0.5);
+        out.push([Math.cos(a) * rx * rr * ex, Math.sin(a) * ry * rr / ex]);
     }
-    stroke(path, n, ring, h, 0.35);
-    return path;
+    return out;
+}
+// 斜線來回塗滿一個圓
+function hatch(n, R, gap) {
+    const out = [], c = Math.cos(0.9), s = Math.sin(0.9), m = Math.floor(R * 1.84 / gap);
+    for (let i = 0; i <= m; i++) {
+        const y = -R * 0.92 + i * gap, x = Math.sqrt(Math.max(R * R * 0.88 - y * y, 0)) * (1 + 0.1 * hand(n, 400 + i * 1.7)), e = i & 1 ? [[x, y], [-x, y + gap * 0.35]] : [[-x, y], [x, y + gap * 0.35]];
+        for (const v of e) out.push([v[0] * c - v[1] * s, v[0] * s + v[1] * c]);
+    }
+    return out;
+}
+function ink(ctx, n, ca, rev) {
+    ctx.fillStyle = css(Al(n.col, 1));
+    const w = n.width * 1.12;
+    if (n.kind === 'line') { if (n.pts && n.pts.length >= 2) twice(ctx, n, n.pts, 0, w, 1, rev, ca); }
+    else if (n.kind === 'box') {
+        const x0 = -n.w / 2, x1 = n.w / 2, y0 = -n.h / 2, y1 = n.h / 2, P = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+        for (let i = 0; i < 4; i++) {         // 四邊四筆，兩端畫超出去一點
+            const a = P[i], b = P[(i + 1) % 4], d0 = vs(b, a), len = Math.hypot(d0[0], d0[1]); if (len < 1) continue;
+            const d = vm(d0, 1 / len), nr = [-d[1], d[0]], o = Math.min(8, len * 0.09), e = j => o * (0.35 + 0.65 * Math.abs(hand(n, 600 + i * 9 + j))), z = j => 1.7 * hand(n, 640 + i * 9 + j);
+            twice(ctx, n, [va(vs(a, vm(d, e(0))), vm(nr, z(0))), va(va(b, vm(d, e(3))), vm(nr, z(3)))], i, w, 1, clamp01(rev * 4 - i), ca);
+        }
+    } else if (n.kind === 'ring') {
+        const R = Math.max(Math.min(n.w, n.h) * 0.5 - n.width * 0.5, 1);
+        ctx.globalAlpha = ca; pencil(ctx, n, circle(n, R, R, 0, Math.PI * 2 * 1.1), 0, w, 0.3, rev);
+        if (rev > 0.99 && R > 12) { ctx.globalAlpha = ca * 0.4; pencil(ctx, n, circle(n, R, R, 50, Math.PI * 2 * 0.72), 5, w * 0.72, 0.5, 1); }
+    } else if (n.kind === 'dot') {
+        const R = n.w / 2; if (rev < 0.5) return;
+        if (R <= 16) {                         // 小點、滑桿的圓鈕：鉛筆點一下，不圓
+            ctx.globalAlpha = ca; ctx.beginPath();
+            for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI * 2, rr = R * (1.02 + (R > 8 ? 0.1 : 0.24) * hand(n, i * 3.3)); ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+            ctx.closePath(); ctx.fill();
+        } else { ctx.globalAlpha = Math.min(1, ca * 1.9); pencil(ctx, n, hatch(n, R, 7.5), 3, 3.4, 0.35, rev); }
+    } else if (n.kind === 'peg') {
+        const X = n.w / 2, Y = n.h / 2, q = v => [v[0] * X, (v[1] + 1) * Y];
+        ctx.globalAlpha = ca;
+        pencil(ctx, n, circle(n, 0.24 * X, 0.24 * Y, 0, Math.PI * 2 * 1.12).map(v => va(v, [0, 1.72 * Y])), 0, 3.4, 0.15, rev);
+        pencil(ctx, n, [[0, 0.46], [0, -0.34]].map(q), 1, 3.8, 0.6, rev);
+        pencil(ctx, n, [[-0.62, 0.02], [0, 0.30], [0.62, 0.02]].map(q), 2, 3.8, 0.6, rev);
+        pencil(ctx, n, [[-0.42, -0.94], [0, -0.22], [0.42, -0.94]].map(q), 3, 3.8, 0.6, rev);
+    }
+    ctx.globalAlpha = 1;
+}
+// 紙的顆粒：一張 256×256 的「要扣掉多少」
+let grainTile = null;
+function grain(ctx, w, h) {
+    if (!grainTile) {
+        const N = 256, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d'), im = x.createImageData(N, N), r = Rng(77), g = Array.from({ length: 128 * 128 }, () => r.next());
+        for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const v = 0.55 * g[(j >> 1) * 128 + (i >> 1)] + 0.45 * r.next(); im.data[(j * N + i) * 4 + 3] = v > 0.66 ? 205 : v > 0.5 ? 80 : 0; }
+        x.putImageData(im, 0, 0); grainTile = c;
+    }
+    const k = Math.floor(frameNo / 2), ox = Math.floor((hs(5, k) + 1) * 128), oy = Math.floor((hs(9, k) + 1) * 128);
+    ctx.setTransform(1, 0, 0, 1, -ox, -oy); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'destination-out';
+    ctx.fillStyle = ctx.createPattern(grainTile, 'repeat'); ctx.fillRect(0, 0, w + 256, h + 256); ctx.globalCompositeOperation = 'source-over';
 }
 
 // ---------------------------------------------------------------- 舞台上的小零件（像 Unity 的 RectTransform 樹）
@@ -78,7 +133,7 @@ class Node {
     constructor(parent, kind) {
         this.kind = kind; this.pos = [0, 0]; this.w = 0; this.h = 0; this.scale = 1; this.rot = 0; this.alpha = 1;
         this.col = [1, 1, 1, 1]; this.width = 3; this.pts = null; this.on = true; this.kids = []; this.clip = false;
-        this.text = ''; this.size = 24; this.left = false; this.seed = nextSeed++ * 7919;
+        this.text = ''; this.size = 24; this.left = false; this.id = nextSeed++; this.seed = this.id * 7919; this.ord = 0;
         if (parent) parent.kids.push(this);
     }
 }
@@ -101,42 +156,32 @@ function SetRip(r, pos, u, max = 150) {
     r.pos = pos; r.w = r.h = lerp(30, max, u); r.col = [1, 1, 1, 0.85 * (1 - u)];
 }
 const BLD = [[-200, 60, 110], [-132, 50, 170], [-70, 62, 90], [-2, 56, 200], [62, 60, 130], [128, 48, 160], [194, 60, 100]];
-// 小人（DzControlUI.PegSprite）：一顆頭、身體、兩手、兩腳的線
-function drawPeg(ctx) {
-    ctx.save(); ctx.scale(45, 66); ctx.translate(0, 1);
-    ctx.lineWidth = 0.15; ctx.lineCap = 'round'; ctx.strokeStyle = '#fff';
-    ctx.beginPath(); ctx.ellipse(0, 0.72, 0.24, 0.24, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, 0.46); ctx.lineTo(0, -0.22);
-    ctx.moveTo(-0.62, 0.02); ctx.lineTo(0, 0.30); ctx.lineTo(0.62, 0.02);
-    ctx.moveTo(-0.42, -0.94); ctx.lineTo(0, -0.22); ctx.lineTo(0.42, -0.94);
-    ctx.stroke(); ctx.restore();
-}
-
-function draw(ctx, n, a) {
+// txt＝false 畫鉛筆的部分、true 畫字（字在顆粒之後畫，保持清楚）；g＝開頭畫到幾成（≥1＝畫完了）
+function draw(ctx, n, a, txt, g) {
     if (!n.on) return;
     a *= n.alpha; if (a <= 0.002) return;
     ctx.save();
     ctx.translate(n.pos[0], n.pos[1]);
     if (n.rot) ctx.rotate(n.rot * Math.PI / 180);
     if (n.scale !== 1) ctx.scale(n.scale, n.scale);
-    const ca = n.col[3] * a;
-    if (n.kind === 'line' || n.kind === 'box' || n.kind === 'ring') {
-        if (ca > 0.002) { ctx.fillStyle = css(Al(n.col, ca)); ctx.fill(doodlePath(n)); }
-    } else if (n.kind === 'dot') {
-        if (ca > 0.002) { ctx.fillStyle = css(Al(n.col, ca)); ctx.beginPath(); ctx.arc(0, 0, n.w / 2, 0, Math.PI * 2); ctx.fill(); }
-    } else if (n.kind === 'text') {
-        if (ca > 0.002 && n.text) {
-            ctx.scale(1, -1); ctx.fillStyle = css(Al(n.col, ca));
+    const ca = n.col[3] * a, rev = g >= 1 ? 1 : Ph(g, n.ord * 0.62, n.ord * 0.62 + 0.36);
+    if (ca > 0.002 && n.kind !== 'group') {
+        if (n.kind !== 'text') { if (!txt) ink(ctx, n, ca, rev); }
+        else if (txt && n.text) {
+            ctx.scale(1, -1); ctx.fillStyle = css(Al(n.col, ca * rev));
             ctx.font = `${n.size}px "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif`;
             ctx.textAlign = n.left ? 'left' : 'center'; ctx.textBaseline = 'middle'; ctx.fillText(n.text, 0, 0);
         }
-    } else if (n.kind === 'peg') {
-        if (ca > 0.002) { ctx.globalAlpha = ca; ctx.scale(n.w / 90, n.h / 132); drawPeg(ctx); ctx.globalAlpha = 1; }
     }
     if (n.clip) { ctx.beginPath(); ctx.rect(-n.w / 2, -n.h / 2, n.w, n.h); ctx.clip(); }
-    for (const k of n.kids) draw(ctx, k, a);
+    for (const k of n.kids) draw(ctx, k, a, txt, g);
     ctx.restore();
+}
+// 開頭畫出來的順序：一開始就看得到的東西，照建立的先後
+function setOrder(p) {
+    p.tick(0); const ls = [];
+    const go = (n, a) => { a *= n.alpha; if (!n.on || a <= 0.002) return; if (n.kind !== 'group' && n.col[3] * a > 0.002) ls.push(n); n.kids.forEach(k => go(k, a)); };
+    go(p.stage, 1); ls.forEach((n, i) => { n.ord = i / Math.max(ls.length - 1, 1); });
 }
 
 // ---------------------------------------------------------------- 十頁
@@ -424,6 +469,7 @@ function buildPages() {
             SetRip(rip, t < 4 ? V(0, -200) : V(0, 200), t < 4 ? Ph(t, 3.25, 3.8) : Ph(t, 4.2, 4.75));
         };
     }
+    pages.forEach(setOrder);
     return pages;
 }
 
@@ -453,6 +499,7 @@ export function makeTutorial({ el, H, onOpen }) {
     const ov = el('div', 'dz'); ov.id = 'dz-tut';
     const pn = el('div', 'dz-panel pn', ov);
     const box = el('div', 'st', pn), cv = el('canvas', '', box), ctx = cv.getContext('2d');
+    const sheet = document.createElement('canvas'), sx2 = sheet.getContext('2d'); let sheetKey = '';   // 畫紙
     const num = el('div', 'tx num', pn), ttl = el('div', 'tx ttl', pn), bd = el('div', 'tx bd', pn);
     const svgLine = (a, b) => `<line x1="${55 + a[0]}" y1="${55 - a[1]}" x2="${55 + b[0]}" y2="${55 - b[1]}" stroke="rgb(245,245,247)" stroke-width="5" stroke-linecap="round"/>`;
     const nb = (segs, fn) => { const b = el('button', 'nb', pn); b.type = 'button'; b.innerHTML = `<svg viewBox="0 0 110 110">${segs.map(s => svgLine(s[0], s[1])).join('')}</svg>`; b.addEventListener('click', e => { e.stopPropagation(); fn(); }); return b; };
@@ -562,14 +609,24 @@ export function makeTutorial({ el, H, onOpen }) {
     addEventListener('pointerup', e => up(e, false)); addEventListener('pointercancel', e => up(e, true));
 
     function render() {
-        const p = pages[page], f = clamp01(Math.abs(off) / w);
-        const tt = T % p.len; p.tick(tt);
-        const fade = Math.min(Ph(tt, 0, 0.3), 1 - Ph(tt, p.len - 0.35, p.len)) * (1 - 0.85 * f);
-        const k = cv.width / STW;
+        const p = pages[page], f = clamp01(Math.abs(off) / w), k = cv.width / STW;
+        // 這一張（每秒 12 張）：換張才重畫；左右滑的時候整張紙跟著手指走，所以滑動還是順的
+        const no = Math.floor(T * FPS + 1e-6), key = page + ',' + no + ',' + cv.width;
+        if (key !== sheetKey) {
+            sheetKey = key; frameNo = no;
+            const q = (no / FPS) % (p.len + INTRO), tt = Math.max(0, q - INTRO), fade = 1 - Ph(tt, p.len - 0.35, p.len), g = q / INTRO;
+            p.tick(tt);
+            if (sheet.width !== cv.width || sheet.height !== cv.height) { sheet.width = cv.width; sheet.height = cv.height; }
+            const base = () => sx2.setTransform(k, 0, 0, -k, cv.width / 2, cv.height / 2);
+            sx2.setTransform(1, 0, 0, 1, 0, 0); sx2.clearRect(0, 0, cv.width, cv.height);
+            base(); draw(sx2, p.stage, fade, false, g);
+            grain(sx2, cv.width, cv.height);
+            base(); draw(sx2, p.stage, fade, true, g);
+        }
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
-        ctx.setTransform(k, 0, 0, -k, cv.width / 2, cv.height / 2);
-        ctx.translate(off / sc, 0); ctx.scale(1 - 0.05 * f, 1 - 0.05 * f);
-        draw(ctx, p.stage, fade);
+        ctx.globalAlpha = 1 - 0.85 * f; const z = 1 - 0.05 * f;
+        ctx.setTransform(z, 0, 0, z, cv.width / 2 * (1 - z) + off / sc * k, cv.height / 2 * (1 - z));
+        ctx.drawImage(sheet, 0, 0); ctx.globalAlpha = 1;
         // 文字走 30%、淡得比較快（還沒滑出面板就看不到）；頁點跟著滑動的進度變亮
         const ta = 1 - clamp01(f * 2.4);
         for (const [e, x, y, wd, hh, c] of txt) { P(e, x + off * 0.3, y, wd, hh, c); e.style.opacity = ta; }
@@ -588,7 +645,6 @@ export function makeTutorial({ el, H, onOpen }) {
         ov.style.opacity = A; ov.style.pointerEvents = on ? 'auto' : 'none';
         pn.style.transform = `scale(${lerp(0.96, 1, A) * fit})`;
         if (!on && A <= 0) { if (ov.style.display !== 'none') ov.style.display = 'none'; return; }
-        boil = Math.floor(performance.now() / 1000 * 7) % 3;
         layout();
         T += dt;
         if (!drag) {
@@ -607,6 +663,6 @@ export function makeTutorial({ el, H, onOpen }) {
         open, close, tick,
         get on() { return on; },
         // 預覽用：指定頁、時間、拖到哪
-        pv(i, t, o = 0) { on = true; A = 1; ov.style.display = 'block'; layout(); pn.style.transform = `scale(${fit})`; show(i); T = t; off = o; render(); },
+        pv(i, t, o = 0) { on = true; A = 1; ov.style.display = 'block'; layout(); pn.style.transform = `scale(${fit})`; show(i); T = t + INTRO; off = o; sheetKey = ''; render(); },
     };
 }
