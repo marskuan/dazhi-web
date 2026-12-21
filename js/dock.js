@@ -398,7 +398,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     }
 
     // 下方按鈕列的排法（DzControlUI.Relayout／LayoutDock）：畫面正下方中間；直拿超過 7 顆就排兩列（一列塞 10 顆，字只能 9 px、一格只有 38 px 寬）
-    let lastPortrait = -1, dockSky = null, DH = CH + 12;
+    let lastSize = '', dockSky = null, DH = CH + 12;
     const shown = g => !(dockSky && hideInSky(g));
     function layout() {
         const pt = innerHeight > innerWidth, vis = groups.filter(shown), cnt = vis.length, avail = innerWidth / U() - 2 * M;
@@ -414,7 +414,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         }
         dock.style.width = `calc(${w} * var(--u))`;
         for (const g of groups) if (g.card) g.card.style.width = `calc(${Math.min(w, 1240)} * var(--u))`;
-        lastPortrait = pt ? 1 : 0;
+        lastSize = innerWidth + 'x' + innerHeight;
     }
 
     // 狀態膠囊：0＝找模型中（橘點）1＝已對準（綠點，4 秒後收起）2＝警告（紅點）
@@ -863,7 +863,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         if (open && t - lastTouch > 12) close();                              // 放著不動就自己收起
         if (chipHideAt > 0 && t > chipHideAt) { chip.classList.remove('on'); chipHideAt = -1; }
         if (dockSky !== skyHide) { dockSky = skyHide; layout(); }
-        const pt = innerHeight > innerWidth ? 1 : 0; if (pt !== lastPortrait) { layout(); skyLayout(); }
+        if (innerWidth + 'x' + innerHeight !== lastSize) { layout(); skyLayout(); }   // 轉向、或視窗大小變了（分割畫面、摺疊機、電腦拉視窗）都重排
         dockA = moveTo(dockA, open || t - lastTouch < 5 ? 1 : 0.6, dt * 2.5);   // 沒在操作時按鈕列變淡
         chipA = moveTo(chipA, skyHide ? 0 : 1, dt * 4);
         tickPlan(dt); tickFold(dt); tut.tick(dt, skyHide);
