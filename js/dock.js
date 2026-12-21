@@ -282,7 +282,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     for (const g of groups) {
         const b = el('button', 'dz-btn', dock); b.type = 'button';
         const cap = el('div', 'dz-cap', b);
-        cap.innerHTML = `<svg viewBox="0 0 ${RING} ${RING}"><circle cx="38" cy="38" r="${RING_R}" fill="none" stroke="${C.ringOff}" stroke-width="${RING_W}"/>
+        cap.innerHTML = `<svg viewBox="2 2 ${RING} ${RING}"><circle cx="38" cy="38" r="${RING_R}" fill="none" stroke="${C.ringOff}" stroke-width="${RING_W}"/>
             <circle class="lit" cx="38" cy="38" r="${RING_R}" fill="none" stroke="${C.ringOn}" stroke-width="${RING_W}" stroke-linecap="round" pathLength="1000" transform="rotate(-90 38 38)"/></svg>${iconSVG(g.icon)}`;
         g.lit = cap.querySelector('.lit'); g.cap = cap;
         g.label = el('b', '', b); g.label.textContent = g.name;
@@ -676,13 +676,15 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const a = skyHide ? 0 : Plan.DFade; zlEl.style.opacity = a;
         if (a <= 0.01) return;
         // 標籤不互相蓋住：從畫面最下面的分區開始放；碰到已經放好的，就把線拉長往上讓、或往旁邊挪（線還是接在標籤底下），挑動得最少的
-        const sp = zoneScreen?.() || [], u = U(), placed = [], g = 12 * u, lo = 16 * u, hi = innerWidth - 16 * u, top = 204 * u;
+        const sp = zoneScreen?.() || [], u = U(), placed = [], g = 12 * u, lo = 16 * u, hi = innerWidth - 16 * u, top = 16 * u;
+        // 上方那顆、狀態膠囊、「?」也算「已經放好的」：標籤會讓開
+        for (const e of [modeEl, chip, document.getElementById('dz-tbtn')]) { if (!e || +getComputedStyle(e).opacity < 0.3) continue; const r = e.getBoundingClientRect(); if (r.width) placed.push([r.left, r.top, r.right, r.bottom]); }
         const order = zls.map((L, z) => z).filter(z => { zls[z].r.style.display = sp[z] ? '' : 'none'; return sp[z]; }).sort((a, b) => sp[b][1] - sp[a][1]);
         for (const z of order) {
             const L = zls[z], p = sp[z], w = L.pl.offsetWidth, h = L.pl.offsetHeight, side = w / 2 - 28 * u; let best = null;
             for (const s of [0, -0.5, 0.5, -1, 1]) {
                 const x0 = clamp(p[0] - w / 2 + s * side, lo, Math.max(lo, hi - w));
-                for (const y1 of [p[1] - ZL_LEN[z] * u, ...placed.map(q => q[1] - g - 0.01)]) {
+                for (const y1 of [p[1] - ZL_LEN[z] * u, ...placed.map(q => q[1] - g - 0.01), ...placed.map(q => q[3] + g + h + 0.01)]) {
                     if (y1 > p[1] - 40 * u) continue;
                     let hit = 0; for (const q of placed) hit += Math.max(0, Math.min(x0 + w, q[2] + g) - Math.max(x0, q[0] - g)) * Math.max(0, Math.min(y1, q[3] + g) - Math.max(y1 - h, q[1] - g));
                     const cost = hit * 50 / u + Math.max(0, top - (y1 - h)) * 40 + Math.abs(p[1] - ZL_LEN[z] * u - y1) + 0.6 * Math.abs(x0 + w / 2 - p[0]);
