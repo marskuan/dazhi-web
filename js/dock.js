@@ -198,6 +198,7 @@ body[data-mode=street][data-from=table] #dz-exit { display: block; }
 #dz-mode b { font-weight: 700; font-size: var(--t4); line-height: calc(56 * var(--u)); color: rgb(245,245,247); }
 #dz-mode em, #dz-info em { display: inline-block; font-style: normal; }
 #dz-mode em { padding: 0 .5em; }
+@media (orientation: portrait) { #dz-mode em { display: block; padding: 0; } }
 #dz-info em { padding-right: 1em; }
 #dz-mode span { display: block; font-size: var(--t1); line-height: calc(42 * var(--u)); color: rgb(161,161,168); }
 /* 規劃圖的分區標籤：標題＋兩行規則 → 三行，靠左 */
@@ -586,7 +587,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         dock.style.opacity = dockA * (1 - kd); dock.style.pointerEvents = kd < 0.5 ? '' : 'none';
         dline.style.opacity = kd; dline.style.pointerEvents = kd > 0.5 ? 'auto' : 'none';
         chip.style.opacity = chipA * (1 - kt); chip.style.pointerEvents = chip.style.opacity > 0.5 ? 'auto' : 'none';
-        chip.style.transform = `translate(-50%, calc(${(modeA > 0.01 ? 152 : 0) - kt * 300} * var(--u)))`;   // 上方那顆在的時候，狀態膠囊往下讓
+        chip.style.transform = `translate(-50%, calc(${(modeA > 0.01 ? modeEl.offsetHeight / U() + 14 : 0) - kt * 300} * var(--u)))`;   // 上方那顆在的時候，狀態膠囊往下讓
         modeEl.style.opacity = modeA * (1 - kt); modeEl.style.pointerEvents = +modeEl.style.opacity > 0.5 ? 'auto' : 'none';
         modeEl.style.transform = `translate(-50%, calc(${-kt * 300} * var(--u)))`;
         const tl = skyHide ? 0 : kt; tline2.style.opacity = tl; tline2.style.pointerEvents = tl > 0.5 ? 'auto' : 'none';
