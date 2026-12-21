@@ -568,13 +568,13 @@ function refreshUI() {
     const when = frame.sim.sim ? '今晚 21:00（模擬）' : '現在 ' + hh;
     const pl = st.place;
     const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-    const em = (...a) => a.filter(Boolean).map(t => '<em>' + esc(t) + '</em>').join('');   // 一段一段的：要換行就整段換，不會拆開「345 顆星」
-    // 說明框（DzSkyMode.RefreshUI）：在哪裡・時間／天空亮度・幾等星・幾顆星／小字出處（網頁多標星空的出處）
-    ui.setInfo('<b>' + em(placeText(), (lt.getMonth() + 1) + '/' + lt.getDate() + ' ' + when) + '</b>'
-        + em('天空亮度 ' + frame.sqm.toFixed(1), '最暗看到 ' + Nelm(frame.eyeSqm).toFixed(1) + ' 等星', st.stars ? '看得到 ' + st.visible + ' 顆星' : '')
-        + (Plan.On ? '<small>' + esc('我的設計：照明分區＋全臺北夜空額度（往上的光約四成）') + '</small>' : '')
-        + (pl && pl.panoInfo ? '<small>' + esc('實景照片：' + pl.panoInfo.who + '／Panoramax（CC\u00a0BY\u2011SA\u00a04.0）') + '</small>' : '')
-        + '<small>空拍影像：內政部國土測繪中心（NLSC）</small><small>星空：NASA Scientific Visualization Studio</small>');
+    // 說明框（DzSkyMode.RefreshUI）：在哪裡、時間／三個數字並排（數字大、說明小）／設計和出處（名稱一欄、內容一欄；網頁多標星空的出處）
+    const num = (v, unit, name) => '<div><b>' + v + (unit && '<small>' + unit + '</small>') + '</b>' + name + '</div>', row = (k, v) => '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>';
+    ui.setInfo('<div class="hd"><b class="h">' + esc(placeText()) + '</b><span class="d">' + (lt.getMonth() + 1) + '/' + lt.getDate() + ' ' + when + '</span></div>'
+        + '<div class="n">' + num(frame.sqm.toFixed(1), '', '天空亮度') + num(Nelm(frame.eyeSqm).toFixed(1), '等', '最暗看得到的星') + (st.stars ? num(st.visible, '顆', '看得到的星') : '') + '</div><dl>'
+        + (Plan.On ? row('我的設計', '照明分區＋全臺北夜空額度，往上的光約四成') : '')
+        + (pl && pl.panoInfo ? row('實景照片', pl.panoInfo.who + '／Panoramax，CC\u00a0BY\u2011SA\u00a04.0') : '')
+        + row('空拍影像', '內政部國土測繪中心（NLSC）') + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
 }
 function bindUI() {
     // App 的調光介面（下方七顆鈕＋上方滑桿卡）：亮度、大小（光點大小／密度／線條）、特效、白平衡、彩度、色相、動態
@@ -602,7 +602,6 @@ function bindUI() {
     const onBoard = h => h && h[0] > -40 && h[0] < 640 && h[1] > -40 && h[1] < 540;
     TouchPlay.hitTest = (sx, sy) => tableHit(sx / dpr(), sy / dpr());
     TouchPlay.onToast = m => toast(m, 900);
-    TouchPlay.onScene = () => ui.close();
     TouchPlay.onHaptic = k => H[k]();
     TouchPlay.onPinch = (k, mid, begin) => { if (ar) return; if (begin) z0 = orb.zoom; orb.zoom = Math.min(Math.max(z0 * k, 0.6), 5); };
     TouchPlay.onDoubleTap = (sx, sy) => { const ry = tableRay(sx / dpr(), sy / dpr()); if (ry) requestStreet(ry.o, ry.d); };

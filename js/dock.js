@@ -2,6 +2,7 @@
 //   0.62 收起成一條線（DzTutorial 的收起部分）；0.62–0.64 教學「?」在 tutorial.js
 //   尺寸單位跟 App 一樣：畫面短邊＝1080（CSS 變數 --u＝短邊 ÷ 1080 個 CSS 像素），手機上看起來跟 App 一樣大
 //     0.68：有上下限 —— 窄的手機（384、360）最小的字還是 11 px，電腦上也不會整個放大（內文到 19 px 為止）
+//   0.69 重排：下面平常只有一排，按任何一顆才展開其餘的；「?」永遠在左上角；一種底色、一個重點色、整套線條圖示（icons.js）
 //   顏色、位置、字級都照 App 原始碼的數字；只有三個地方是網頁才有的：
 //     1. 提示（toast）：App 固定 420 寬、1 秒；網頁有比較長的下載提示，所以寬度跟著字、時間照呼叫的人給的
 //     2. 街景說明框多一行「星空：NASA Scientific Visualization Studio」（網頁是公開的，要標出處）
@@ -11,6 +12,7 @@ import { tablePrm, applyTableParams, applyStyle, Modes, roundToInt } from './tab
 import { makeTutorial, U } from './tutorial.js';
 import { Plan } from './plan.js';
 import { UMIN, UMAX } from './tutorial.js';
+import { icon } from './icons.js';
 
 const PREF_VER = 5;
 const f = Math.fround;
@@ -22,12 +24,12 @@ const pct = v => roundToInt(f(f(v) * 100)) + '%';
 const mulf = v => f(v).toFixed(1) + '×';
 const now = () => performance.now() / 1000;
 
-// ---- 顏色（深色主題）：Gy(v)＝灰階 v，藍多一點點
-const gy = (v, a = 1) => `rgba(${Math.round(v * 255)},${Math.round(v * 255)},${Math.round(Math.min(v + 0.008, 1) * 255)},${a})`;
+// ---- 顏色：一種底（純黑、不透明）、兩種字（主要、次要）、一個重點色；沒有純白（深底上會暈開）
+//   重點色只給「打開的」和「正在調的」；返回、問號、標題都是白的。灰底＝選到的那一格。紅色只給「北」和出錯、綠點只給「已對準」
+//   對黑底的對比：主要字 19.3、次要字 8.2、重點色 11.9、灰底 3.5、沒亮的圓環和軌道 3.0（圖形至少要 3，字至少要 4.5）
 export const ACC = 'rgb(255,179,107)';                  // (1, 0.70, 0.42)
-const C = { panel: gy(0.110), hair: gy(0.200), tile: gy(0.180), fill: gy(0.960), inv: gy(0.080), text: gy(0.960), dim: gy(0.580), ringOff: gy(0.250), ringOn: gy(0.960) };
-const RED = 'rgb(255,84,77)';                           // 指北（1, 0.33, 0.30）
-const GREEN = 'rgb(115,242,140)', WARN = 'rgb(255,89,77)';
+const C = { s: 'rgb(0,0,0)', line: 'rgb(58,58,60)', tile: 'rgb(99,99,102)', t: 'rgb(245,245,247)', d: 'rgb(161,161,166)', off: 'rgb(89,89,91)' };
+const RED = 'rgb(255,84,77)', GREEN = 'rgb(115,242,140)';   // 指北（1, 0.33, 0.30）
 
 // 手機震動（DzHaptic）：網頁只有 Android 的 Chrome 有
 export const H = { tap() { navigator.vibrate?.(10); }, tick() { navigator.vibrate?.(4); }, heavy() { navigator.vibrate?.(22); }, touch() { navigator.vibrate?.(6); }, double() { navigator.vibrate?.([8, 70, 8]); } };
@@ -58,160 +60,133 @@ function trackColor(p, t) {
     return ACC;
 }
 
-// ---- 圖示（DzControlUI.MakeSprites，用 SVG 畫一樣的形狀；座標 −1～1，y 朝下）
-function iconSVG(i) {
-    const W = C.text;
-    let b = '';
-    if (i === 0) {
-        b = `<circle r=".33" fill="none" stroke="${W}" stroke-width=".12"/>`;
-        for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4, c = Math.cos(a), s = Math.sin(a); b += `<line x1="${c * .62}" y1="${s * .62}" x2="${c * .9}" y2="${s * .9}" stroke="${W}" stroke-width=".12" stroke-linecap="round"/>`; }
-    } else if (i === 1) {
-        b = `<circle r=".82" fill="none" stroke="${W}" stroke-width=".12"/><path d="M0 -.82 A.82 .82 0 0 1 0 .82 Z" fill="${W}"/>`;
-    } else if (i === 2) {
-        // 水滴：圓（中心 y＝+0.25、半徑 0.62）＋往上的尖（頂點 y＝−0.95）；左半淡、右半實
-        const d = 'M0 -.95 L.62 .25 A.62 .62 0 0 1 -.62 .25 Z';
-        b = `<clipPath id="dzL"><rect x="-1" y="-1" width="1" height="2"/></clipPath><clipPath id="dzR"><rect x="0" y="-1" width="1" height="2"/></clipPath>
-             <path d="${d}" fill="${W}" fill-opacity=".38" clip-path="url(#dzL)"/><path d="${d}" fill="${W}" clip-path="url(#dzR)"/>`;
-    } else if (i === 3) {
-        const n = 60;
-        for (let k = 0; k < n; k++) {
-            const a0 = k / n * 2 * Math.PI, a1 = (k + 1.15) / n * 2 * Math.PI, r = .76;
-            const h = (k + 0.5) / n, rgb = hsv(h, 0.62, 1);
-            b += `<path d="M${Math.cos(a0) * r} ${-Math.sin(a0) * r} A${r} ${r} 0 0 0 ${Math.cos(a1) * r} ${-Math.sin(a1) * r}" fill="none" stroke="${css(rgb)}" stroke-width=".2"/>`;
-        }
-    } else if (i === 4) {
-        b = `<circle r=".16" fill="${W}"/><circle r=".5" fill="none" stroke="${W}" stroke-width=".1"/><circle r=".86" fill="none" stroke="${W}" stroke-width=".1" stroke-opacity=".5"/>`;
-    } else if (i === 5) {
-        b = `<circle cx=".22" cy="-.22" r=".58" fill="none" stroke="${W}" stroke-width=".12"/><circle cx="-.62" cy=".62" r=".2" fill="${W}"/>`;
-    } else if (i === 6) {
-        const pts = [], e = 2 / 0.62;
-        for (let k = 0; k < 160; k++) { const t = k / 160 * 2 * Math.PI, c = Math.cos(t), s = Math.sin(t); pts.push((Math.sign(c) * Math.pow(Math.abs(c), e) * .95).toFixed(4) + ',' + (Math.sign(s) * Math.pow(Math.abs(s), e) * .95).toFixed(4)); }
-        b = `<polygon points="${pts.join(' ')}" fill="${W}"/>`;
-    } else if (i === 7) {
-        // 我的設計：圓角方框（地圖）＋從右上角畫出去的兩道弧（分區界線）
-        b = `<clipPath id="dzB"><rect x="-.85" y="-.85" width="1.7" height="1.7"/></clipPath>
-             <rect x="-.85" y="-.85" width="1.7" height="1.7" rx=".3" fill="none" stroke="${W}" stroke-width=".12"/>
-             <g clip-path="url(#dzB)" fill="none" stroke="${W}" stroke-width=".12"><circle cx=".85" cy="-.85" r=".75"/><circle cx=".85" cy="-.85" r="1.25" stroke-opacity=".55"/></g>`;
-    } else if (i === 8) {
-        // 規劃圖：上下兩層菱形（分層的平面圖）
-        b = `<path d="M-.85 -.22 L0 -.64 L.85 -.22 L0 .2 Z" fill="none" stroke="${W}" stroke-width=".1" stroke-linejoin="round"/>
-             <path d="M-.6 .14 L-.85 .26 L0 .68 L.85 .26 L.6 .14" fill="none" stroke="${W}" stroke-opacity=".7" stroke-width=".1" stroke-linejoin="round" stroke-linecap="round"/>`;
-    } else if (i === 9) {
-        // 地圖：摺成三折的地圖，只畫外框和摺線
-        b = `<path d="M-.85 -.62 L-.28 -.82 L.28 -.62 L.85 -.82 L.85 .62 L.28 .82 L-.28 .62 L-.85 .82 Z M-.28 -.82 L-.28 .62 M.28 -.62 L.28 .82" fill="none" stroke="${W}" stroke-width=".12" stroke-linejoin="round"/>`;
-    }
-    return `<svg viewBox="-1 -1 2 2" class="dz-ic">${b}</svg>`;
-}
-function hsv(h, s, v) {
-    const i = Math.floor(h * 6), fr = h * 6 - i, p = v * (1 - s), q = v * (1 - fr * s), t = v * (1 - (1 - fr) * s);
-    return [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i % 6];
-}
+// ---- 版面的數字（u＝短邊 ÷ 1080；412 寬的手機上 1u＝0.38 px，21u＝8 px）
+//   字級五種：T1 29＝11 px 數值、小字　T2 32＝12 px 按鈕和滑桿的名稱　T3 36＝14 px 內文、按鈕　T4 42＝16 px 小標　T5 58＝22 px 大標、大數字
+//   間距：框外面全部是 M＝42（16 px）—— 離畫面邊、框和框之間、框裡看得到的東西離框邊都一樣；框裡面一組一組的字之間是它的一半 G＝21（8 px）
+//   行高＝字級＋16（每一行看得到的空都一樣大，約 6.5 px），取整數像素，不然瀏覽器會把行距排成 17／16／17
+//   上面一排（?、回到模型、標題、刻度尺、指北針）都是 HT＝116（44 px）高；所有外框的圓角都是它的一半 R＝58
+//   下面：圓環 88，左右每一個空（框邊到圓環、圓環到圓環）都一樣大 → 5 顆剛好是畫面寬減兩邊的 M；圓環裡的圖示 55；所有圖示都用 55，線才會一樣粗
+//   對齊：一兩行的短字置中；三行以上、名稱＋說明靠左；數值靠右。滑桿照 Adobe Fonts 的「文字大小」：名稱左上、數值右上、軌道在下面整條
+const M = 42, G = 21, HT = 116, R = 58;
+const CELL = 181, RING = 88, ICO = 55, PADY = 42, CH = 180 + PADY;            // 一排＝圓環 88＋名稱＋數值，看得到的高度 180；CH＝兩排之間的距離
+const H_TAB = 116, H_MODE = 92, H_BARE = 118, H_ROW = 144, VPAD = 12, KNOB = 17;   // 滑桿卡：名稱的上緣、圓鈕的下緣、左右都離框 M
+const R1 = ['亮度', '白平衡', '我的設計', '規劃圖', '彩度', '地圖'], R2 = ['大小', '特效', '彩度', '色相', '動態'];   // 第一排（平常看得到的）、展開才有的
 
-// ---- 版面的數字（DzControlUI）
-//   0.68 排版：字級只有五種（u＝短邊 ÷ 1080；412 寬的手機上 1u＝0.38 px）
-//     T1 29＝11 px 數值、小字　T2 32＝12 px 按鈕和滑桿的名稱　T3 36＝14 px 內文、按鈕　T4 42＝16 px 小標　T5 58＝22 px 大標（T3：T5＝黃金比例）
-//     依據：Apple HIG 最小 11 pt、好點的範圍 44 pt；Adobe Fonts 手機版 11／12／14／16／18／28、左右留 16 px、行高 1.5
-//   對齊：一兩行的短字（按鈕、狀態、提示）置中；三行以上、名稱＋說明靠左；數值靠右
-//   滑桿照 Adobe Fonts 的「文字大小」：名稱在左上、數值在右上、軌道在下面整條
-//   外框：離畫面邊 M＝42（16 px）；面板圓角 44，裡面的小塊＝外圓角減掉間距（同心）
-const CH = 172, RING = 72, RING_R = 0.955 * 38, RING_W = 0.07 * 38, M = 42, GAP = 14;
-const H_TAB = 116, H_MODE = 104, H_BARE = 112, H_ROW = 146, VPAD = 12;
+// 行高（l1～l5、教學內文 lb）、按鈕裡名稱和數值的位置（nt、vt）
+const LH = f => Object.entries({ l1: 45, l2: 48, l3: 52, l4: 58, l5: 74, lb: 57.5, nt: RING + 8, vt: RING + 56 }).map(([k, v]) => `--${k}: ${f(v)};`).join(' ');
 
 const CSS = `
-:root { --u: clamp(${UMIN}px, calc(min(100vw, 100vh) / 1080), ${UMAX}px); --t1: calc(29 * var(--u)); --t2: calc(32 * var(--u)); --t3: calc(36 * var(--u)); --t4: calc(42 * var(--u)); --t5: calc(58 * var(--u)); --dh: 184; }
+:root { --u: clamp(${UMIN}px, calc(min(100vw, 100vh) / 1080), ${UMAX}px); --t1: calc(29 * var(--u)); --t2: calc(32 * var(--u)); --t3: calc(36 * var(--u)); --t4: calc(42 * var(--u)); --t5: calc(58 * var(--u)); --dh: ${PADY + CH};
+  ${LH(v => `calc(${v} * var(--u))`)} }
+@supports (width: round(1.5px, 1px)) { :root { ${LH(v => `round(calc(${v} * var(--u)), 1px)`)} } }
 .dz, .dz * { box-sizing: border-box; }
-.dz { position: fixed; font-family: "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: ${C.text}; -webkit-user-select: none; user-select: none; text-spacing-trim: trim-start; }
-.dz-panel { background: ${gy(0.110, 0.975)}; border: 1px solid ${C.hair}; box-shadow: 0 calc(16 * var(--u)) calc(46 * var(--u)) rgba(0,0,0,.30); }
-.dz-float { background: ${gy(0.110, 0.92)}; }
-#dz-dismiss { inset: -400px; z-index: 40; display: none; }
-#dz-dismiss.on { display: block; }
-#dz-dock { left: 50%; bottom: calc(${M} * var(--u) + env(safe-area-inset-bottom)); height: calc(var(--dh) * var(--u)); border-radius: calc(44 * var(--u)); z-index: 42; transform: translateX(-50%); touch-action: none; }
+.dz { position: fixed; font-family: "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: ${C.t}; -webkit-user-select: none; user-select: none; text-spacing-trim: trim-start; text-autospace: normal; }
+/* 所有的框都是同一種：純黑、一圈細線、沒有陰影 */
+.dz-panel { background: ${C.s}; border: 1px solid ${C.line}; border-radius: calc(${R} * var(--u)); }
+#dz-dock { left: 50%; bottom: calc(${M} * var(--u) + env(safe-area-inset-bottom)); height: calc(var(--dh) * var(--u)); z-index: 42; transform: translateX(-50%); touch-action: none; overflow: hidden; }
 .dz-btn { position: absolute; height: calc(${CH} * var(--u)); padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font: inherit; }
-.dz-cap { position: absolute; left: 50%; top: calc(16 * var(--u)); width: calc(${RING} * var(--u)); height: calc(${RING} * var(--u)); margin-left: calc(${-RING / 2} * var(--u)); }
-.dz-cap svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.dz-cap .dz-ic { inset: calc(20 * var(--u)); width: calc(32 * var(--u)); height: calc(32 * var(--u)); }
-.dz-btn b { position: absolute; left: 0; right: 0; top: calc(92 * var(--u)); height: calc(38 * var(--u)); line-height: calc(38 * var(--u)); font-size: var(--t2); font-weight: 400; text-align: center; white-space: nowrap; }
-.dz-btn i { position: absolute; left: 0; right: 0; top: calc(132 * var(--u)); height: calc(32 * var(--u)); line-height: calc(32 * var(--u)); font-size: var(--t1); font-style: normal; color: ${C.dim}; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.dz-card { left: 50%; bottom: calc((${M} + var(--dh) + ${GAP}) * var(--u) + env(safe-area-inset-bottom)); border-radius: calc(44 * var(--u)); z-index: 43; display: none; transform-origin: 50% 100%; }
+.dz-cap { position: absolute; left: 50%; top: 0; width: calc(${RING} * var(--u)); height: calc(${RING} * var(--u)); margin-left: calc(${-RING / 2} * var(--u)); }
+.dz-cap .rg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.dz-cap .bg { fill: none; stroke: ${C.off}; stroke-width: 3; }
+.dz-cap .lit { fill: none; stroke: ${C.t}; stroke-width: 4; stroke-linecap: round; }
+.dz-ic { display: block; width: calc(${ICO} * var(--u)); height: calc(${ICO} * var(--u)); flex: none; }
+.dz-cap .dz-ic { position: absolute; left: 50%; top: 50%; margin: calc(${-ICO / 2} * var(--u)) 0 0 calc(${-ICO / 2} * var(--u)); }
+/* 正在調的：整圈亮起來。開著的開關：整個圓填滿、圖示變黑。兩種都不只靠顏色分（一個是亮的外框、一個是實心） */
+.dz-btn.on b, .dz-btn.on .dz-ic { color: ${ACC}; }
+.dz-btn.on .bg { stroke: ${ACC}; stroke-width: 4; }
+.dz-btn.on .lit { visibility: hidden; }
+.dz-btn.on.tg .bg { fill: ${ACC}; }
+.dz-btn.on.tg .dz-ic { color: ${C.s}; }
+.dz-btn b { position: absolute; left: 0; right: 0; top: var(--nt); line-height: var(--l2); font-size: var(--t2); font-weight: 400; text-align: center; white-space: nowrap; }
+.dz-btn i { position: absolute; left: 0; right: 0; top: var(--vt); line-height: var(--l1); font-size: var(--t1); font-style: normal; color: ${C.d}; text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dz-card { left: 50%; bottom: calc((${2 * M} + var(--dh)) * var(--u) + env(safe-area-inset-bottom)); z-index: 43; display: none; transform-origin: 50% 100%; }
 .dz-row { position: absolute; left: 0; right: 0; }
-.dz-name { position: absolute; left: calc(${M} * var(--u)); top: calc(10 * var(--u)); line-height: calc(48 * var(--u)); font-size: var(--t2); white-space: nowrap; }
-.dz-val { position: absolute; right: calc(${M} * var(--u)); top: calc(10 * var(--u)); line-height: calc(48 * var(--u)); text-align: right; font-size: var(--t2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.dz-def { position: absolute; right: calc(${M + 130} * var(--u)); top: 0; width: calc(116 * var(--u)); height: calc(76 * var(--u)); line-height: calc(68 * var(--u)); border: 0; z-index: 1; background: none; color: ${C.dim}; font: inherit; font-size: var(--t1); text-align: center; cursor: pointer; padding: 0; }
-.dz-row.bare .dz-def { right: calc(${M - 24} * var(--u)); height: 100%; text-align: right; padding-right: calc(24 * var(--u)); }
-.dz-sl { position: absolute; bottom: 0; touch-action: none; cursor: pointer; }
-.dz-tr { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); background: ${C.ringOff}; }
-.dz-fi { position: absolute; left: 0; top: 0; bottom: 0; background: ${C.ringOn}; }
-.dz-tk { position: absolute; top: calc(50% + 14 * var(--u)); width: calc(4 * var(--u)); height: calc(4 * var(--u)); margin: calc(-2 * var(--u)) 0 0 calc(-2 * var(--u)); border-radius: 50%; background: ${C.dim}; }
-.dz-th { position: absolute; top: 50%; width: calc(34 * var(--u)); height: calc(34 * var(--u)); margin: calc(-17 * var(--u)) 0 0 calc(-17 * var(--u)); border-radius: 50%; background: ${C.fill}; border: calc(3.3 * var(--u)) solid ${C.panel}; }
+.dz-name { position: absolute; left: calc(${M} * var(--u)); top: 0; line-height: var(--l2); font-size: var(--t2); white-space: nowrap; }
+.dz-val { position: absolute; right: calc(${M} * var(--u)); top: 0; line-height: var(--l2); text-align: right; font-size: var(--t2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dz-def { position: absolute; right: calc(${M + 109} * var(--u)); top: calc(-14 * var(--u)); width: calc(116 * var(--u)); height: calc(76 * var(--u)); border: 0; z-index: 1; background: none; color: ${C.d}; font: inherit; font-size: var(--t2); text-align: center; cursor: pointer; padding: 0; }
+.dz-row.bare .dz-def { right: calc(${M - 24} * var(--u)); top: 0; height: 100%; text-align: right; padding-right: calc(24 * var(--u)); }
+.dz-sl { position: absolute; touch-action: none; cursor: pointer; }
+.dz-sl::before { content: ''; position: absolute; inset: 0 calc(${-KNOB} * var(--u)); }
+.dz-tr { position: absolute; left: calc(${-KNOB} * var(--u)); right: calc(${-KNOB} * var(--u)); top: 50%; transform: translateY(-50%); background: ${C.off}; }
+.dz-fi { position: absolute; left: 0; top: 0; bottom: 0; background: ${C.t}; }
+.dz-tk { position: absolute; top: calc(50% + 14 * var(--u)); width: calc(4 * var(--u)); height: calc(4 * var(--u)); margin: calc(-2 * var(--u)) 0 0 calc(-2 * var(--u)); border-radius: 50%; background: ${C.d}; }
+.dz-th { position: absolute; top: 50%; width: calc(40 * var(--u)); height: calc(40 * var(--u)); margin: calc(-20 * var(--u)) 0 0 calc(-20 * var(--u)); border-radius: 50%; background: ${C.t}; border: calc(3 * var(--u)) solid ${C.s}; background-clip: padding-box; }
+/* 分頁（大小、特效）和六種動態：選到的都是同一種灰底 */
 .dz-tabs, .dz-modes { position: absolute; display: flex; left: calc(12 * var(--u)); right: calc(12 * var(--u)); gap: calc(6 * var(--u)); }
-.dz-tabs { top: 0; bottom: 0; }
-.dz-modes { top: 0; bottom: calc(6 * var(--u)); }
-.dz-tab, .dz-mode { flex: 1; margin: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; position: relative; padding: 0; border-radius: calc(32 * var(--u)); }
-.dz-tab.on { background: ${C.tile}; }
-.dz-tab b { position: absolute; left: 0; right: 0; top: calc(18 * var(--u)); line-height: calc(42 * var(--u)); font-size: var(--t2); font-weight: 400; color: ${C.dim}; white-space: nowrap; }
-.dz-tab.on b { color: ${C.text}; }
-.dz-tab.on i { color: ${gy(0.70)}; }
-.dz-tab i { position: absolute; left: 0; right: 0; top: calc(60 * var(--u)); line-height: calc(38 * var(--u)); font-size: var(--t1); font-style: normal; color: ${C.dim}; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.dz-mode { font-size: var(--t2); color: ${C.text}; }
-.dz-mode.on { background: ${C.fill}; color: ${C.inv}; }
-#dz-chip { left: 50%; top: calc(${M} * var(--u) + env(safe-area-inset-top)); height: calc(84 * var(--u)); transform: translateX(-50%); border-radius: calc(42 * var(--u)); padding: 0 calc(36 * var(--u)) 0 calc(32 * var(--u)); display: none; align-items: center; gap: calc(16 * var(--u)); z-index: 41; touch-action: none; }
-/* 0.62 收起：只留一條線（白線＋一圈淡淡的深色邊，亮的背景上也看得到）；好點的範圍比線大很多 */
-.dz-fold { left: 50%; width: calc(320 * var(--u)); height: calc(116 * var(--u)); margin-left: calc(-160 * var(--u)); z-index: 42; touch-action: none; opacity: 0; pointer-events: none; }
-.dz-fold::before, .dz-fold::after { content: ''; position: absolute; left: 50%; top: 50%; border-radius: 99px; transform: translate(-50%, -50%); }
-.dz-fold::before { width: calc(144 * var(--u)); height: calc(10 * var(--u)); background: rgba(0,0,0,.45); }
-.dz-fold::after { width: calc(140 * var(--u)); height: calc(6 * var(--u)); background: rgba(255,255,255,.85); }
-#dz-dline { bottom: calc(-36 * var(--u) + env(safe-area-inset-bottom)); }
-#dz-tline2 { top: calc(-36 * var(--u) + env(safe-area-inset-top)); }
+.dz-tabs, .dz-modes { top: 0; bottom: 0; }
+.dz-tab, .dz-mode { flex: 1; margin: 0; border: 0; background: none; color: ${C.d}; font: inherit; font-size: var(--t2); cursor: pointer; position: relative; padding: 0; border-radius: calc(${R - 12} * var(--u)); }
+.dz-tab.on, .dz-mode.on { background: ${C.tile}; color: ${C.t}; }
+.dz-tab b { position: absolute; left: 0; right: 0; top: calc(12 * var(--u)); line-height: var(--l2); font-weight: 400; white-space: nowrap; }
+.dz-tab i { position: absolute; left: 0; right: 0; top: calc(60 * var(--u)); line-height: var(--l1); font-size: var(--t1); font-style: normal; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 上面一排：狀態、標題都跟「?」一樣高、一樣的上緣，放正中間（位置由 fitTop 算：太寬會碰到「?」時往右讓） */
+#dz-chip, #dz-mode { left: 50%; top: calc(${M} * var(--u) + env(safe-area-inset-top)); height: calc(${HT} * var(--u)); padding: 0 calc(${M} * var(--u)); z-index: 41; touch-action: none; white-space: nowrap; }
+#dz-chip { transform: translateX(-50%); display: none; align-items: center; gap: calc(${G} * var(--u)); }
 #dz-chip.on { display: flex; }
 #dz-chip i { width: calc(14 * var(--u)); height: calc(14 * var(--u)); border-radius: 50%; flex: none; }
-#dz-chip span { font-size: var(--t2); white-space: nowrap; color: rgb(245,245,247); }
+#dz-chip span { font-size: var(--t2); }
+/* 0.62 收起：只留一條線（白線＋一圈黑邊，亮的背景上也看得到）；好點的範圍比線大很多 */
+.dz-fold { left: 50%; width: calc(320 * var(--u)); height: calc(116 * var(--u)); margin-left: calc(-160 * var(--u)); z-index: 42; touch-action: none; opacity: 0; pointer-events: none; }
+.dz-fold::before, .dz-fold::after { content: ''; position: absolute; left: 50%; top: 50%; border-radius: 99px; transform: translate(-50%, -50%); }
+.dz-fold::before { width: calc(144 * var(--u)); height: calc(10 * var(--u)); background: ${C.s}; }
+.dz-fold::after { width: calc(140 * var(--u)); height: calc(6 * var(--u)); background: ${C.t}; }
+#dz-dline { bottom: calc(-36 * var(--u) + env(safe-area-inset-bottom)); }
+#dz-tline2 { top: calc(-36 * var(--u) + env(safe-area-inset-top)); }
 /* 提示：只在標點後面換行（不會把「點兩下」拆成兩行），兩行差不多長 */
-#dz-toast { left: 50%; top: 50%; width: max-content; min-width: calc(420 * var(--u)); max-width: min(92vw, calc(760 * var(--u))); min-height: calc(100 * var(--u)); transform: translate(-50%, calc(-50% - 60 * var(--u))); border-radius: calc(44 * var(--u)); padding: calc(24 * var(--u)) calc(${M} * var(--u));
-  display: flex; align-items: center; justify-content: center; text-align: center; font-size: var(--t3); line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; color: rgb(245,245,247); opacity: 0; pointer-events: none; z-index: 45; }
-/* 街景（DzSkyMode 的介面：說明框抽屜、回到模型、刻度尺、指北針） */
+#dz-toast { left: 50%; top: 50%; width: max-content; min-width: calc(420 * var(--u)); max-width: min(92vw, calc(760 * var(--u))); min-height: calc(${HT} * var(--u)); transform: translate(-50%, calc(-50% - 60 * var(--u))); padding: calc(32 * var(--u)) calc(${M} * var(--u));
+  display: flex; align-items: center; justify-content: center; text-align: center; font-size: var(--t3); line-height: var(--l3); word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; opacity: 0; pointer-events: none; z-index: 45; }
+/* 街景：上面第一排＝?、刻度尺、指北針；第二排＝回到模型、跟著手機轉；再下面是說明框（抽屜） */
 .dz-sky { opacity: 0; pointer-events: none; transition: opacity .6s; }
 body[data-mode=street] .dz-sky { opacity: 1; pointer-events: auto; }
-#dz-info { transition: none; left: 0; top: 0; width: max-content; border-radius: calc(44 * var(--u)); background: #000; padding: calc(28 * var(--u)) calc(36 * var(--u)); z-index: 36; pointer-events: none !important; color: #fff; text-align: left; line-height: 1.5; font-size: var(--t2); word-break: keep-all; overflow-wrap: anywhere; }
-#dz-info b { display: block; font-weight: 700; font-size: var(--t3); }
-#dz-info small { display: block; font-size: var(--t1); color: rgba(255,255,255,.72); }
-#dz-info small:first-of-type { margin-top: calc(12 * var(--u)); }
+#dz-info { transition: none; left: 0; top: 0; padding: calc(${M - 9} * var(--u)) calc(${M} * var(--u)); z-index: 36; pointer-events: none !important; text-align: left; font-size: var(--t2); line-height: var(--l2); color: ${C.d}; }
+#dz-info .h { display: block; font-weight: 700; font-size: var(--t4); line-height: var(--l4); color: ${C.t}; }
+/* 三個數字一樣寬、大小分明：數字 22 px、說明 11 px */
+#dz-info .n { display: flex; margin: calc(${G} * var(--u)) 0; text-autospace: no-autospace; }
+#dz-info .n div { flex: 1; font-size: var(--t1); line-height: var(--l1); }
+#dz-info .n b { display: block; font-size: var(--t5); font-weight: 700; line-height: var(--l5); color: ${C.t}; font-variant-numeric: tabular-nums; }
+#dz-info .n b small { font-size: var(--t2); line-height: 1; font-weight: 400; margin-left: .3em; }
+/* 出處：名稱一欄、內容一欄，兩欄各自對齊，不用冒號 */
+#dz-info dl { display: grid; grid-template-columns: max-content 1fr; column-gap: calc(${G} * var(--u)); margin: 0; padding-top: calc(${G} * var(--u)); border-top: 1px solid ${C.line}; font-size: var(--t1); line-height: var(--l1); }
+#dz-info dt, #dz-info dd { margin: 0; }
+#dz-info dd { color: ${C.t}; word-break: keep-all; overflow-wrap: anywhere; }
+#dz-info .d { display: block; }
+/* 橫拿：地名和時間同一行；下面數字在左、出處在右，中間一條直線（兩邊各留 42）→ 矮很多，不會壓到按鈕列 */
+#dz-info.side { display: grid; grid-template-columns: max-content 1fr; }
+#dz-info.side .hd { grid-column: 1 / 3; display: flex; align-items: baseline; gap: calc(${G} * var(--u)); white-space: nowrap; }
+#dz-info.side .n { margin-bottom: 0; gap: calc(${M} * var(--u)); }
+#dz-info.side .n div { flex: none; }
+#dz-info.side dl { margin: calc(${G} * var(--u)) 0 0 calc(${M} * var(--u)); padding: 0 0 0 calc(${M} * var(--u)); border: 0; border-left: 1px solid ${C.line}; align-content: start; }
 #dz-hit { left: 0; top: 0; z-index: 37; touch-action: none; }
-#dz-line { position: absolute; left: calc(12 * var(--u)); width: calc(6 * var(--u)); height: calc(96 * var(--u)); margin-top: calc(-48 * var(--u)); border-radius: calc(3 * var(--u)); background: #fff; }
-#dz-exit, #dz-gyro { height: calc(116 * var(--u)); padding: 0 calc(${M} * var(--u)); border-radius: calc(58 * var(--u)); border: 0; font: inherit; font-size: var(--t3); font-weight: 700; white-space: nowrap; cursor: pointer; z-index: 38; }
-#dz-exit { color: ${ACC}; display: none; }
-body[data-mode=street][data-from=table] #dz-exit { display: block; }
-#dz-gyro { color: rgb(245,245,247); }
-#dz-gyro.on { color: ${ACC}; }
+#dz-line { position: absolute; left: calc(12 * var(--u)); width: calc(6 * var(--u)); height: calc(96 * var(--u)); margin-top: calc(-48 * var(--u)); border-radius: calc(3 * var(--u)); background: ${C.t}; }
+#dz-exit, #dz-gyro { height: calc(${HT} * var(--u)); padding: 0 calc(${M} * var(--u)); font: inherit; font-size: var(--t3); color: ${C.t}; white-space: nowrap; cursor: pointer; z-index: 38; align-items: center; }
+#dz-exit { display: none; padding-left: calc(${M - 16} * var(--u)); gap: calc(2 * var(--u)); }   /* 箭頭看得到的左緣離框 42、右緣離字 21 */
+body[data-mode=street][data-from=table] #dz-exit { display: flex; }
+#dz-gyro.on { background: ${ACC}; border-color: ${ACC}; color: ${C.s}; }
 @media (hover: hover) and (pointer: fine) { #dz-gyro { display: none; } }
-#dz-tape { left: 50%; top: calc(22 * var(--u) + env(safe-area-inset-top)); height: calc(116 * var(--u)); transform: translateX(-50%); pointer-events: none !important; z-index: 35; }
-#dz-tape > * { position: absolute; bottom: calc(40 * var(--u)); left: 50%; }
+#dz-tape { left: 50%; top: calc(${M} * var(--u) + env(safe-area-inset-top)); height: calc(${HT} * var(--u)); transform: translateX(-50%); pointer-events: none !important; z-index: 35; }
+#dz-tape > * { position: absolute; bottom: calc(30 * var(--u)); left: 50%; }
 #dz-tline { height: calc(1.5 * var(--u)); margin-bottom: calc(-0.75 * var(--u)); }
-#dz-tpin { width: calc(1.5 * var(--u)); height: calc(26 * var(--u)); margin-left: calc(-0.75 * var(--u)); background: rgba(255,255,255,.9); }
-#dz-tring { bottom: calc(50 * var(--u)) !important; width: calc(68 * var(--u)); height: calc(68 * var(--u)); margin-left: calc(-34 * var(--u)); display: flex; align-items: center; justify-content: center; }
-#dz-tring span { font-size: var(--t2); color: rgb(247,247,250); position: relative; font-variant-numeric: tabular-nums; }
+#dz-tpin { width: calc(1.5 * var(--u)); height: calc(20 * var(--u)); margin-left: calc(-0.75 * var(--u)); background: ${C.t}; }
+#dz-tring { bottom: calc(40 * var(--u)) !important; width: calc(68 * var(--u)); height: calc(68 * var(--u)); margin-left: calc(-34 * var(--u)); display: flex; align-items: center; justify-content: center; }
+#dz-tring span { font-size: var(--t2); position: relative; font-variant-numeric: tabular-nums; }
 #dz-tring span::after { content: '°'; position: absolute; left: 100%; top: 0; }
-#dz-dial { width: calc(120 * var(--u)); height: calc(120 * var(--u)); pointer-events: none !important; z-index: 35; }
+#dz-dial { width: calc(${HT} * var(--u)); height: calc(${HT} * var(--u)); right: calc(${M - 6} * var(--u) + env(safe-area-inset-right)); top: calc(${M} * var(--u) + env(safe-area-inset-top)); pointer-events: none !important; z-index: 35; }
 #dz-dial svg { width: 100%; height: 100%; display: block; overflow: visible; }
-/* 0.55 上方那顆（現在看的是哪一個）：標題一行、說明一行，兩行都短 → 置中 */
-#dz-mode { left: 50%; top: calc(${M} * var(--u) + env(safe-area-inset-top)); border-radius: calc(44 * var(--u)); padding: calc(18 * var(--u)) calc(36 * var(--u)) calc(20 * var(--u)); text-align: center; z-index: 41; opacity: 0; pointer-events: none; touch-action: none; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 288 * var(--u)); text-wrap: balance; }
-#dz-mode i { display: inline-block; vertical-align: middle; width: calc(16 * var(--u)); height: calc(16 * var(--u)); margin: calc(-4 * var(--u)) calc(16 * var(--u)) 0 calc(-32 * var(--u)); border-radius: 50%; }
-#dz-mode b { font-weight: 700; font-size: var(--t4); line-height: calc(56 * var(--u)); color: rgb(245,245,247); }
-#dz-mode em, #dz-info em { display: inline-block; font-style: normal; }
-#dz-mode em { padding: 0 .5em; }
-@media (orientation: portrait) { #dz-mode em { display: block; padding: 0; } }
-#dz-info em { padding-right: 1em; }
-#dz-mode span { display: block; font-size: var(--t1); line-height: calc(42 * var(--u)); color: rgb(161,161,168); }
-/* 規劃圖的分區標籤：標題＋兩行規則 → 三行，靠左 */
+/* 0.55 上方那顆（現在看的是哪一個）：標題一行、說明一行，置中 */
+#dz-mode { padding: calc(8 * var(--u)) calc(50 * var(--u)) 0; text-align: center; opacity: 0; pointer-events: none; transform: translateX(-50%); width: max-content; }
+#dz-mode b { display: block; font-weight: 700; font-size: var(--t4); line-height: calc(56 * var(--u)); }
+#dz-mode span { display: block; font-size: var(--t1); line-height: calc(44 * var(--u)); color: ${C.d}; }
+#dz-mode em { font-style: normal; } #dz-mode em + em { margin-left: 1em; }
+/* 規劃圖的分區標籤：標題＋兩行規則 → 三行，靠左；跟其他的框一樣黑底白字 */
 #dz-zl { inset: 0; z-index: 30; pointer-events: none; opacity: 0; }
 #dz-zl .z { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-#dz-zl .ln { position: absolute; left: calc(-1 * var(--u)); width: calc(2 * var(--u)); bottom: 0; background: #fff; }
-#dz-zl .dt { position: absolute; left: calc(-5 * var(--u)); top: calc(-5 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); border-radius: 50%; background: #fff; }
-#dz-zl .pl { position: absolute; left: 0; bottom: 0; transform: translateX(-50%); background: #fff; border-radius: calc(24 * var(--u)); padding: calc(14 * var(--u)) calc(24 * var(--u)) calc(16 * var(--u)); text-align: left; white-space: nowrap; }
-#dz-zl .pl b { display: block; font-weight: 700; font-size: var(--t2); line-height: calc(44 * var(--u)); color: rgb(10,10,13); }
-#dz-zl .pl span { display: block; font-size: var(--t1); line-height: calc(38 * var(--u)); color: rgb(92,92,102); }
+#dz-zl .ln { position: absolute; left: calc(-1 * var(--u)); width: calc(2 * var(--u)); bottom: 0; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
+#dz-zl .dt { position: absolute; left: calc(-5 * var(--u)); top: calc(-5 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); border-radius: 50%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
+#dz-zl .pl { position: absolute; left: 0; bottom: 0; transform: translateX(-50%); border-radius: calc(28 * var(--u)); padding: calc(14 * var(--u)) calc(24 * var(--u)) calc(15 * var(--u)); text-align: left; white-space: nowrap; }
+#dz-zl .pl b { display: block; font-weight: 700; font-size: var(--t2); line-height: var(--l2); }
+#dz-zl .pl span { display: block; font-size: var(--t1); line-height: var(--l1); color: ${C.d}; }
 /* 0.59／0.60 小地圖＋0.61 小人 */
 #dz-map { left: 50%; z-index: 41; opacity: 0; pointer-events: none; touch-action: none; }
-#dz-map .fr { position: absolute; inset: 0; border: calc(2 * var(--u)) solid rgba(255,255,255,.9); border-radius: calc(24 * var(--u)); }
+#dz-map .fr { position: absolute; inset: 0; border: calc(2 * var(--u)) solid ${C.t}; border-radius: calc(24 * var(--u)); }
 #dz-map .vw { position: absolute; inset: calc(8 * var(--u)); border-radius: calc(16 * var(--u)); overflow: hidden; }
 #dz-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #dz-peg { left: 0; top: 0; width: calc(84 * var(--u)); height: calc(124 * var(--u)); z-index: 44; opacity: 0; pointer-events: none; touch-action: none; transform-origin: 50% 100%; }
@@ -251,7 +226,6 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const all = groups.flatMap(g => g.ps);
     const tabbed = g => !g.modes && g.ps.length >= 3;
     const hideInSky = g => g.name === '特效' || g.name === '動態' || g.diag;
-    const MAG = 'rgb(255,147,41)';                                       // 規劃圖的重點色＝2200K（#FF9329）
 
     // 我的設計開著時，存的是「按之前」的設定：直接關掉網頁，下次打開也會回到按之前的樣子
     function save() {
@@ -273,17 +247,15 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     }
 
     // ---- 建介面
-    const dismiss = el('div', 'dz', null); dismiss.id = 'dz-dismiss';
     const dock = el('div', 'dz dz-panel'); dock.id = 'dz-dock';
-    const chip = el('div', 'dz dz-float', null, '<i></i><span></span>'); chip.id = 'dz-chip';
-    const toastEl = el('div', 'dz dz-float'); toastEl.id = 'dz-toast';
-    let open = null, lastTouch = now(), chipHideAt = -1, skyHide = false, toastUntil = 0, dockA = 1, chipA = 1, skyA = 0, toastA = 0;
+    const chip = el('div', 'dz dz-panel', null, '<i></i><span></span>'); chip.id = 'dz-chip';
+    const toastEl = el('div', 'dz dz-panel'); toastEl.id = 'dz-toast';
+    let open = null, wide = false, wideT = 0, L = null, lastTouch = now(), chipHideAt = -1, skyHide = false, toastUntil = 0, dockA = 1, chipA = 1, skyA = 0, toastA = 0;
 
     for (const g of groups) {
-        const b = el('button', 'dz-btn', dock); b.type = 'button';
-        const cap = el('div', 'dz-cap', b);
-        cap.innerHTML = `<svg viewBox="2 2 ${RING} ${RING}"><circle cx="38" cy="38" r="${RING_R}" fill="none" stroke="${C.ringOff}" stroke-width="${RING_W}"/>
-            <circle class="lit" cx="38" cy="38" r="${RING_R}" fill="none" stroke="${C.ringOn}" stroke-width="${RING_W}" stroke-linecap="round" pathLength="1000" transform="rotate(-90 38 38)"/></svg>${iconSVG(g.icon)}`;
+        const b = el('button', 'dz-btn' + (g.tog ? ' tg' : ''), dock); b.type = 'button';
+        const cap = el('div', 'dz-cap', b), c = RING / 2;
+        cap.innerHTML = `<svg viewBox="0 0 ${RING} ${RING}" class="rg"><circle class="bg" cx="${c}" cy="${c}" r="${c - 2.5}"/>${g.tog ? '' : `<circle class="lit" cx="${c}" cy="${c}" r="${c - 2.5}" pathLength="1000"/>`}</svg>${icon(g.icon)}`;
         g.lit = cap.querySelector('.lit'); g.cap = cap;
         g.label = el('b', '', b); g.label.textContent = g.name;
         g.val = el('i', '', b);
@@ -293,7 +265,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         // 上方的滑桿卡
         const card = el('div', 'dz dz-panel dz-card'); g.card = card;
         let y = VPAD;
-        const row = h => { const r = el('div', 'dz-row', card); r.style.top = `calc(${y} * var(--u))`; r.style.height = `calc(${h} * var(--u))`; y += h; return r; };
+        const row = h => { const r = el('div', 'dz-row', card); r.style.top = `calc(${y} * var(--u) - 1px)`; r.style.height = `calc(${h} * var(--u))`; y += h; return r; };
         if (g.modes) {
             const box = el('div', 'dz-modes', row(H_MODE)); g.chips = [];
             Modes.names.forEach((nm, m) => {
@@ -309,15 +281,16 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
                 t.addEventListener('click', () => { H.tap(); g.sel = i; lastTouch = now(); refresh(); });
                 y = y0; p.col = row(H_BARE); p.col.classList.add('bare'); slider(p, p.col, true);
             });
-        } else g.ps.forEach(p => slider(p, row(H_ROW), false));
-        card.style.height = `calc(${y + (tabbed(g) ? 0 : VPAD - 4)} * var(--u))`;
+        } else { y = g.modes ? y + M - 8 : M - 8; g.ps.forEach(p => { p.row = row(H_ROW); slider(p, p.row, false); }); }
+        g.cardH = y + (tabbed(g) ? 0 : 8); card.style.height = `calc(${g.cardH} * var(--u))`;
     }
 
     // 一條：上面是名稱（左）、預設、數值（右），下面整條軌道（bare＝標籤式面板裡的那一條，名稱和數值在標籤上，只有軌道和預設）
     function slider(p, row, bare) {
         if (!bare) { const n = el('div', 'dz-name', row); n.textContent = p.name; }
         const s = el('div', 'dz-sl', row);
-        s.style.left = `calc(${M + 8} * var(--u))`; s.style.right = `calc(${bare ? 160 : M + 8} * var(--u))`; s.style.height = bare ? '100%' : `calc(${H_ROW - 60} * var(--u))`;
+        s.style.left = `calc(${M + KNOB} * var(--u))`; s.style.right = `calc(${bare ? 148 + KNOB : M + KNOB} * var(--u))`;   // 圓鈕走的範圍；軌道兩端各多一個半徑 → 推到底時圓鈕剛好貼齊軌道的頭、也貼齊名稱的左邊
+        s.style.top = bare ? 0 : `calc(48 * var(--u))`; s.style.height = `calc(${bare ? H_BARE : 90} * var(--u))`;
         const tr = el('div', 'dz-tr', s); tr.style.height = `calc(${p.track ? 6 : 3} * var(--u))`;
         if (p.track) p.grad = tr; else p.fill = el('div', 'dz-fi', tr);
         p.tick = el('div', 'dz-tk', s);
@@ -342,7 +315,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     // 顏色類滑桿的軌道＝推到那裡會變成的顏色（白平衡、彩度、色相互相影響，所以任何一條動了都重畫）
     function buildTracks() {
         for (const p of all) if (p.grad) {
-            const st = []; for (let i = 0; i <= 16; i++) st.push(trackColor(p, i / 16) + ' ' + (i / 16 * 100).toFixed(1) + '%');
+            const st = []; for (let i = 0; i <= 16; i++) st.push(`${trackColor(p, i / 16)} calc(${KNOB} * var(--u) + ${(i / 16).toFixed(4)} * (100% - ${2 * KNOB} * var(--u)))`);
             p.grad.style.background = `linear-gradient(90deg, ${st.join(',')})`;
         }
     }
@@ -350,81 +323,93 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     function toggle(g) {
         if (eatClick) { eatClick = false; return; }                          // 剛剛是往下滑收起，放開不算按到按鈕
         lastTouch = now(); g.bounce = 1;
-        if (g.map) { if (open) close(); mapOn = !mapOn; if (mapOn) H.heavy(); else H.double(); refresh(); return; }   // 0.59 小地圖：一鍵開關
-        if (g.plan || g.diag) {   // 一鍵開關：開＝重的一下、關＝輕的兩下（各自的震動在 setDesign／setDiagram）
-            if (open) close();
-            if (g.plan) { if (Plan.Diagram) showDesign(); else setDesign(!Plan.On); }   // 規劃圖開著時按「我的設計」：一律切到我的設計（不是把它關掉）
+        if (open && open !== g) { save(); onClose?.(); }
+        if (open === g) { H.tap(); close(); return; }                        // 再按一次正在調的：收起來，回到一排
+        // 0.69 按任何一顆都會展開其餘的按鈕（一鍵開關也一樣），第一排的位置不動
+        wide = true;
+        if (g.tog) {   // 一鍵開關：開＝重的一下、關＝輕的兩下（我的設計、規劃圖的震動在 setDesign／setDiagram）
+            open = null;
+            if (g.map) { mapOn = !mapOn; if (mapOn) H.heavy(); else H.double(); }                  // 0.59 小地圖
+            else if (g.plan) { if (Plan.Diagram) showDesign(); else setDesign(!Plan.On); }   // 規劃圖開著時按「我的設計」：一律切到我的設計（不是把它關掉）
             else setDiagram(!Plan.Diagram);
-            return;
-        }
-        H.tap();
-        if (open === g) { close(); return; }
-        open = g; g.card.style.display = 'block'; dismiss.classList.add('on');
+        } else { H.tap(); open = g; g.card.style.display = 'block'; }
         refresh();
     }
+    // 收起來：滑桿卡關掉、按鈕列回到一排
     function close() {
         if (open) { save(); onClose?.(); }
-        open = null; dismiss.classList.remove('on'); refresh();
+        open = null; wide = false; refresh();
     }
-    dismiss.addEventListener('pointerdown', e => { e.preventDefault(); close(); });
 
     function refresh() {
         for (const g of groups) {
-            const on = g === open;
-            if (g.tog) {   // 開著：整圈＋字變重點色（我的設計＝暖橘、規劃圖＝2200K 琥珀）
-                const st = g.map ? mapOn : g.plan ? Plan.On && !Plan.Diagram : Plan.Diagram, hc = g.diag ? MAG : ACC;   // 規劃圖開著時看不到我的設計 → 不亮
-                g.lit.setAttribute('stroke', st ? hc : C.ringOn); g.lit.setAttribute('stroke-dasharray', st ? '1000 0' : '0 1000');
-                g.label.style.color = st ? hc : C.text; g.val.textContent = st ? '開' : '關';
-                continue;
-            }
-            const fr = clamp01(g.modes ? (tablePrm.motionMode + 1) / Modes.names.length : inv(g.ps[0].min, g.ps[0].max, g.ps[0].get()));
-            const col = on ? ACC : C.ringOn;
-            g.lit.setAttribute('stroke', col);
-            g.lit.setAttribute('stroke-dasharray', fr <= 0.004 ? '0 1000' : `${(fr * 1000).toFixed(1)} 1000`);
-            g.lit.setAttribute('stroke-linecap', fr > 0.004 && fr < 0.996 ? 'round' : 'butt');
-            g.label.style.color = on ? ACC : C.text;
-            g.val.textContent = g.modes ? Modes.names[tablePrm.motionMode] : g.ps[0].fmt(g.ps[0].get());
+            const on = g.tog ? (g.map ? mapOn : g.plan ? Plan.On && !Plan.Diagram : Plan.Diagram) : g === open;   // 規劃圖開著時看不到我的設計 → 不亮
+            g.btn.classList.toggle('on', on); g.btn.setAttribute(g.tog ? 'aria-pressed' : 'aria-expanded', on);
+            if (g.tog) { g.val.textContent = on ? '開' : '關'; continue; }
+            // 圓環：從最上面開始亮，亮多長＝離預設改了多少，往上調往右、往下調往左；沒動過＝沒有弧，一整排都一樣（iPhone 照片的調整鈕也是這樣）
+            const p0 = g.ps[0], v0 = p0.get(), c = RING / 2, fr = g.modes ? 0 : v0 >= p0.def ? inv(p0.def, p0.max, v0) : -inv(p0.def, p0.min, v0);
+            g.lit.style.display = Math.abs(fr) < 0.004 ? 'none' : '';
+            g.lit.setAttribute('stroke-dasharray', `${(Math.min(Math.abs(fr), 1) * 1000).toFixed(1)} 1000`);
+            g.lit.setAttribute('transform', `${fr < 0 ? `translate(${RING} 0) scale(-1 1) ` : ''}rotate(-90 ${c} ${c})`);
+            g.val.textContent = g.modes ? Modes.names[tablePrm.motionMode] : p0.fmt(p0.get());
             const tab = tabbed(g);
             g.ps.forEach((p, k) => {
                 const t = inv(p.min, p.max, p.get());
                 if (p.out) p.out.textContent = p.fmt(p.get());
                 if (tab) { const cur = k === g.sel; p.tabVal.textContent = p.fmt(p.get()); p.tab.classList.toggle('on', cur); p.col.style.display = cur ? '' : 'none'; }
                 p.thumb.style.left = (t * 100) + '%';
-                if (p.fill) p.fill.style.width = (t * 100) + '%';
+                if (p.fill) p.fill.style.width = `calc(${KNOB} * var(--u) + ${t} * (100% - ${2 * KNOB} * var(--u)))`;
                 p.tick.style.left = (inv(p.min, p.max, p.def) * 100) + '%';
             });
             if (g.chips) g.chips.forEach((c, m) => c.classList.toggle('on', m === tablePrm.motionMode));
         }
     }
 
-    // 下方按鈕列的排法（DzControlUI.Relayout／LayoutDock）：畫面正下方中間；直拿超過 7 顆就排兩列（一列塞 10 顆，字只能 9 px、一格只有 38 px 寬）
-    let lastSize = '', dockSky = null, DH = CH + 12;
-    const shown = g => !(dockSky && hideInSky(g));
+    // 下方按鈕列的排法（DzControlUI.Relayout／LayoutDock）：畫面正下方中間，平常只有一排
+    //   直拿：第一排 5 顆，展開時其餘的長在上面一排；街景沒有規劃圖，那一格換成彩度，其他四顆的位置都不變
+    //   橫拿：第一排 6 顆（多放得下彩度），展開時往左右兩邊長出去，還是一排、第一排的位置也不變
+    let lastSize = '', dockSky = false, DH = PADY + CH;
     function layout() {
-        const pt = innerHeight > innerWidth, vis = groups.filter(shown), cnt = vis.length, avail = innerWidth / U() - 2 * M;
-        const rows = cnt > 7 && avail / cnt < 140 ? 2 : 1, cols = Math.ceil(cnt / rows);
-        const bw = Math.min(172, (avail - 20) / cols), w = rows > 1 || pt ? avail : cols * bw + 20, cell = (w - 20) / cols;
-        DH = rows * CH + 12; document.documentElement.style.setProperty('--dh', DH);
-        for (const g of groups) {
-            const show = shown(g), k = vis.indexOf(g);
-            g.btn.style.display = show ? '' : 'none';
-            if (!show) { if (open === g) close(); continue; }
-            g.btn.style.left = `calc(${10 + cell * (k % cols)} * var(--u))`; g.btn.style.width = `calc(${cell} * var(--u))`;
-            g.btn.style.top = `calc(${5 + CH * Math.floor(k / cols)} * var(--u))`;
+        const avail = innerWidth / U() - 2 * M, vis = groups.filter(g => !(dockSky && hideInSky(g))), by = n => vis.find(g => g.name === n);
+        const each = k => (avail - RING * k) / (k + 1) + RING;                 // k 顆放一排，左右每個空都一樣大時，一顆佔多寬
+        const stack = each(vis.length) < 150;                                 // 一排放不下全部 → 展開時疊成兩排
+        const main = R1.map(by).filter(g => g && !(stack && !dockSky && g.name === '彩度')), rest = R2.map(by).filter(g => g && !main.includes(g));
+        const n = main.length, r = rest.length, cell = Math.min(CELL, each(stack ? n : n + r)), half = r >> 1;
+        const put = (g, x, row) => { g.btn.style.left = `calc(50% + ${x - cell / 2} * var(--u))`; g.btn.style.width = `calc(${cell} * var(--u))`; g.btn.style.bottom = Math.round(CH * row * U()) - 1 + 'px'; };   // 整數像素：上下兩排的字距才會一樣
+        main.forEach((g, k) => put(g, (k - (n - 1) / 2) * cell, 0));
+        rest.forEach((g, k) => stack ? put(g, (Math.round((k + 0.5) / r * n - 0.5) - (n - 1) / 2) * cell, 1)      // 對齊第一排的格子，左右對稱
+            : put(g, (k < half ? k - half - (n - 1) / 2 : k - half + 1 + (n - 1) / 2) * cell, 0));
+        for (const g of groups) { g.btn.style.display = vis.includes(g) ? '' : 'none'; if (main.includes(g)) g.btn.style.opacity = g.btn.style.visibility = g.btn.style.pointerEvents = ''; }
+        if (open && !vis.includes(open)) close();
+        const wide1 = k => k * cell + cell - RING, w0 = wide1(n), h0 = PADY + CH;
+        L = { rest, w0, h0, w1: stack ? w0 : wide1(n + r), h1: stack ? h0 + CH : h0 };
+        for (const g of groups) if (g.card) {
+            g.card.style.width = `calc(${w0} * var(--u))`;
+            if (g.modes) {   // 動態有兩條滑桿：直拿上下放、橫拿左右放，卡片矮一點、少蓋到模型
+                const [a, b] = g.ps, half = '50%'; a.row.style.right = b.row.style.left = stack ? 0 : half;
+                b.row.style.top = stack ? `calc(${g.cardH - 8 - H_ROW} * var(--u) - 1px)` : a.row.style.top; g.card.style.height = `calc(${stack ? g.cardH : g.cardH - H_ROW} * var(--u))`;
+            }
         }
-        dock.style.width = `calc(${w} * var(--u))`;
-        for (const g of groups) if (g.card) g.card.style.width = `calc(${Math.min(w, 1240)} * var(--u))`;
-        lastSize = innerWidth + 'x' + innerHeight;
+        applyWide(); fitTop(chip); fitTop(modeEl); lastSize = innerWidth + 'x' + innerHeight;
+    }
+    // 展開到哪裡（wideT 0＝一排、1＝全部）：框長大，其餘的按鈕淡入
+    function applyWide() {
+        const e = wideT * wideT * (3 - 2 * wideT), a = clamp01((wideT - 0.3) / 0.7);
+        DH = L.h0 + (L.h1 - L.h0) * e; document.documentElement.style.setProperty('--dh', DH.toFixed(2));
+        dock.style.width = `calc(${(L.w0 + (L.w1 - L.w0) * e).toFixed(2)} * var(--u))`;
+        for (const g of L.rest) { const c = g.btn.style; c.opacity = a; c.visibility = wideT > 0 ? '' : 'hidden'; c.pointerEvents = wideT > 0.6 ? '' : 'none'; }
     }
 
-    // 狀態膠囊：0＝找模型中（橘點）1＝已對準（綠點，4 秒後收起）2＝警告（紅點）
+    // 上面置中的框（狀態、標題）：放正中間；窄的手機上太寬、會碰到左上角的「?」時，往右讓到剛好離它 M
+    function fitTop(e) { const w = e.offsetWidth / U(); e.style.left = `calc(${Math.max(innerWidth / U() / 2, 2 * M + HT + w / 2)} * var(--u))`; }
+    // 狀態膠囊：0＝找模型中（白點）1＝已對準（綠點，4 秒後收起）2＝出錯（紅點）
     function setStatus(s, state = 0) {
         if (!s) { chip.classList.remove('on'); chip.dataset.s = ''; return; }
         if (chip.dataset.s === s + state && chip.classList.contains('on')) return;
         chip.dataset.s = s + state;
         chip.querySelector('span').textContent = s;
-        chip.querySelector('i').style.background = state === 1 ? GREEN : state === 2 ? WARN : ACC;
-        chip.classList.add('on');
+        chip.querySelector('i').style.background = state === 1 ? GREEN : state === 2 ? RED : C.t;
+        chip.classList.add('on'); fitTop(chip);
         chipHideAt = state === 1 ? now() + 4 : -1;
     }
     function toast(s, ms = 1000) {
@@ -433,12 +418,12 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         toastUntil = now() + ms / 1000; }
 
     // ---------------------------------------------------------------- 街景：說明框抽屜、回到模型、刻度尺、指北針
-    const info = el('div', 'dz'); info.id = 'dz-info';   // 透明度每幀算（街景才看得到 × 抽屜打開多少）
+    const info = el('div', 'dz dz-panel'); info.id = 'dz-info';   // 透明度每幀算（街景才看得到 × 抽屜打開多少）
     const hit = el('div', 'dz dz-sky'); hit.id = 'dz-hit';
     const line = el('div', '', hit); line.id = 'dz-line';
-    const exit = el('button', 'dz dz-sky dz-float'); exit.id = 'dz-exit'; exit.type = 'button'; exit.textContent = '← 回到模型';
+    const exit = el('button', 'dz dz-sky dz-panel', null, icon(10) + '<span>回到模型</span>'); exit.id = 'dz-exit'; exit.type = 'button';
     exit.addEventListener('click', () => { H.heavy(); onExit?.(); });
-    const gyro = el('button', 'dz dz-sky dz-float'); gyro.id = 'dz-gyro'; gyro.type = 'button'; gyro.textContent = '跟著手機轉';
+    const gyro = el('button', 'dz dz-sky dz-panel'); gyro.id = 'dz-gyro'; gyro.type = 'button'; gyro.textContent = '跟著手機轉';
     gyro.addEventListener('click', () => { H.tap(); onGyro?.(); });
     // 刻度尺（DzCompass.Tape）
     const tape = el('div', 'dz dz-sky'); tape.id = 'dz-tape';
@@ -449,16 +434,17 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const tring = el('div', '', tape, '<span>0</span>'); tring.id = 'dz-tring';
     const tnum = tring.firstChild;
     // 指北針（DzCompass.Dial）：每 10° 一根刻度、每 90° 長一點，北是紅色長刻度＋裡面一個小紅三角；上面固定一個小三角＝畫面朝向
+    //   0.69 三角也算進 116 的格子裡，上緣、右緣跟「?」一樣離邊 42
     const dial = el('div', 'dz dz-sky'); dial.id = 'dz-dial';
     {
         let s = '';
         for (let k = 0; k < 36; k++) {
-            const north = k === 0, major = k % 9 === 0, rin = north ? 43 : major ? 46 : 50, w = north ? 3 : major ? 2.6 : 1.9;
+            const north = k === 0, major = k % 9 === 0, rin = north ? 40 : major ? 43 : 46, w = north ? 3 : major ? 2.6 : 1.9;
             const a = k * 10 * Math.PI / 180, sx = Math.sin(a), cy = -Math.cos(a);
-            s += `<line x1="${60 + sx * rin}" y1="${60 + cy * rin}" x2="${60 + sx * 56}" y2="${60 + cy * 56}" stroke="${north ? RED : '#fff'}" stroke-opacity="${north || major ? 1 : 0.72}" stroke-width="${w}"/>`;
+            s += `<line x1="${sx * rin}" y1="${cy * rin}" x2="${sx * 52}" y2="${cy * 52}" stroke="${north ? RED : C.t}" stroke-opacity="${north || major ? 1 : 0.72}" stroke-width="${w}"/>`;
         }
-        s += `<polygon points="60,20 54,30 66,30" fill="${RED}"/><circle cx="60" cy="60" r="1.6" fill="#fff" fill-opacity=".55"/>`;
-        dial.innerHTML = `<svg viewBox="0 0 120 120"><g class="rot">${s}</g><polygon points="53,-12 67,-12 60,-3" fill="#fff" fill-opacity=".9"/></svg>`;
+        s += `<polygon points="0,-37 -5.5,-28 5.5,-28" fill="${RED}"/><circle r="1.6" fill="${C.t}"/>`;
+        dial.innerHTML = `<svg viewBox="-58 -64 116 116"><g class="rot">${s}</g><polygon points="-7,-64 7,-64 0,-55" fill="${C.t}"/></svg>`;
     }
     const dialRot = dial.querySelector('.rot');
     const T = { half: 700, shown: 0, vel: 0, intro: 1, pulse: 0, has: false, lastOct: -1, lastDeg: -999 };
@@ -482,14 +468,14 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         T.pulse = moveTo(T.pulse, 0, dt * 3.2);
         const vis = T.half * ease(T.intro);
         tline.style.width = `calc(${vis * 2} * var(--u))`; tline.style.marginLeft = `calc(${-vis} * var(--u))`;
-        tline.style.background = 'linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,.3) 32.5%, rgba(255,255,255,.3) 67.5%, rgba(255,255,255,0) 100%)';
+        tline.style.background = 'linear-gradient(90deg, rgba(245,245,247,0) 0%, rgba(245,245,247,.5) 32.5%, rgba(245,245,247,.5) 67.5%, rgba(245,245,247,0) 100%)';
         const span = T.half / PPD + 5, first = Math.floor((T.shown - span) / 5) * 5;
         for (let i = 0; i < ticks.length; i++) {
             const deg = first + i * 5, x = dA(T.shown, deg) * PPD, d = Math.round(((deg % 360) + 360) % 360) % 360;
             const major = d % 15 === 0, north = d === 0, a = fade(x, vis), t = ticks[i].style;
             const w = north ? 2 : 1.5, h = north ? 18 : major ? 13 : 7;
             t.width = `calc(${w} * var(--u))`; t.height = `calc(${h} * var(--u))`; t.marginLeft = `calc(${x - w / 2} * var(--u))`;
-            t.background = north ? `rgba(255,84,77,${a})` : `rgba(255,255,255,${a * (major ? 0.6 : 0.32)})`;
+            t.background = north ? `rgba(255,84,77,${a})` : `rgba(245,245,247,${a * (major ? 0.7 : 0.5)})`;
         }
         const deg0 = Math.round(((T.shown % 360) + 360) % 360) % 360;
         if (deg0 !== T.lastDeg) { T.lastDeg = deg0; tnum.textContent = deg0; }
@@ -497,10 +483,10 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         if (oct !== T.lastOct) { if (T.lastOct >= 0) T.pulse = 1; T.lastOct = oct; }
         tring.style.transform = `scale(${1 + 0.07 * Math.sin(T.pulse * Math.PI)})`;
         tring.style.visibility = T.intro > 0.15 ? 'visible' : 'hidden';
-        dialRot.setAttribute('transform', `rotate(${-T.shown} 60 60)`);
+        dialRot.setAttribute('transform', `rotate(${-T.shown})`);
     }
     // 說明框抽屜（DzDrawer）：平常收起來，只在左邊留一條白線；點一下或撥一下就彈出來；打開時往左撥收回去
-    const D = { open: 0, target: 0, vel: 0, dragging: false, moved: false, start: 0, dx: 0, x0: 0, baseX: 36, baseY: 24 };
+    const D = { open: 0, target: 0, vel: 0, dragging: false, moved: false, start: 0, dx: 0, x0: 0, baseX: M, baseY: M };
     function drawerLayout() {
         const u = U(), w = info.offsetWidth / u, h = info.offsetHeight / u, sa = safeTop();
         const closedX = -w - 12, x = closedX + (D.baseX - closedX) * D.open;
@@ -535,17 +521,16 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     hit.addEventListener('pointerup', dEnd); hit.addEventListener('pointercancel', dEnd);
 
     let streetFromTable = false;
+    //   直拿：第一排 ?─刻度尺─指北針，第二排左邊回到模型、右邊跟著手機轉，再下面是說明框（跟按鈕列一樣寬）
+    //   橫拿：都放得進第一排：?、回到模型─刻度尺─跟著手機轉、指北針
     function skyLayout() {
-        const pt = innerHeight > innerWidth;
-        const top = pt ? 148 : M, lx = M + 84 + 20;                         // 0.63 最左邊讓給教學的「?」
-        exit.style.left = `calc(${lx} * var(--u) + env(safe-area-inset-left))`; exit.style.top = `calc(${top} * var(--u) + env(safe-area-inset-top))`;
-        D.baseX = lx; const gy = pt && getComputedStyle(gyro).display !== 'none'; D.baseY = streetFromTable || gy ? top + 116 + 20 : top;
-        info.style.maxWidth = `calc(${Math.min(innerWidth / U() - lx - M, 1000)} * var(--u))`;
-        T.half = pt ? 470 : 700; tape.style.width = `calc(${T.half * 2} * var(--u))`;
-        dial.style.right = `calc(${M} * var(--u) + env(safe-area-inset-right))`; dial.style.top = `calc(${pt ? 136 : 36} * var(--u) + env(safe-area-inset-top))`;
-        // 「跟著手機轉」：直拿放在「回到模型」右邊（放指北針下面會蓋到說明框）；橫拿在指北針下面
-        gyro.style.right = pt ? 'auto' : dial.style.right; gyro.style.left = pt ? `calc(${streetFromTable ? lx + (exit.offsetWidth / U() || 290) + 20 : lx} * var(--u) + env(safe-area-inset-left))` : 'auto';
-        gyro.style.top = `calc(${pt ? top : 36 + 120 + 28} * var(--u) + env(safe-area-inset-top))`;
+        const W = innerWidth / U(), pt = innerHeight > innerWidth, next = M + HT + M, hasGyro = getComputedStyle(gyro).display !== 'none';
+        const eW = streetFromTable ? (exit.offsetWidth / U() || 270) + M : 0, gW = hasGyro ? (gyro.offsetWidth / U() || 265) + M : 0;
+        exit.style.left = `calc(${pt ? M : next} * var(--u) + env(safe-area-inset-left))`; gyro.style.right = `calc(${pt ? M : next} * var(--u) + env(safe-area-inset-right))`;
+        exit.style.top = gyro.style.top = `calc(${pt ? next : M} * var(--u) + env(safe-area-inset-top))`;
+        D.baseY = pt && (eW || gW) ? next + HT + M : next;
+        info.classList.toggle('side', !pt); info.style.width = `calc(${Math.min(W - 2 * M, pt ? 996 : 1470)} * var(--u))`;
+        T.half = clamp(W / 2 - 2 * M - HT - (pt ? 0 : Math.max(eW, gW)), 200, 700); tape.style.width = `calc(${T.half * 2} * var(--u))`;   // 左右都離旁邊的東西 42
     }
 
     // ---------------------------------------------------------------- 0.62 收起（只留一條線）
@@ -568,7 +553,8 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         if (e.pointerId !== SW.id || SW.done) return;
         const u = U(), dx = (e.clientX - SW.x) / u, dy = -(e.clientY - SW.y) / u;   // y 朝上（跟 App 一樣）
         if (Math.abs(dy) <= Math.abs(dx)) return;
-        if (SW.zone === 1 && dy < -70) { setDockHidden(true); SW.done = true; eatClick = true; }
+        if (SW.zone === 1 && dy < -70) { if (wide || open) { H.tick(); close(); } else setDockHidden(true); SW.done = true; eatClick = true; }   // 展開著：先收成一排；已經一排：收成一條線
+        else if (SW.zone === 1 && dy > 50 && !wide) { H.tick(); lastTouch = now(); wide = true; SW.done = true; eatClick = true; }                // 往上滑：展開
         else if (SW.zone === 3 && dy > 40) { setDockHidden(false); SW.done = true; }
         else if (SW.zone === 2 && dy > 50) { setTopHidden(true); SW.done = true; }
         else if (SW.zone === 4 && dy < -40) { setTopHidden(false); SW.done = true; }
@@ -589,7 +575,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         dock.style.opacity = dockA * (1 - kd); dock.style.pointerEvents = kd < 0.5 ? '' : 'none';
         dline.style.opacity = kd; dline.style.pointerEvents = kd > 0.5 ? 'auto' : 'none';
         chip.style.opacity = chipA * (1 - kt); chip.style.pointerEvents = chip.style.opacity > 0.5 ? 'auto' : 'none';
-        chip.style.transform = `translate(-50%, calc(${(modeA > 0.01 ? modeEl.offsetHeight / U() + 14 : 0) - kt * 300} * var(--u)))`;   // 上方那顆在的時候，狀態膠囊往下讓
+        chip.style.transform = `translate(-50%, calc(${modeA * (HT + M) - kt * 300} * var(--u)))`;   // 上方那顆在的時候，狀態膠囊往下讓一排
         modeEl.style.opacity = modeA * (1 - kt); modeEl.style.pointerEvents = +modeEl.style.opacity > 0.5 ? 'auto' : 'none';
         modeEl.style.transform = `translate(-50%, calc(${-kt * 300} * var(--u)))`;
         const tl = skyHide ? 0 : kt; tline2.style.opacity = tl; tline2.style.pointerEvents = tl > 0.5 ? 'auto' : 'none';
@@ -646,19 +632,20 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         Plan.Diagram = on; if (on) H.heavy(); else H.double();
         modeOffAt = (on || Plan.On) ? -1 : now() + 2.5; modeNext = 0; refresh();
     }
-    // 上方那顆：現在看的是哪一個。我的設計＝暖橘點、規劃圖＝2200K 琥珀點；關掉時顯示「現在的大直」2.5 秒
-    const modeEl = el('div', 'dz dz-float', null, '<i></i><b></b><span></span>'); modeEl.id = 'dz-mode';
+    // 上方那顆：現在看的是哪一個（標題＋一行說明）；關掉時顯示「現在的大直」2.5 秒
+    const modeEl = el('div', 'dz dz-panel', null, '<b></b><span></span>'); modeEl.id = 'dz-mode';
     modeEl.addEventListener('pointerdown', swStart(2));                       // 0.62 在上面往上滑＝收起（跟狀態膠囊一樣）
-    const modeDot = modeEl.querySelector('i'), modeText = modeEl.querySelector('b'), modeSub = modeEl.querySelector('span');
+    const modeText = modeEl.querySelector('b'), modeSub = modeEl.querySelector('span');
     const modeVisible = () => Plan.On || Plan.Diagram || (modeOffAt > 0 && now() < modeOffAt);
     function refreshMode() {
-        if (Plan.Diagram) { modeDot.style.background = MAG; modeText.textContent = '規劃圖'; modeSub.textContent = '大直 2040 照明分區'; }
+        if (Plan.Diagram) { modeText.textContent = '規劃圖'; modeSub.textContent = '大直 2040 照明分區'; }
         else if (Plan.On) {
-            const r = planStars?.(lightNow()); if (r) modeStars = '看得到的星 ' + r[0] + ' → ' + r[1] + ' 顆';
-            modeDot.style.background = ACC; modeText.textContent = '我的設計'; modeSub.innerHTML = `<em>照明分區＋全臺北夜空額度</em>${modeStars ? `<em>${modeStars}</em>` : ''}`;
-        } else { modeDot.style.background = '#fff'; modeText.textContent = '現在的大直'; modeSub.textContent = '已回到按之前的設定'; }
+            const r = planStars?.(lightNow()); if (r) modeStars = '星星 ' + r[0] + ' → ' + r[1] + ' 顆';
+            modeText.textContent = '我的設計'; modeSub.innerHTML = `<em>照明分區＋夜空額度</em>${modeStars ? `<em>${modeStars}</em>` : ''}`;
+        } else { modeText.textContent = '現在的大直'; modeSub.textContent = '已回到按之前的設定'; }
+        fitTop(modeEl);
     }
-    // 規劃圖的分區標籤：一個白點＋往上的白線＋白色膠囊（標題＋規則）；膠囊碰到畫面左右邊就往內推（點和線留在原地）
+    // 規劃圖的分區標籤：一個白點＋往上的白線＋黑底的框（標題＋規則）；膠囊碰到畫面左右邊就往內推（點和線留在原地）
     const ZL_TITLE = ['E1 保護區', '山腳緩衝帶', 'E2 住宅・文教', 'E3 北安路'];
     const ZL_SUB = [['雞南山・2200K', '只留感應步道燈'], ['離山 50 m・琥珀光', '每盞 ≤ 35%・燈背向山'], ['3000K・每盞 ≤ 35%', '22:00 關招牌'], ['3000K・每盞 ≤ 70%', '23:00 關看板']];
     const ZL_LEN = [150, 96, 64, 128];
@@ -667,7 +654,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const r = el('div', 'z', zlEl);
         const ln = el('div', 'ln', r); ln.style.height = `calc(${ZL_LEN[z]} * var(--u))`;
         el('div', 'dt', r);
-        const pl = el('div', 'pl', r, `<b>${t}</b><span>${ZL_SUB[z][0]}</span><span>${ZL_SUB[z][1]}</span>`);
+        const pl = el('div', 'dz-panel pl', r, `<b>${t}</b><span>${ZL_SUB[z][0]}</span><span>${ZL_SUB[z][1]}</span>`);
         return { r, pl, ln, len: ZL_LEN[z], dx: 0 };
     });
     function tickPlan(dt) {
@@ -710,11 +697,11 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const mapEl = el('div', 'dz'); mapEl.id = 'dz-map';
     el('div', 'fr', mapEl); const mapVw = el('div', 'vw', mapEl), mapCv = el('canvas', '', mapVw), mctx = mapCv.getContext('2d');
     const peg = el('div', 'dz'); peg.id = 'dz-peg';
-    peg.innerHTML = `<div class="hit"></div><svg viewBox="-1 -1 2 2" preserveAspectRatio="none"><g transform="scale(1,-1)" fill="none" stroke="#fff" stroke-width=".15" stroke-linecap="round">
+    peg.innerHTML = `<div class="hit"></div><svg viewBox="-1 -1 2 2" preserveAspectRatio="none"><g transform="scale(1,-1)" fill="none" stroke="${C.t}" stroke-width=".15" stroke-linecap="round">
         <ellipse cx="0" cy=".72" rx=".24" ry=".24"/><path d="M0 .46 L0 -.22 M-.62 .02 L0 .3 L.62 .02 M-.42 -.94 L0 -.22 L.42 -.94"/></g></svg>`;
     const pegHit = peg.querySelector('.hit');
     let mapOn = false, mapBig = false, bigT = 0, mapA = 0, mapC = [300, 250], mapSpan = SPAN_STREET, mapImg = null, mapJob = null, mapKey = '';
-    let pegId = null, pegXY = [0, 0], pegOver = false, pegHome = 1, pegPos = null, pegScale = 1;
+    let pegId = null, pegXY = [0, 0], pegOver = false, pegHome = 1, pegPos = null, pegScale = 1, pegSlot = M + 124;
     function ensureMap() {
         if (mapImg || mapJob || !mapPixels) return;
         mapJob = mapPixels().then(r => {
@@ -723,7 +710,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
             const cx = c.getContext('2d'), id = cx.createImageData(r.w, r.h);
             for (let j = 0; j < r.h; j++) {                                  // 第 0 列＝南邊 → 畫在最下面（北朝上）
                 const src = (r.h - 1 - j) * r.w, dst = j * r.w * 4;
-                for (let i = 0; i < r.w; i++) { const o = dst + i * 4; id.data[o] = id.data[o + 1] = id.data[o + 2] = 255; id.data[o + 3] = r.a[src + i]; }
+                for (let i = 0; i < r.w; i++) { const o = dst + i * 4; id.data[o] = id.data[o + 1] = 245; id.data[o + 2] = 247; id.data[o + 3] = r.a[src + i]; }
             }
             cx.putImageData(id, 0, 0); mapImg = c;
         }).catch(e => { console.warn('小地圖圖層失敗', e); mapJob = null; });
@@ -734,7 +721,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         let w = sw + (bw - sw) * k, h = sh + (bh - sh) * k;
         const fitK = Math.min(1, (innerWidth / U() - 2 * M) / w); w *= fitK; h *= fitK;
         mapEl.style.width = `calc(${w} * var(--u))`; mapEl.style.height = `calc(${h} * var(--u))`; mapEl.style.marginLeft = `calc(${-w / 2} * var(--u))`;
-        mapEl.style.bottom = `calc(${(M + DH + GAP) + (60 - (M + DH + GAP)) * sm(dockHT)} * var(--u) + env(safe-area-inset-bottom))`;   // 貼在按鈕列正上方；按鈕列收起來就往下
+        mapEl.style.bottom = `calc(${(2 * M + DH) + (60 - (2 * M + DH)) * sm(dockHT)} * var(--u) + env(safe-area-inset-bottom))`;   // 貼在按鈕列正上方；按鈕列收起來就往下
         return [(w - 16) * U(), (h - 16) * U()];                               // 裡面看得到地圖的那塊（CSS 像素）
     }
     const vwRect = () => mapVw.getBoundingClientRect();
@@ -818,7 +805,10 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const [cw, ch] = layoutMap();
         if (!mapBig) { mapSpan = tableMode ? SPAN_AR : SPAN_STREET; if (tableMode) mapC = [NX / 2, NY / 2]; else if (pose) mapC = [pose.x, pose.z]; }   // 小地圖：街景跟著你、模型畫面看整塊模型
         // 小人：平常在螢幕上方正中間；拖著時跟著手指
-        const u = U(), slot = [innerWidth / 2, (330 * u) + saTop];
+        // 站在上面那些框的下面（標題、狀態、街景的第二排、打開的說明框）；上面中間沒有東西時，上緣跟「?」一樣高
+        const u = U(), nTop = (modeA > 0.5) + chip.classList.contains('on'), end = tableMode ? (topHid ? 0 : nTop * (HT + M)) : D.target > 0.5 ? D.baseY + info.offsetHeight / u : D.baseY - M;
+        const slotY = end + M + 124; pegSlot += (slotY - pegSlot) * (mapA > 0.05 ? Math.min(1, dt * 10) : 1);
+        const slot = [innerWidth / 2, pegSlot * u + saTop];
         if (pegId !== null) { pegPos = [pegXY[0], pegXY[1] - PEG_LIFT * u]; pegScale = 1.15; peg.style.opacity = 1; }
         else {
             pegHome = moveTo(pegHome, 1, dt / 0.25);
@@ -845,8 +835,8 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         }
         if (pose) {   // 你在這裡：一個點＋兩條線夾出看的方向
             const x = W / 2 + (pose.x - mapC[0]) * px, y = Hh / 2 - (pose.z - mapC[1]) * px, s = u * dpr;
-            mctx.fillStyle = '#fff'; mctx.beginPath(); mctx.arc(x, y, 6 * s, 0, Math.PI * 2); mctx.fill();
-            mctx.strokeStyle = '#fff'; mctx.lineWidth = 2 * s; mctx.beginPath();
+            mctx.fillStyle = C.t; mctx.beginPath(); mctx.arc(x, y, 6 * s, 0, Math.PI * 2); mctx.fill();
+            mctx.strokeStyle = C.t; mctx.lineWidth = 2 * s; mctx.beginPath();
             for (const da of [-28, 28]) { const a = (pose.head + da) * Math.PI / 180; mctx.moveTo(x, y); mctx.lineTo(x + Math.sin(a) * 40 * s, y - Math.cos(a) * 40 * s); }
             mctx.stroke();
         }
@@ -862,13 +852,14 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const t = now(), dt = Math.min(t - lastT, 0.1); lastT = t;
         tickDesign();
         toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA;
-        if (open && t - lastTouch > 12) close();                              // 放著不動就自己收起
+        if (t - lastTouch > 12 && (open || wide)) close();                    // 放著不動 12 秒才自己收回一排
         if (chipHideAt > 0 && t > chipHideAt) { chip.classList.remove('on'); chipHideAt = -1; }
-        if (dockSky !== skyHide) { dockSky = skyHide; layout(); }
+        if (dockSky !== skyHide) { dockSky = skyHide; wide = false; wideT = 0; layout(); skyLayout(); }
+        if (wideT !== (wide ? 1 : 0)) { wideT = moveTo(wideT, wide ? 1 : 0, dt / 0.28); applyWide(); }
         if (innerWidth + 'x' + innerHeight !== lastSize) { layout(); skyLayout(); }   // 轉向、或視窗大小變了（分割畫面、摺疊機、電腦拉視窗）都重排
-        dockA = moveTo(dockA, open || t - lastTouch < 5 ? 1 : 0.6, dt * 2.5);   // 沒在操作時按鈕列變淡
+        dockA = moveTo(dockA, open || t - lastTouch < 5 ? 1 : 0.8, dt * 2.5);   // 沒在操作時按鈕列淡一點（不能再淡：0.6 時小字的對比只剩 2.7）
         chipA = moveTo(chipA, skyHide ? 0 : 1, dt * 4);
-        tickPlan(dt); tickFold(dt); tut.tick(dt, skyHide);
+        tickPlan(dt); tickFold(dt); tut.tick(dt);
         skyA = moveTo(skyA, skyHide ? 1 : 0, dt / 0.6);
         tickMap(dt);
         for (const g of groups) {
@@ -889,7 +880,11 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         }
         drawerLayout();
     }
-    addEventListener('pointerdown', () => { lastTouch = now(); }, true);
+    addEventListener('pointerdown', e => {
+        lastTouch = now();
+        if ((wide || open) && ![dock, mapEl, peg, open?.card].some(x => x?.contains(e.target))) close();   // 碰畫面就收回一排；這一下照樣給畫面用（以前第一下會被吃掉，模型拖不動）
+    }, true);
+    addEventListener('pointermove', e => { if (e.buttons) lastTouch = now(); }, true);            // 手指還按著（拖滑桿、拖地圖）：不算放著不動
     addEventListener('pagehide', () => save());
     {   // env(safe-area-inset-top) 的像素值（抽屜位置用 JS 算，要知道這個數）
         const probe = el('div', 'dz'); probe.style.cssText = 'top:0;left:0;height:env(safe-area-inset-top);width:0;visibility:hidden;pointer-events:none';
@@ -901,7 +896,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     return {
         load, save, close, toast, setStatus, refresh, tut,
         get dockFold() { return sm(dockHT); },
-        get open() { return !!open; },
+        get open() { return !!open; }, get wide() { return wide; },
         set skyHide(v) { skyHide = !!v; },
         // 街景：說明框的內容（HTML）、刻度尺／指北針每幀、進場（刻度尺從中間往兩邊展開）
         setInfo(html) { if (info.innerHTML !== html) info.innerHTML = html; },

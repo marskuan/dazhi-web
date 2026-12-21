@@ -4,6 +4,7 @@
 //   版面（0.63）：圓角同心（外角 72 − 留白 48 ＝ 內角 24）；字級與間距照黃金比例：頁碼 22 → 內文 36 → 標題 58
 //   換頁動態（0.64）：手指拖著內容走（插圖在框裡滑、文字只走 30% 而且淡得快）；放開後滑出去、下一頁從另一邊滑進來；
 //     不夠遠就彈回原位；第一頁再往右拉有阻力；頁點跟著滑動的進度變亮
+import { icon } from './icons.js';
 const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const lerp = (a, b, t) => a + (b - a) * t;
 const Ph = (t, a, b) => clamp01((t - a) / (b - a));
@@ -190,7 +191,7 @@ function buildPages() {
     const NewPage = (title, body, len) => { const p = { title, body, len, stage: SNode(null), tick: null }; pages.push(p); return p; };
     // 1 對準模型
     {
-        const p = NewPage('對準模型', '把手機鏡頭對著T21實體模型，\n哪個角度都可以。\n上方出現「已對準」之後，\n光點就會貼在模型上。', 4.6);
+        const p = NewPage('對準模型', '把手機鏡頭對著 T21 實體模型，\n哪個角度都可以。\n上方出現「已對準」之後，\n光點就會貼在模型上。', 4.6);
         const s = p.stage, gy = -150;
         SetSeg(SLine(s, 3, Al(W, 0.5)), V(-270, gy), V(270, gy));
         const rnd = Rng(3), dots = [];
@@ -214,11 +215,11 @@ function buildPages() {
     }
     // 2 調光
     {
-        const p = NewPage('調整光點', '點下方的按鈕打開滑桿：\n亮度、大小、特效、白平衡、\n彩度、色相、動態；拖動就即時改變。\n再點一次按鈕、或點空白處就收起。', 4.6);
+        const p = NewPage('調整光點', '下面平常只有一排按鈕，\n按任何一顆，其他的就會展開。\n拖動滑桿，畫面馬上跟著變；\n再按一次、或點空白處就收回去。', 4.6);
         const s = p.stage, dy = -165;
-        SBox(s, V(0, dy), V(470, 96), 30, Al(W, 0.5));
-        const rings = []; for (let i = 0; i < 5; i++) rings.push(SRing(s, V(-184 + i * 92, dy), 62, Al(W, 0.55)));
-        const card = SNode(s); card.pos = V(0, -20);
+        const dock = SBox(s, V(0, dy), V(470, 96), 30, Al(W, 0.5));
+        const rings = []; for (let i = 0; i < 10; i++) rings.push(SRing(s, V(-177 + i % 5 * 88.5, dy + (i > 4 ? 84 : 0)), 62, Al(W, 0.55)));   // 後五顆＝展開才有的
+        const card = SNode(s); card.pos = V(0, 52);
         SBox(card, V(0, 0), V(470, 130), 30, Al(W, 0.6));
         SText(card, '亮度', 24, W, V(-200, 28), true);
         const val = SText(card, '', 24, W, V(-40, 28), true);
@@ -226,11 +227,13 @@ function buildPages() {
         const fill = SLine(card, 4, ACC), knob = SDot(card, V(0, 0), 30, W);
         const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
         p.tick = t => {
-            const btn = V(-184, dy), kv = lerp(0.35, 0.8, Ez(Ph(t, 2.0, 3.2))), kx = lerp(-200, 200, kv);
+            const btn = V(-177, dy), kv = lerp(0.35, 0.8, Ez(Ph(t, 2.0, 3.2))), kx = lerp(-200, 200, kv);
             const knobS = va(V(kx, -25), card.pos);
             SetSeg(fill, V(-200, -25), V(kx, -25)); knob.pos = V(kx, -25);
             val.text = Math.round(kv * 200) + '%';
             card.alpha = Ez(Ph(t, 1.0, 1.3)); card.scale = lerp(0.94, 1, card.alpha);
+            const w = Ez(Ph(t, 0.95, 1.25)); dock.h = 96 + 84 * w; dock.pos = V(0, dy + 42 * w);
+            for (let i = 5; i < 10; i++) rings[i].col = Al(W, 0.55 * Ph(w, 0.4, 1));
             rings[0].col = t > 0.9 ? ACC.slice() : Al(W, 0.55);
             SetRip(rip, btn, Ph(t, 0.85, 1.5));
             let fp, dn = false;
@@ -243,7 +246,7 @@ function buildPages() {
     }
     // 3 我的設計／規劃圖
     {
-        const p = NewPage('我的設計・規劃圖', '「我的設計」：換成照明分區後的大直，\n燈變暖、變少（夜空額度），星星變多；\n再按一次，回到原本的設定。\n「規劃圖」：在模型上畫出四個照明分區。', 5.0);
+        const p = NewPage('我的設計・規劃圖', '我的設計：換成照明分區後的大直，\n燈變暖、變少（夜空額度），星星變多；\n再按一次，回到原本的設定。\n規劃圖：在模型上畫出四個照明分區。', 5.0);
         const s = p.stage, gy = -140;
         SetSeg(SLine(s, 3, Al(W, 0.5)), V(-270, gy), V(150, gy));
         const win = [], rnd = Rng(7);
@@ -301,12 +304,12 @@ function buildPages() {
     }
     // 5 街景裡移動
     {
-        const p = NewPage('在街景裡走', '往想去的方向點兩下，\n就會一路走過去。\n也可以打開地圖，把小人拖過去。\n按左上角「← 回到模型」離開。', 4.2);
+        const p = NewPage('在街景裡走', '往想去的方向點兩下，\n就會一路走過去。\n也可以打開地圖，把小人拖過去。\n按左上方的「回到模型」離開。', 4.2);
         const s = p.stage, vp = V(0, 50);
         SetSeg(SLine(s, 3, Al(W, 0.25)), V(-300, 50), V(300, 50));
         SetSeg(SLine(s, 4, Al(W, 0.8)), vp, V(-330, -250)); SetSeg(SLine(s, 4, Al(W, 0.8)), vp, V(330, -250));
         const ls = []; for (let i = 0; i < 10; i++) ls.push(SLine(s, 3, W));
-        SText(s, '← 回到模型', 22, ACC, V(-282, 192), true);
+        SBox(s, V(-190, 178), V(172, 52), 26, W); SText(s, '‹ 回到模型', 22, W, V(-190, 178));
         const q = V(0, -10), r1 = SRing(s, V(0, 0), 40, W), r2 = SRing(s, V(0, 0), 40, W), f = SFinger(s);
         p.tick = t => {
             const o = Ez(Ph(t, 1.2, 3.2));
@@ -323,7 +326,7 @@ function buildPages() {
     }
     // 6 抬頭看星空
     {
-        const p = NewPage('抬頭看星空', '把手機往天上舉（仰角超過30°），\n就會看到站的地方真正看得到的星空；\n放下來，就回到模型。\n在街景裡也可以抬頭看。', 5.2);
+        const p = NewPage('抬頭看星空', '把手機往天上舉（仰角超過 30°），\n就會看到站的地方真正看得到的星空；\n放下來，就回到模型。\n在街景裡也可以抬頭看。', 5.2);
         const s = p.stage, gy = -150, P0 = V(-150, -70);
         SetSeg(SLine(s, 3, Al(W, 0.5)), V(-280, gy), V(280, gy));
         const lights = [], rnd = Rng(11);
@@ -397,7 +400,7 @@ function buildPages() {
         const me = SDot(view, V(0, 0), 10, W), ra = SLine(view, 3, W), rb = SLine(view, 3, W);
         const r1 = SRing(s, V(0, 0), 40, W), r2 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s);
         p.tick = t => {
-            const cS = V(0, -145), zS = V(190, 140), cB = V(0, 10), zB = V(520, 380);
+            const cS = V(0, -145), zS = V(190, 140), cB = V(0, 10), zB = V(470, 380);
             const big = Ez(Ph(t, 1.0, 1.45)) * (1 - Ez(Ph(t, 4.6, 5.0))), fc = vl(cS, cB, big), fz = vl(zS, zB, big);
             frame.pos = fc; frame.w = fz[0]; frame.h = fz[1];
             view.pos = fc; view.w = fz[0] - 12; view.h = fz[1] - 12;
@@ -450,11 +453,11 @@ function buildPages() {
         const p = NewPage('收起成一條線', '在下方按鈕列上往下滑、\n或在上方的狀態上往上滑，\n就會收起來，只剩一條線。\n點那條線（或往回滑），就拉出來。', 5.2);
         const s = p.stage, dk = SNode(s);
         SBox(dk, V(0, 0), V(470, 90), 30, Al(W, 0.5));
-        for (let i = 0; i < 5; i++) SRing(dk, V(-184 + i * 92, 0), 58, Al(W, 0.55));
+        for (let i = 0; i < 5; i++) SRing(dk, V(-180 + i * 90, 0), 58, Al(W, 0.55));
         const tp = SNode(s);
         SBox(tp, V(0, 0), V(230, 50), 25, W); SDot(tp, V(-70, 0), 12, GREEN); SText(tp, '已對準', 24, W, V(14, 0));
-        const bl = SLine(s, 6, W); SetSeg(bl, V(-60, -200), V(60, -200));
-        const tl = SLine(s, 6, W); SetSeg(tl, V(-60, 200), V(60, 200));
+        const bl = SLine(s, 6, W); SetSeg(bl, V(-60, -184), V(60, -184));
+        const tl = SLine(s, 6, W); SetSeg(tl, V(-60, 184), V(60, 184));
         const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
         p.tick = t => {
             const k1 = Ez(Ph(t, 0.9, 1.3)) * (1 - Ez(Ph(t, 3.3, 3.7))), k2 = Ez(Ph(t, 2.1, 2.5)) * (1 - Ez(Ph(t, 4.25, 4.65)));
@@ -463,10 +466,10 @@ function buildPages() {
             let fp, fa, dn = false;
             if (t < 1.5) { fp = t < 0.7 ? Mv(t, 0.2, 0.6, V(170, -60), V(40, -150)) : Mv(t, 0.7, 1.2, V(40, -150), V(40, -235)); fa = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.25, 1.45)); dn = t > 0.65 && t < 1.2; }
             else if (t < 2.8) { fp = t < 2.0 ? Mv(t, 1.5, 1.9, V(150, 60), V(0, 160)) : Mv(t, 2.0, 2.5, V(0, 160), V(0, 215)); fa = Ph(t, 1.5, 1.65) * (1 - Ph(t, 2.55, 2.75)); dn = t > 1.95 && t < 2.5; }
-            else if (t < 3.7) { fp = Mv(t, 2.8, 3.15, V(150, -100), V(0, -200)); fa = Ph(t, 2.8, 2.95) * (1 - Ph(t, 3.45, 3.65)); dn = t > 3.2 && t < 3.32; }
-            else { fp = Mv(t, 3.7, 4.1, V(150, 80), V(0, 200)); fa = Ph(t, 3.7, 3.85) * (1 - Ph(t, 4.4, 4.6)); dn = t > 4.15 && t < 4.27; }
+            else if (t < 3.7) { fp = Mv(t, 2.8, 3.15, V(150, -100), V(0, -184)); fa = Ph(t, 2.8, 2.95) * (1 - Ph(t, 3.45, 3.65)); dn = t > 3.2 && t < 3.32; }
+            else { fp = Mv(t, 3.7, 4.1, V(150, 80), V(0, 184)); fa = Ph(t, 3.7, 3.85) * (1 - Ph(t, 4.4, 4.6)); dn = t > 4.15 && t < 4.27; }
             SetFg(f, fp, fa, dn);
-            SetRip(rip, t < 4 ? V(0, -200) : V(0, 200), t < 4 ? Ph(t, 3.25, 3.8) : Ph(t, 4.2, 4.75));
+            SetRip(rip, t < 4 ? V(0, -184) : V(0, 184), t < 4 ? Ph(t, 3.25, 3.8) : Ph(t, 4.2, 4.75), 70);
         };
     }
     pages.forEach(setOrder);
@@ -482,16 +485,15 @@ export const U = () => Math.min(Math.max(Math.min(innerWidth, innerHeight) / 108
 const STW = 600, STH = 440, PAD = 42, TUT_R = 74;
 const TTL_H = 80, NUM_W = 140, BODY_H = 230, G2 = 20, G4 = 46;
 const CSS = `
-#dz-tbtn { width: calc(84 * var(--u)); height: calc(84 * var(--u)); border-radius: 50%; border: 0; padding: 0; color: rgb(245,245,247); font: inherit; font-size: var(--t4); font-weight: 700; line-height: 1; cursor: pointer; z-index: 39; }
-#dz-tbtn::after { content: ''; position: absolute; inset: calc(-16 * var(--u)); }
+#dz-tbtn { left: calc(42 * var(--u) + env(safe-area-inset-left)); top: calc(42 * var(--u) + env(safe-area-inset-top)); width: calc(116 * var(--u)); height: calc(116 * var(--u)); display: grid; place-items: center; padding: 0; color: rgb(245,245,247); cursor: pointer; z-index: 39; }
 #dz-tut { inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: none; }
 #dz-tut .pn { position: absolute; left: 50%; top: 50%; border-radius: calc(${TUT_R} * var(--u)); touch-action: none; }
-#dz-tut .st { position: absolute; background: rgba(0,0,0,.32); border-radius: calc(32 * var(--u)); overflow: hidden; }
+#dz-tut .st { position: absolute; background: rgb(28,28,30); border-radius: calc(32 * var(--u)); overflow: hidden; }
 #dz-tut .st canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #dz-tut .tx { position: absolute; white-space: pre; }
-#dz-tut .num { font-size: var(--t1); line-height: calc(${TTL_H + 14} * var(--u)); color: rgba(148,148,150,.95); text-align: right; font-variant-numeric: tabular-nums; }
+#dz-tut .num { font-size: var(--t1); line-height: calc(${TTL_H + 14} * var(--u)); color: rgb(161,161,166); text-align: right; font-variant-numeric: tabular-nums; }
 #dz-tut .ttl { font-size: var(--t5); font-weight: 700; line-height: calc(${TTL_H} * var(--u)); color: rgb(245,245,247); }
-#dz-tut .bd { font-size: var(--t3); line-height: calc(57.5 * var(--u)); color: rgba(245,245,247,.78); }
+#dz-tut .bd { font-size: var(--t3); line-height: var(--lb); color: rgb(245,245,247); }
 #dz-tut .nb { position: absolute; width: calc(116 * var(--u)); height: calc(116 * var(--u)); margin: calc(-58 * var(--u)) 0 0 calc(-58 * var(--u)); border: 0; padding: 0; background: none; cursor: pointer; }
 #dz-tut .nb svg { width: 100%; height: 100%; display: block; overflow: visible; }
 #dz-tut .dots { position: absolute; width: 0; height: 0; }
@@ -501,7 +503,7 @@ const CSS = `
 export function makeTutorial({ el, H, onOpen }) {
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     const pages = buildPages();
-    const btn = el('button', 'dz dz-float'); btn.id = 'dz-tbtn'; btn.type = 'button'; btn.textContent = '?';
+    const btn = el('button', 'dz dz-panel', null, icon(11)); btn.id = 'dz-tbtn'; btn.type = 'button'; btn.setAttribute('aria-label', '教學');
     const ov = el('div', 'dz'); ov.id = 'dz-tut';
     const pn = el('div', 'dz-panel pn', ov);
     const box = el('div', 'st', pn), cv = el('canvas', '', box), ctx = cv.getContext('2d');
@@ -640,11 +642,8 @@ export function makeTutorial({ el, H, onOpen }) {
             d.style.opacity = lerp(0.28, 1, o); d.style.transform = `scale(${lerp(1, 1.35, o)})`;
         });
     }
-    // 每幀（dock.js 的 update 叫）
-    function tick(dt, skyHide) {
-        const pt = innerHeight > innerWidth;
-        btn.style.left = `calc(42 * var(--u) + env(safe-area-inset-left))`;
-        btn.style.top = `calc(${skyHide && pt ? 164 : 42} * var(--u) + env(safe-area-inset-top))`;
+    // 每幀（dock.js 的 update 叫）。「?」每個畫面都在左上角同一個位置（0.69），不用算
+    function tick(dt) {
         A = Math.abs((on ? 1 : 0) - A) <= dt * 6 ? (on ? 1 : 0) : A + Math.sign((on ? 1 : 0) - A) * dt * 6;
         ov.style.opacity = A; ov.style.pointerEvents = on ? 'auto' : 'none';
         pn.style.transform = `scale(${lerp(0.96, 1, A) * fit})`;
