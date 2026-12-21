@@ -377,12 +377,14 @@ export const TouchPlay = (() => {
     let touchP = [0, 0, 0], vel = [0, 0, 0], lastP = [0, 0, 0], haveLast = false;
     let strength = 0, lastRipT = 0, moved = 0, tBegin = 0;
     let scene1 = false, lastTapT = -9, lastTapPos = [0, 0];
+    let hapMoved = 0, hapStep = null;                    // 滑過多少像素、上次喀的那一格
     let scene2 = false, mode2 = 0, d0 = 0, a0 = 0, twistAng = 0, twistRad = 120, twistC = [0, 0];
     const touches = new Map();                           // id → 這根手指（順序＝按下的先後，等同 Input.GetTouch(0)、(1)）
     const api = {
         onToast: null,        // (文字)：原本的 ui.ShowToast（「漩渦 12°」）
         onPinch: null,        // (倍率, [sx, sy], 開始)：兩指捏合。原本是 DzZoom：開始時記下 z0＝目前倍率、u0＝(手指中間的 uv − 位移)／倍率；之後 z＝clamp(z0×倍率, 1, 最大)、位移＝uv − u0×z
         onDoubleTap: null,    // (sx, sy, x, z)：0.45 秒內、90 像素內點第二下（原本是走進街景 sky.RequestStreet）
+        onHaptic: null,       // ('touch'｜'tick'｜'tap'｜'double')：震動，時機跟 App 的 DzTouchPlay 一樣
         onScene: null,        // ()：手指碰到模型（不是介面）：原本會把開著的滑桿卡收起來（ui.Close）
         hitTest: null,        // (sx, sy) → [x, z] 或 null：有給的話，漩渦中心用「兩指中間那一點」打到的地面（跟原本一樣）；沒給就用兩指各自那一點的中間
         down, move, up, update, reset,
@@ -407,13 +409,14 @@ export const TouchPlay = (() => {
     function addRipple(p, s, now) { rips[ripNext * 4] = p[0]; rips[ripNext * 4 + 1] = p[2]; rips[ripNext * 4 + 2] = now; rips[ripNext * 4 + 3] = s; ripNext = (ripNext + 1) % NR; }
 
     function oneFinger(t, dt, now) {
-        if (t.phase === BEGAN) { scene1 = true; moved = 0; tBegin = now; haveLast = false; api.onScene?.(); }
+        if (t.phase === BEGAN) { scene1 = true; moved = 0; tBegin = now; haveLast = false; hapMoved = 0; api.onScene?.(); api.onHaptic?.('touch'); }
         if (!scene1) return;
-        moved += Math.hypot(t.sx - t.px, t.sy - t.py);
+        const step = Math.hypot(t.sx - t.px, t.sy - t.py); moved += step; hapMoved += step;
+        if (hapMoved > 140) { hapMoved = 0; api.onHaptic?.('tick'); }                  // 撥光點：每滑一段喀一下
         const tap = t.phase === ENDED && moved < 25 && now - tBegin < 0.35;
         if (tap) {   // 點兩下
-            if (now - lastTapT < 0.45 && Math.hypot(t.sx - lastTapPos[0], t.sy - lastTapPos[1]) < 90) { lastTapT = -9; api.onDoubleTap?.(t.sx, t.sy, t.hit ? t.x : null, t.hit ? t.z : null); }
-            else { lastTapT = now; lastTapPos = [t.sx, t.sy]; }
+            if (now - lastTapT < 0.45 && Math.hypot(t.sx - lastTapPos[0], t.sy - lastTapPos[1]) < 90) { lastTapT = -9; api.onHaptic?.('double'); api.onDoubleTap?.(t.sx, t.sy, t.hit ? t.x : null, t.hit ? t.z : null); }
+            else { lastTapT = now; lastTapPos = [t.sx, t.sy]; api.onHaptic?.('tap'); }
         }
         if (!t.hit) return;
         const p = [t.x, planeY(), t.z];
@@ -437,7 +440,7 @@ export const TouchPlay = (() => {
             d0 = Math.max(dist2(a, b), 1);
             a0 = Ang(a, b);
             api.onPinch?.(1, mid, true);
-            api.onScene?.();
+            api.onScene?.(); api.onHaptic?.('touch'); hapStep = null;
         }
         if (!scene2) return;
         const ds = dist2(a, b) / d0, da = deltaAngle(a0, Ang(a, b));
@@ -445,6 +448,8 @@ export const TouchPlay = (() => {
             if (Math.abs(da) > 10) mode2 = 2;
             else if (Math.abs(ds - 1) > 0.12) mode2 = 1;
         }
+        const hs = mode2 === 1 ? Math.floor(Math.log2(Math.max(ds, 1e-3)) * 4) : mode2 === 2 ? Math.floor(da / 15) : null;   // 縮放每 1/4 倍程、漩渦每 15° 喀一下
+        if (hs !== null) { if (hapStep !== null && hs !== hapStep) api.onHaptic?.('tick'); hapStep = hs; }
         if (mode2 === 1) api.onPinch?.(ds, mid, false);
         else if (mode2 === 2) {
             // 螢幕上逆時針轉 → 模型上也逆時針（從南邊看過去，東在右、北在上）

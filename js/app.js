@@ -6,7 +6,7 @@ import * as G from './glx.js';
 import * as SH from './shaders.js';
 import { StreetLink } from './street-link.js';
 import { Table, tablePrm, applyTableParams, applyStyle, Modes, TouchPlay } from './table.js';
-import { makeUI } from './dock.js';
+import { H, makeUI } from './dock.js';
 import { AR } from './ar.js';
 
 const $ = id => document.getElementById(id);
@@ -602,18 +602,19 @@ function bindUI() {
     TouchPlay.hitTest = (sx, sy) => tableHit(sx / dpr(), sy / dpr());
     TouchPlay.onToast = m => toast(m, 900);
     TouchPlay.onScene = () => ui.close();
+    TouchPlay.onHaptic = k => H[k]();
     TouchPlay.onPinch = (k, mid, begin) => { if (ar) return; if (begin) z0 = orb.zoom; orb.zoom = Math.min(Math.max(z0 * k, 0.6), 5); };
     TouchPlay.onDoubleTap = (sx, sy) => { const ry = tableRay(sx / dpr(), sy / dpr()); if (ry) requestStreet(ry.o, ry.d); };
     canvas.addEventListener('pointerdown', e => {
         canvas.setPointerCapture(e.pointerId);
         if (st.mode === 'table') {
             const h = tableHit(e.clientX, e.clientY);
-            if (!ar && !onBoard(h) && pts.size === 0) { orbDrag = { id: e.pointerId, x: e.clientX, y: e.clientY }; return; }
+            if (!ar && !onBoard(h) && pts.size === 0) { orbDrag = { id: e.pointerId, x: e.clientX, y: e.clientY }; H.touch(); return; }
             pts.set(e.pointerId, [e.clientX, e.clientY]); tp('down', e); return;
         }
         if (st.mode !== 'street') return;
-        pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, moved: 0 };
-        if (pts.size === 2) { const a = [...pts.values()]; pinch = { d: Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]), z: cam.zoom }; }
+        H.touch(); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, moved: 0 };
+        if (pts.size === 2) { const a = [...pts.values()]; pinch = { d: Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]), z: cam.zoom, step: 0 }; }
     });
     canvas.addEventListener('pointermove', e => {
         if (orbDrag && orbDrag.id === e.pointerId) {
@@ -624,7 +625,7 @@ function bindUI() {
         if (!pts.has(e.pointerId)) return;
         pts.set(e.pointerId, [e.clientX, e.clientY]);
         if (st.mode === 'table') { tp('move', e); return; }
-        if (pts.size === 2 && pinch) { const a = [...pts.values()]; cam.zoom = Math.min(Math.max(pinch.z * Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) / Math.max(pinch.d, 1), 1), 8); return; }
+        if (pts.size === 2 && pinch) { const a = [...pts.values()]; cam.zoom = Math.min(Math.max(pinch.z * Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) / Math.max(pinch.d, 1), 1), 8); const s = Math.floor(Math.log2(cam.zoom / pinch.z) * 4 + 1e-6); if (s !== pinch.step) { pinch.step = s; H.tick(); } return; }
         if (!drag) return;
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
         if (cam.sensor) return;
@@ -638,7 +639,7 @@ function bindUI() {
         if (st.mode === 'table') { tp('up', e); drag = null; return; }
         if (drag && drag.moved < 8 && pts.size === 0) {
             const t = performance.now();
-            if (t - lastTap < 350 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 40) { lastTap = 0; walkTo(e.clientX, e.clientY); }
+            if (t - lastTap < 350 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 40) { lastTap = 0; H.double(); walkTo(e.clientX, e.clientY); }
             else { lastTap = t; lastTapXY = [e.clientX, e.clientY]; }
         }
         if (pts.size === 0) drag = null;

@@ -28,7 +28,7 @@ const RED = 'rgb(255,84,77)';                           // 指北（1, 0.33, 0.3
 const GREEN = 'rgb(115,242,140)', WARN = 'rgb(255,89,77)';
 
 // 手機震動（DzHaptic）：網頁只有 Android 的 Chrome 有
-const H = { tap() { navigator.vibrate?.(10); }, tick() { navigator.vibrate?.(4); }, heavy() { navigator.vibrate?.(22); }, touch() { navigator.vibrate?.(6); }, double() { navigator.vibrate?.([8, 70, 8]); } };
+export const H = { tap() { navigator.vibrate?.(10); }, tick() { navigator.vibrate?.(4); }, heavy() { navigator.vibrate?.(22); }, touch() { navigator.vibrate?.(6); }, double() { navigator.vibrate?.([8, 70, 8]); } };
 
 // ---- 滑桿的預覽色（DzControlUI.Grade／Disp／TrackColor）
 const HOME = [1, 0.70, 0.42];
