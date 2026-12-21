@@ -283,15 +283,19 @@ function mapPose() {
     const d = add(c.uCamF, c.uCamU);                                         // 跟 App 一樣：前方＋上方（往下看的時候也有方向）
     return { x: c.uCamPos[0] * 2500, z: c.uCamPos[2] * 2500, head: Math.atan2(d[0], d[2]) / D2R };
 }
-// 0.56 規劃圖的標籤：四個釘的位置（模型座標）投影到畫面（CSS 像素）；看不到回傳 null
+// 規劃圖的標籤：四個點的位置（模型座標）投影到畫面（CSS 像素），看不到是 null；.box＝模型的範圍
 function zoneScreen() {
     const c = st.tcam, an = table && table.zoneAnchors; if (st.mode !== 'table' || !c || !an) return null;
     const r = canvas.getBoundingClientRect(), m = c.uVP;
-    return an.map(p => {
+    const at = p => {
         const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
         if (w <= 0) return null;
         return [r.left + (x / w * 0.5 + 0.5) * r.width, r.top + (0.5 - y / w * 0.5) * r.height];
-    });
+    };
+    const out = an.map(at), hi = Math.max(...an.map(p => p[1])), b = [];     // box＝整塊模型在畫面上的範圍（600 × 500 公尺、1:2500）：說明框排在它外面
+    for (const x of [0, 0.24]) for (const z of [0, 0.2]) for (const y of [0, hi]) { const q = at([x, y, z]); if (q) b.push(q); }
+    if (b.length) out.box = [Math.min(...b.map(q => q[0])), Math.min(...b.map(q => q[1])), Math.max(...b.map(q => q[0])), Math.max(...b.map(q => q[1]))];
+    return out;
 }
 // 上方那顆的「看得到的星 a → b 顆」（DzSkyMode.PlanStars）：現在（cur＝使用者自己的設定）vs 我的設計（固定的 Plan.SET）
 //   滑桿沒動、同一分鐘就用上次數好的（星星每秒只移動 0.004°）

@@ -179,9 +179,9 @@ body[data-mode=street][data-from=table] #dz-exit { display: flex; }
 /* 規劃圖的分區標籤：標題＋兩行規則 → 三行，靠左；跟其他的框一樣黑底白字 */
 #dz-zl { inset: 0; z-index: 30; pointer-events: none; opacity: 0; }
 #dz-zl .z { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-#dz-zl .ln { position: absolute; left: calc(-1 * var(--u)); width: calc(2 * var(--u)); bottom: 0; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
+#dz-zl .ln { position: absolute; left: calc(-1 * var(--u)); width: calc(2 * var(--u)); bottom: 0; transform-origin: 50% 100%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
 #dz-zl .dt { position: absolute; left: calc(-5 * var(--u)); top: calc(-5 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); border-radius: 50%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
-#dz-zl .pl { position: absolute; left: 0; bottom: 0; transform: translateX(-50%); border-radius: calc(28 * var(--u)); padding: calc(14 * var(--u)) calc(24 * var(--u)) calc(15 * var(--u)); text-align: left; white-space: nowrap; }
+#dz-zl .pl { position: absolute; left: 0; top: 0; border-radius: calc(28 * var(--u)); padding: calc(14 * var(--u)) calc(24 * var(--u)) calc(15 * var(--u)); text-align: left; white-space: nowrap; }
 #dz-zl .pl b { display: block; font-weight: 700; font-size: var(--t2); line-height: var(--l2); }
 #dz-zl .pl span { display: block; font-size: var(--t1); line-height: var(--l1); color: ${C.d}; }
 /* 0.59／0.60 小地圖＋0.61 小人 */
@@ -194,6 +194,42 @@ body[data-mode=street][data-from=table] #dz-exit { display: flex; }
 #dz-peg svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 body.shot .dz { display: none !important; }
 `;
+
+// 規劃圖四個說明框的擺法：直拿＝模型上面一排、下面一排；橫拿＝模型左邊一直排、右邊一直排。
+//   框跟框、框跟模型都空 M；同一排對齊；線從點直直接到框（框推開太多才斜），不會穿過別的框、也不會互相交叉。
+//   sp＝四個點的位置（看不到的是 null）、wh＝框的寬高、mb＝模型在畫面上的範圍、safe＝可以放的範圍，都是 [左, 上, 右, 下]
+export function placeLabels(sp, wh, mb, safe, u, pt, prev) {
+    const g = M * u, E = 32 * u, i = pt ? 0 : 1, j = 1 - i;               // i＝一排裡面的方向，j＝離開模型的方向
+    const vis = [0, 1, 2, 3].filter(z => sp[z]), lo = safe[i], hi = safe[i + 2]; let win = null;
+    const line = (ids, side, e) => {                                       // 一排：先各自對準自己的點，太近就推開到剛好 M
+        const s = ids.map(z => wh[z][i]), a = ids.map((z, k) => clamp(sp[z][i] - s[k] / 2, lo, Math.max(lo, hi - s[k])));
+        if (ids.length === 2 && a[1] - a[0] - s[0] < g) {
+            const t = clamp((a[0] + a[1] - s[0] - g) / 2, lo, Math.max(lo, hi - s[0] - g - s[1])); a[0] = t; a[1] = t + s[0] + g;
+        }
+        return ids.map((z, k) => { const b = [0, 0, 0, 0]; b[i] = a[k]; b[i + 2] = a[k] + s[k]; b[j] = side ? e : e - wh[z][j]; b[j + 2] = side ? e + wh[z][j] : e; return [z, b]; });
+    };
+    const cut = (p, a, q, b) => { const c = (o, v, w) => (v[0] - o[0]) * (w[1] - o[1]) - (v[1] - o[1]) * (w[0] - o[0]); return c(p, a, q) * c(p, a, b) < 0 && c(q, b, p) * c(q, b, a) < 0; };
+    for (let m = 0; m < 1 << vis.length; m++) {
+        const A = vis.filter((z, k) => !(m >> k & 1)), B = vis.filter((z, k) => m >> k & 1); if (A.length > 2 || B.length > 2) continue;
+        for (let f = 0; f < 4; f++) {
+            if ((f & 1 && A.length < 2) || (f & 2 && B.length < 2)) continue;
+            const key = m * 4 + f, box = [], end = []; let c = key === prev ? -60 * u : 0;
+            const hA = Math.max(0, ...A.map(z => wh[z][j])), hB = Math.max(0, ...B.map(z => wh[z][j]));
+            const e0 = Math.max(safe[j] + hA, Math.min(mb[j] - g, safe[j + 2] - (hB ? hB + g : 0))), e1 = Math.max(A.length ? e0 + g : safe[j], Math.min(mb[j + 2] + g, safe[j + 2] - hB));   // 模型太近、跑出畫面時停在範圍邊上
+            for (const [z, b] of [...line(f & 1 ? [A[1], A[0]] : A, 0, e0), ...line(f & 2 ? [B[1], B[0]] : B, 1, e1)]) {
+                const p = sp[z], q = [0, 0]; box[z] = b;
+                q[i] = clamp(p[i], b[i] + E, b[i + 2] - E); q[j] = p[j] > b[j + 2] ? b[j + 2] : p[j] < b[j] ? b[j] : clamp(p[j], b[j], b[j + 2]); end[z] = q;
+                c += Math.abs(q[i] - p[i]) * 4 + Math.abs(q[j] - p[j]) * 0.5;
+            }
+            for (const a of vis) for (const b of vis) if (a !== b) {
+                if (a < b && cut(sp[a], end[a], sp[b], end[b])) c += 900 * u;
+                const d = sp[b]; if (Math.abs(d[i] - sp[a][i]) < 16 * u && (d[j] - sp[a][j]) * (d[j] - end[a][j]) < 0) c += 200 * u;   // 線壓過別人的點
+            }
+            if (!win || c < win.c - 0.01) win = { c, key, box, end };
+        }
+    }
+    return win;
+}
 
 export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPose, mapPixels, onPegDrop, zoneScreen, planStars, needPlan } = {}) {
     const doc = document;
@@ -250,7 +286,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const dock = el('div', 'dz dz-panel'); dock.id = 'dz-dock';
     const chip = el('div', 'dz dz-panel', null, '<i></i><span></span>'); chip.id = 'dz-chip';
     const toastEl = el('div', 'dz dz-panel'); toastEl.id = 'dz-toast';
-    let open = null, wide = false, wideT = 0, L = null, lastTouch = now(), chipHideAt = -1, skyHide = false, toastUntil = 0, dockA = 1, chipA = 1, skyA = 0, toastA = 0;
+    let open = null, wide = false, wideT = 0, L = null, lastTouch = now(), chipHideAt = -1, skyHide = false, toastUntil = 0, chipA = 1, skyA = 0, toastA = 0;
 
     for (const g of groups) {
         const b = el('button', 'dz-btn' + (g.tog ? ' tg' : ''), dock); b.type = 'button';
@@ -499,7 +535,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         hit.style.width = `calc(${D.target > 0.5 ? D.baseX + w + 24 : 120} * var(--u))`;
         hit.style.height = `calc(${h + 40} * var(--u))`;
     }
-    let saTop = 0; const safeTop = () => saTop;
+    let saTop = 0, saR = 0, saB = 0, saL = 0; const safeTop = () => saTop;
     hit.addEventListener('pointerdown', e => { hit.setPointerCapture(e.pointerId); H.touch(); D.dragging = true; D.moved = false; D.start = D.open; D.dx = 0; D.x0 = e.clientX; D.vel = 0; });
     hit.addEventListener('pointermove', e => {
         if (!D.dragging) return;
@@ -572,7 +608,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         dockHT = moveTo(dockHT, dockHid ? 1 : 0, sp); topHT = moveTo(topHT, topHid ? 1 : 0, sp);
         const kd = sm(dockHT), kt = sm(topHT);
         dock.style.transform = `translate(-50%, calc(${kd * (DH + 60)} * var(--u)))`;
-        dock.style.opacity = dockA * (1 - kd); dock.style.pointerEvents = kd < 0.5 ? '' : 'none';
+        dock.style.opacity = 1 - kd; dock.style.pointerEvents = kd < 0.5 ? '' : 'none';
         dline.style.opacity = kd; dline.style.pointerEvents = kd > 0.5 ? 'auto' : 'none';
         chip.style.opacity = chipA * (1 - kt); chip.style.pointerEvents = chip.style.opacity > 0.5 ? 'auto' : 'none';
         chip.style.transform = `translate(-50%, calc(${modeA * (HT + M) - kt * 300} * var(--u)))`;   // 上方那顆在的時候，狀態膠囊往下讓一排
@@ -645,18 +681,17 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         } else { modeText.textContent = '現在的大直'; modeSub.textContent = '已回到按之前的設定'; }
         fitTop(modeEl);
     }
-    // 規劃圖的分區標籤：一個白點＋往上的白線＋黑底的框（標題＋規則）；膠囊碰到畫面左右邊就往內推（點和線留在原地）
+    // 規劃圖的分區標籤：一個白點＋一條白線＋黑底的框（標題＋規則）；怎麼擺看 placeLabels
     const ZL_TITLE = ['E1 保護區', '山腳緩衝帶', 'E2 住宅・文教', 'E3 北安路'];
     const ZL_SUB = [['雞南山・2200K', '只留感應步道燈'], ['離山 50 m・琥珀光', '每盞 ≤ 35%・燈背向山'], ['3000K・每盞 ≤ 35%', '22:00 關招牌'], ['3000K・每盞 ≤ 70%', '23:00 關看板']];
-    const ZL_LEN = [150, 96, 64, 128];
     const zlEl = el('div', 'dz'); zlEl.id = 'dz-zl';
     const zls = ZL_TITLE.map((t, z) => {
         const r = el('div', 'z', zlEl);
-        const ln = el('div', 'ln', r); ln.style.height = `calc(${ZL_LEN[z]} * var(--u))`;
-        el('div', 'dt', r);
+        const ln = el('div', 'ln', r); el('div', 'dt', r);
         const pl = el('div', 'dz-panel pl', r, `<b>${t}</b><span>${ZL_SUB[z][0]}</span><span>${ZL_SUB[z][1]}</span>`);
-        return { r, pl, ln, len: ZL_LEN[z], dx: 0 };
+        return { r, pl, ln, d: null };
     });
+    let zlKey = -1;
     function tickPlan(dt) {
         if (skyHide && Plan.Diagram) { Plan.Diagram = false; refresh(); }           // 規劃圖只在模型上看
         const mv = modeVisible() && !skyHide;
@@ -664,29 +699,20 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         modeA = moveTo(modeA, mv ? 1 : 0, dt * 4);
         const a = skyHide ? 0 : Plan.DFade; zlEl.style.opacity = a;
         if (a <= 0.01) return;
-        // 標籤不互相蓋住：從畫面最下面的分區開始放；碰到已經放好的，就把線拉長往上讓、或往旁邊挪（線還是接在標籤底下），挑動得最少的
-        const sp = zoneScreen?.() || [], u = U(), placed = [], g = 12 * u, lo = 16 * u, hi = innerWidth - 16 * u, top = 16 * u;
-        // 上方那顆、狀態膠囊、「?」也算「已經放好的」：標籤會讓開
-        for (const e of [modeEl, chip, document.getElementById('dz-tbtn')]) { if (!e || +getComputedStyle(e).opacity < 0.3) continue; const r = e.getBoundingClientRect(); if (r.width) placed.push([r.left, r.top, r.right, r.bottom]); }
-        const order = zls.map((L, z) => z).filter(z => { zls[z].r.style.display = sp[z] ? '' : 'none'; return sp[z]; }).sort((a, b) => sp[b][1] - sp[a][1]);
-        for (const z of order) {
-            const L = zls[z], p = sp[z], w = L.pl.offsetWidth, h = L.pl.offsetHeight, side = w / 2 - 28 * u; let best = null;
-            for (const s of [0, -0.5, 0.5, -1, 1]) {
-                const x0 = clamp(p[0] - w / 2 + s * side, lo, Math.max(lo, hi - w));
-                for (const y1 of [p[1] - ZL_LEN[z] * u, ...placed.map(q => q[1] - g - 0.01), ...placed.map(q => q[3] + g + h + 0.01)]) {
-                    if (y1 > p[1] - 40 * u) continue;
-                    let hit = 0; for (const q of placed) hit += Math.max(0, Math.min(x0 + w, q[2] + g) - Math.max(x0, q[0] - g)) * Math.max(0, Math.min(y1, q[3] + g) - Math.max(y1 - h, q[1] - g));
-                    const cost = hit * 50 / u + Math.max(0, top - (y1 - h)) * 40 + Math.abs(p[1] - ZL_LEN[z] * u - y1) + 0.6 * Math.abs(x0 + w / 2 - p[0]);
-                    if (!best || cost < best[0] - 0.01) best = [cost, x0, y1];
-                }
-            }
-            const [, x0, y1] = best; placed.push([x0, y1 - h, x0 + w, y1]);
-            const len = (p[1] - y1) / u, dx = x0 - p[0], k = a < 0.05 ? 1 : Math.min(1, dt * 10);
-            L.len += (len - L.len) * k; L.dx += (dx - L.dx) * k;
-            L.r.style.transform = `translate(${p[0]}px, ${p[1]}px)`; L.r.style.zIndex = Math.max(0, Math.round(10000 - p[1]));
-            L.ln.style.height = L.pl.style.bottom = `calc(${L.len} * var(--u))`;
-            L.pl.style.transform = `translateX(${L.dx}px)`;
-        }
+        // 可以放的範圍：左右、上緣跟「?」那一排對齊，下緣在按鈕列（和打開的滑桿、小地圖）上面，都空 M
+        const sp = zoneScreen?.() || [], u = U(), pt = innerHeight > innerWidth, W = innerWidth, m = M * u, low = open ? open.card : mapA > 0.5 ? mapEl : null;
+        const nTop = (modeA > 0.5) + chip.classList.contains('on'), mb = (sp.box || [W / 2, innerHeight / 2, W / 2, innerHeight / 2]).slice();
+        const safe = [saL + m, saTop + m + (topHid ? 0 : Math.max(1, nTop) * (HT + M) * u), W - saR - m, innerHeight - saB - (2 * M + DH + (60 - 2 * M - DH) * sm(dockHT)) * u];
+        if (pt) { if (mapA > 0.5) safe[1] += (124 + M) * u; if (low) safe[3] -= low.offsetHeight + m; }                      // 直拿：小人站在上面、滑桿或小地圖在下面
+        else if (low) { const h = low.offsetWidth / 2; mb[0] = Math.min(mb[0], W / 2 - h); mb[2] = Math.max(mb[2], W / 2 + h); }   // 橫拿：框排在滑桿、小地圖的兩邊
+        const at = placeLabels(zls.map((L, z) => sp[z] || null), zls.map(L => [L.pl.offsetWidth, L.pl.offsetHeight]), mb, safe, u, pt, zlKey), px = v => Math.round(v * devicePixelRatio) / devicePixelRatio;
+        zlKey = at ? at.key : -1; const k = a < 0.05 ? 1 : Math.min(1, dt * 10);
+        zls.forEach((L, z) => {
+            const p = sp[z]; L.r.style.display = p ? '' : 'none'; if (!p) { L.d = null; return; }
+            const b = at.box[z], e = at.end[z], t = [b[0] - p[0], b[1] - p[1], e[0] - p[0], e[1] - p[1]], d = L.d = L.d ? L.d.map((v, n) => v + (t[n] - v) * k) : t;
+            L.r.style.transform = `translate(${px(p[0])}px, ${px(p[1])}px)`; L.pl.style.transform = `translate(${px(p[0] + d[0]) - px(p[0])}px, ${px(p[1] + d[1]) - px(p[1])}px)`;
+            L.ln.style.height = Math.hypot(d[2], d[3]) + 'px'; L.ln.style.transform = `rotate(${Math.atan2(d[2], -d[3])}rad)`;
+        });
     }
 
     // ---------------------------------------------------------------- 0.59／0.60 小地圖（「地圖」按鈕：模型畫面、街景都有）＋ 0.61 線條小人
@@ -857,7 +883,6 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         if (dockSky !== skyHide) { dockSky = skyHide; wide = false; wideT = 0; layout(); skyLayout(); }
         if (wideT !== (wide ? 1 : 0)) { wideT = moveTo(wideT, wide ? 1 : 0, dt / 0.28); applyWide(); }
         if (innerWidth + 'x' + innerHeight !== lastSize) { layout(); skyLayout(); }   // 轉向、或視窗大小變了（分割畫面、摺疊機、電腦拉視窗）都重排
-        dockA = moveTo(dockA, open || t - lastTouch < 5 ? 1 : 0.8, dt * 2.5);   // 沒在操作時按鈕列淡一點（不能再淡：0.6 時小字的對比只剩 2.7）
         chipA = moveTo(chipA, skyHide ? 0 : 1, dt * 4);
         tickPlan(dt); tickFold(dt); tut.tick(dt);
         skyA = moveTo(skyA, skyHide ? 1 : 0, dt / 0.6);
@@ -886,9 +911,9 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     }, true);
     addEventListener('pointermove', e => { if (e.buttons) lastTouch = now(); }, true);            // 手指還按著（拖滑桿、拖地圖）：不算放著不動
     addEventListener('pagehide', () => save());
-    {   // env(safe-area-inset-top) 的像素值（抽屜位置用 JS 算，要知道這個數）
-        const probe = el('div', 'dz'); probe.style.cssText = 'top:0;left:0;height:env(safe-area-inset-top);width:0;visibility:hidden;pointer-events:none';
-        saTop = probe.offsetHeight; addEventListener('resize', () => { saTop = probe.offsetHeight; });
+    {   // env(safe-area-inset-*) 的像素值（抽屜、小人、規劃圖的說明框用 JS 算位置，要知道這些數）
+        const probe = el('div', 'dz'), cs = getComputedStyle(probe); probe.style.cssText = 'top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)';
+        const read = () => { [saTop, saR, saB, saL] = ['Top', 'Right', 'Bottom', 'Left'].map(k => parseFloat(cs['padding' + k]) || 0); }; read(); addEventListener('resize', read);
     }
     layout(); skyLayout(); refresh(); buildTracks();
     requestAnimationFrame(update);
