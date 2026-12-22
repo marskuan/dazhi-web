@@ -35,7 +35,7 @@ const st = {
 let link = null, table = null, ar = null;
 // 畫面有三種：start＝載入中、table＝桌上模型的光點（用手轉著看；按右上角的相機可以對著實體模型看）、street＝走進街景
 st.mode = 'start'; st.streetReady = false; st.tcam = null;
-const orb = { az: 0, el: 45, zoom: 1 };                      // 沒開相機時的觀看角度（跟 Unity 出圖用的一樣：從南邊斜 45° 看；距離看 seatNow）
+const orb = { az: 0, el: 45, zoom: 1, va: 0, ve: 0, held: false };                      // 沒開相機時的觀看角度（跟 Unity 出圖用的一樣：從南邊斜 45° 看；距離看 seatNow）
 // 桌上是哪個模型（網址加 ?m=50＝新的四塊 50×50 公分；沒加＝原本的 T21）。座標同一套：原點在 T21 的西南角，所以新的往南多 15 公分
 const MODEL = Q.get('m') === '50' ? 'M50' : 'T21', BOX = MODEL === 'M50' ? { x0: 0, x1: 0.5, z0: -0.15, z1: 0.35 } : { x0: 0, x1: 0.24, z0: 0, z1: 0.2 };
 if (MODEL === 'M50') Plan.A = Plan.AREA50;
@@ -120,7 +120,7 @@ async function init() {
     // 下載過的檔存在瀏覽器裡（sw.js）；本機開發時不開，免得改了資料還讀到舊的（?sw 強制開）
     if ('serviceWorker' in navigator && (Q.has('sw') || !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) && !Q.has('nosw'))
         navigator.serviceWorker.register('sw.js').catch(e => console.warn('離線存檔開不起來', e));
-    table = new Table(gl, G, U, T);
+    table = new Table(gl, G, U, T, { once: !Q.has('old') });
     loadPlan().catch(e => console.warn('分區資料載入失敗（按「我的設計」時會再試一次）', e));
     status('');
     $('load').classList.add('off');
@@ -240,7 +240,7 @@ async function restoreGPU() {
     try {
         makeGPU(); target = low = null; resize();
         Plan.dropGPU(); SkyGlow.texDirty = true;
-        table = new Table(gl, G, U, T);
+        table = new Table(gl, G, U, T, { once: !Q.has('old') });
         for (const a of new Set([ar, st.arPending])) a?.initGPU();
         if (st.tableOn) await table.load('data/', undefined, MODEL);
         if (old()) return;
@@ -389,7 +389,7 @@ function setMode(m) {
     if (m === 'street') { document.body.dataset.from = st.mode === 'table' ? 'table' : 'direct'; ui.enterStreet(st.mode === 'table'); }
     ui.skyHide = m === 'street'; lookReset();
     st.mode = m; document.body.dataset.mode = m;
-    TouchPlay.reset();
+    TouchPlay.reset(); orb.va = orb.ve = 0;
     if (m !== 'street') cam.sensor = false;                                      // 街景每次進去都重新開始跟（oriTick）
 }
 
@@ -720,12 +720,13 @@ function frameTable(tNow, dt) {
     applyParams(); applyTableParams(); TouchPlay.update(dt, tNow);
     U._DzBright = prm.bright * (1 - Plan.DFade);                // 0.55 規劃圖：光點淡掉，只看分區
     if (st.fixedTime < 0) ColorWave.Push(tNow, prm.temp, prm.hue, prm.sat);
+    if (!orb.held && Math.abs(orb.va) + Math.abs(orb.ve) > 0.05) { const k = Math.exp(-dt * 3.6); orb.az = (orb.az + orb.va * dt + 360) % 360; orb.el = Math.min(Math.max(orb.el + orb.ve * dt, 8), 89.5); orb.va *= k; orb.ve *= k; }
+    if (ar) ar.tick();
+    const c = st.tcam = ar ? ar.camera(target.w, target.h) : orbitCam();
+    if (c) table.sim(c, I4, tNow);                              // 光點先算好再開始畫
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h);
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
-    let c;
-    if (ar) { ar.tick(); ar.drawVideo(target.w, target.h); c = ar.camera(target.w, target.h); }
-    else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); c = orbitCam(); }
-    st.tcam = c;
+    if (ar) ar.drawVideo(target.w, target.h); else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
     if (c && table.ready) table.draw(c, I4, tNow, target.fb);
     present();
     if (tNow > st.nextCount || tNow < st.nextCount - 1) { st.nextCount = tNow + 0.3; refreshUI(); }
@@ -817,7 +818,10 @@ function bindUI() {
     //   桌上模型：碰到模型的手指交給 TouchPlay（撥光點、波紋、兩指轉成漩渦）；沒開相機時，從模型外面開始拖＝轉視角，兩指捏合／滾輪＝拉近
     const dpr = () => canvas.width / Math.max(canvas.clientWidth, 1);
     let drag = null, lastTap = 0, lastTapXY = [0, 0], pinch = null; const pts = new Map(); let orbDrag = null, z0 = 1;
-    const tp = (fn, e) => { const h = tableHit(e.clientX, e.clientY); TouchPlay[fn](e.pointerId, h ? h[0] : null, h ? h[1] : null, e.clientX * dpr(), e.clientY * dpr()); };
+    const tp = (fn, e) => {
+        const h = tableHit(e.clientX, e.clientY), g = h && tableHit(e.clientX + 6, e.clientY), mpp = g ? Math.hypot(g[0] - h[0], g[1] - h[1]) / 6 : 0;
+        TouchPlay[fn](e.pointerId, h ? h[0] : null, h ? h[1] : null, e.clientX * dpr(), e.clientY * dpr(), mpp);
+    };
     const onHill = (x, y) => { const r = tableRay(x, y); return !!r && !!modelHit(r.o, r.d); };      // 新四塊的山高 6 公分：點山頂時，平板那一面已經在模型外面了
     const onBoard = h => h && h[0] > BOX.x0 * 2500 - 40 && h[0] < BOX.x1 * 2500 + 40 && h[1] > BOX.z0 * 2500 - 40 && h[1] < BOX.z1 * 2500 + 40;
     TouchPlay.hitTest = (sx, sy) => tableHit(sx / dpr(), sy / dpr());
@@ -828,8 +832,8 @@ function bindUI() {
     canvas.addEventListener('pointerdown', e => {
         canvas.setPointerCapture(e.pointerId);
         if (st.mode === 'table') {
-            const h = tableHit(e.clientX, e.clientY);
-            if (!ar && !onBoard(h) && pts.size === 0 && !(WIN.length && onHill(e.clientX, e.clientY))) { orbDrag = { id: e.pointerId, x: e.clientX, y: e.clientY }; H.touch(); return; }
+            const h = tableHit(e.clientX, e.clientY); orb.va = orb.ve = 0;
+            if (!ar && !onBoard(h) && pts.size === 0 && !(WIN.length && onHill(e.clientX, e.clientY))) { orbDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; orb.held = true; H.touch(); return; }
             pts.set(e.pointerId, [e.clientX, e.clientY]); tp('down', e); return;
         }
         if (st.mode !== 'street') return;
@@ -839,12 +843,13 @@ function bindUI() {
     canvas.addEventListener('pointermove', e => {
         if (orbDrag && orbDrag.id === e.pointerId) {
             const k = 180 / Math.max(canvas.clientHeight, 1);
-            orb.az = (orb.az + (e.clientX - orbDrag.x) * k + 360) % 360; orb.el = Math.min(Math.max(orb.el + (e.clientY - orbDrag.y) * k, 8), 89.5);
-            orbDrag.x = e.clientX; orbDrag.y = e.clientY; return;
+            const da = (e.clientX - orbDrag.x) * k, de = (e.clientY - orbDrag.y) * k, s = Math.max((e.timeStamp - orbDrag.t) / 1000, 0.004), q = 1 - Math.exp(-s / 0.05);
+            orb.az = (orb.az + da + 360) % 360; orb.el = Math.min(Math.max(orb.el + de, 8), 89.5); orb.va += (da / s - orb.va) * q; orb.ve += (de / s - orb.ve) * q;
+            orbDrag.x = e.clientX; orbDrag.y = e.clientY; orbDrag.t = e.timeStamp; return;
         }
         if (!pts.has(e.pointerId)) return;
         pts.set(e.pointerId, [e.clientX, e.clientY]);
-        if (st.mode === 'table') { tp('move', e); return; }
+        if (st.mode === 'table') { const q = e.getCoalescedEvents?.(); for (const c of q?.length ? q : [e]) tp('move', c); return; }      // 手指快的時候一格不只一個點：每一點都用，軌跡才圓
         if (pts.size === 2 && pinch) { const a = [...pts.values()]; cam.zoom = Math.min(Math.max(pinch.z * Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) / Math.max(pinch.d, 1), 1), 8); const s = Math.floor(Math.log2(cam.zoom / pinch.z) * 4 + 1e-6); if (s !== pinch.step) { pinch.step = s; H.tick(); } return; }
         if (!drag) return;
         let dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
@@ -852,7 +857,7 @@ function bindUI() {
         const dt = Math.min(Math.max((e.timeStamp - drag.t) / 1000, 0), 0.1); drag.t = e.timeStamp; if (drag.moved >= 8 && pts.size === 1) lookDrag(dx, dy, dt);
     });
     const up = e => {
-        if (orbDrag && orbDrag.id === e.pointerId) { orbDrag = null; return; }
+        if (orbDrag && orbDrag.id === e.pointerId) { if (e.type !== 'pointerup' || e.timeStamp - orbDrag.t > 80) orb.va = orb.ve = 0; orbDrag = null; orb.held = false; return; }      // 甩一下：慢慢停
         if (!pts.has(e.pointerId)) return;
         pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
         if (st.mode === 'table') { tp('up', e); drag = null; return; }

@@ -5,6 +5,7 @@ import { U, prm } from './sky.js';
 import { Plan, planVertexZones } from './plan.js';
 import { fetchBytes } from './net.js';
 import * as SH from './table-shaders.js';
+import { Flow } from './flow.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 // C# 的 float：Unity 的 Mono 算式中間是用倍精度算的，只有在「存進 float 變數、當 float 參數傳出去、(float) 轉型」時才收成單精度
@@ -247,6 +248,35 @@ export function buildTableMeshes(ptsBuf) {
     return { n, total, subs, splat, segments: ns, lines, min: mn, max: mx };
 }
 
+// 密度滑桿：每顆光點自己一個亂數，≤ 密度的才畫。照亂數排好 → 只要把前面那幾成交給顯示卡，畫不到的完全不用算；線條照兩端比較小的那個排
+//   回傳 splat、lines（重新排過的）、dotKey、segKey（排好的亂數，×2^20 的整數）
+const RQ = 1048576;
+const rk = h => { const v = Math.sin(halfToFloat(h) * 78.233 + 3.1) * 24634.6345; return v - Math.floor(v); };
+export function orderByRand(m) {
+    const sort = (n, key) => {
+        const k = new Float64Array(n), idx = new Uint32Array(n), out = new Uint32Array(n);
+        for (let i = 0; i < n; i++) k[i] = Math.floor(key(i) * RQ) * RQ + i;
+        k.sort();
+        for (let i = 0; i < n; i++) { out[i] = Math.floor(k[i] / RQ); idx[i] = k[i] - out[i] * RQ; }
+        return [idx, out];
+    };
+    const take = (buf, stride, idx) => {
+        const w = stride / 4, a = new Uint32Array(buf), b = new Uint32Array(idx.length * w);
+        for (let i = 0, o = 0; i < idx.length; i++) for (let k = 0, s = idx[i] * w; k < w; k++) b[o++] = a[s++];
+        return b;
+    };
+    const sh = new Uint16Array(m.splat), lh = new Uint16Array(m.lines);
+    const [di, dotKey] = sort(m.total, i => rk(sh[i * 14 + 7]));
+    for (let v = 0; v < m.segments * 2; v++) lh[v * 16 + 7] = floatToHalf(rk(lh[v * 16 + 9]));      // UV0.y＝這個端點的亂數
+    const [li, segKey] = sort(m.segments, i => Math.min(rk(lh[i * 32 + 9]), rk(lh[i * 32 + 25])));
+    return { splat: take(m.splat, SPLAT_STRIDE, di), lines: take(m.lines, LINE_STRIDE * 2, li), dotKey, segKey };
+}
+export function countUpTo(key, d) {                       // 亂數 ≤ d 的有幾個
+    const q = Math.floor(d * RQ); let a = 0, b = key.length;
+    while (a < b) { const c = (a + b) >> 1; if (key[c] <= q) a = c + 1; else b = c; }
+    return a;
+}
+
 // T21_mesh.bytes（追蹤器用的同一份網格）："DZMS"＋頂點數、三角形數、稜線數；頂點 float×3（z＝−北）、三角形 int×3
 //   → 遮擋網格：z 反過來（z＝北）、三角形順序跟著反
 export function parseOccluder(buf) {
@@ -367,13 +397,14 @@ export function applyStyle(name) {                       // 名稱（'原本'、
 }
 
 // ================================================================ DzTouchPlay：用手玩光點
-//   一指滑過：手指附近的光點被撥開、順著手甩，後面拖出一圈圈波紋　點一下：從那裡炸開一圈大波紋
+//   一指滑過：光點像水一樣跟著手指流、在兩邊轉出漩渦，手指離開後再滑一段、慢慢流回原位（0.74，flow.js）　點一下：從那裡炸開一圈大波紋
 //   兩指轉：手指中間的光點跟著轉成漩渦，放開後慢慢轉回原位　兩指捏合：放大（這裡只回報倍率，放大本身在 onPinch）
-//   兩指時先看哪個動作先明顯（轉超過 10° 或距離變超過 12%），那次手勢就固定是轉或捏
+//   兩指時先看哪個動作先明顯（轉超過 10° 或距離變超過 12%），那次手勢就固定是轉或捏；從認出來的那一刻開始算，不會先跳一段
 //
 //   用法：手指按下／移動／放開時呼叫 down／move／up(id, x, z, sx, sy)，每幀呼叫 update(dt, time)（time 要跟 Table.draw 的同一個）
 //     x、z＝手指指到的模型地面那一點，模型座標、真實公尺（x 東、z 北）；視線沒打到地面就給 null
 //     sx、sy＝螢幕上的位置（y 往下）。原本的門檻（25、20、90 像素）是手機的實體像素，所以請給「CSS 像素 × devicePixelRatio」
+//     mpp＝手指那裡一個 CSS 像素是模型上的幾公尺（手指有多粗：遠看粗、放大看細）
 //     從按鈕／滑桿開始的觸控不要送進來（原本用 OverUI 擋掉）；抬頭／街景時也不要送
 //   螢幕點 → 模型座標，原本 C#（DzTouchPlay.Hit）是這樣換的：
 //     plane＝通過 Content 局部座標 (0, 0.008, 0)（板子上表面，實體公尺）、法線＝Content 的上方 的平面
@@ -381,13 +412,13 @@ export function applyStyle(name) {                       // 名稱（'原本'、
 //     視線跟平面平行或交點在鏡頭後面 → 沒打到；否則 real＝Content.InverseTransformPoint(交點) ÷ 比例(1/2500)
 //     也就是：把視線換到模型座標（乘 objToWorld 的反矩陣），求它跟 y＝0.008 的交點，x、z 各乘 2500（y 固定是 20 公尺）
 export const TouchPlay = (() => {
-    const NR = 8, rips = new Float32Array(NR * 4);
+    const NR = 8, rips = new Float32Array(NR * 4), flow = new Flow(), FING = 15;      // FING＝手指的粗細（CSS 像素，水流推力剩六成的地方）
     let ripNext = 0;
     let touchP = [0, 0, 0], vel = [0, 0, 0], lastP = [0, 0, 0], haveLast = false;
     let strength = 0, lastRipT = 0, moved = 0, tBegin = 0;
     let scene1 = false, lastTapT = -9, lastTapPos = [0, 0];
     let hapMoved = 0, hapStep = null;                    // 滑過多少像素、上次喀的那一格
-    let scene2 = false, mode2 = 0, d0 = 0, a0 = 0, twistAng = 0, twistRad = 120, twistC = [0, 0];
+    let scene2 = false, mode2 = 0, d0 = 0, a0 = 0, twistAng = 0, twistTo = 0, twistRad = 120, twistC = [0, 0], press = 0;
     const touches = new Map();                           // id → 這根手指（順序＝按下的先後，等同 Input.GetTouch(0)、(1)）
     const api = {
         onToast: null,        // (文字)：原本的 ui.ShowToast（「漩渦 12°」）
@@ -396,28 +427,29 @@ export const TouchPlay = (() => {
         onHaptic: null,       // ('touch'｜'tick'｜'tap'｜'double')：震動，時機跟 App 的 DzTouchPlay 一樣
         onScene: null,        // ()：手指碰到模型（不是介面）：原本會把開著的滑桿卡收起來（ui.Close）
         hitTest: null,        // (sx, sy) → [x, z] 或 null：有給的話，漩渦中心用「兩指中間那一點」打到的地面（跟原本一樣）；沒給就用兩指各自那一點的中間
-        down, move, up, update, reset, ghost,
+        down, move, up, update, reset, ghost, flow,
     };
     // 0.73 DEMO：自己動的手指。每幀給一次 { p 手指在哪、k 用力幾成、rip 換一個數就炸開一圈、r 在哪炸開、c a rad 漩渦的中心、角度、半徑 }，null＝沒有；真的手指碰到模型就讓給真的
     let gh = null, ghRip = -1;
     function ghost(g) { gh = g; if (!g) ghRip = -1; }
     const planeY = () => 0.008 / Math.max(tablePrm.meter, 1e-6);
-    function put(id, x, z, sx, sy) {
+    function put(id, x, z, sx, sy, mpp) {
         const t = touches.get(id); if (!t) return null;
         t.sx = sx; t.sy = sy; t.hit = x !== null && x !== undefined && Number.isFinite(x) && Number.isFinite(z);
-        if (t.hit) { t.x = x; t.z = z; }
+        if (t.hit) { t.x = x; t.z = z; if (mpp > 0) t.mpp = mpp; if (t.way.length < 32) t.way.push([x, z]); } else t.way.length = 0;
         return t;
     }
-    function down(id, x, z, sx, sy) { touches.set(id, { id, x: 0, z: 0, hit: false, sx, sy, px: sx, py: sy, began: true, ended: false }); put(id, x, z, sx, sy); }
-    function move(id, x, z, sx, sy) { put(id, x, z, sx, sy); }
-    function up(id, x, z, sx, sy) { const t = sx === undefined ? touches.get(id) : put(id, x, z, sx, sy); if (t) t.ended = true; }
-    function reset() { touches.clear(); haveLast = false; strength = 0; vel = [0, 0, 0]; twistAng = 0; mode2 = 0; scene2 = false; d0 = 0; rips.fill(0); push(0); }
+    function down(id, x, z, sx, sy, mpp) { touches.set(id, { id, x: 0, z: 0, hit: false, sx, sy, px: sx, py: sy, began: true, ended: false, way: [], mpp: 0 }); put(id, x, z, sx, sy, mpp); }
+    function move(id, x, z, sx, sy, mpp) { put(id, x, z, sx, sy, mpp); }
+    function up(id, x, z, sx, sy, mpp) { const t = sx === undefined ? touches.get(id) : put(id, x, z, sx, sy, mpp); if (t) t.ended = true; }
+    function reset() { touches.clear(); haveLast = false; strength = press = 0; flow.clear(); vel = [0, 0, 0]; twistAng = twistTo = 0; mode2 = 0; scene2 = false; d0 = 0; rips.fill(0); push(0); }
 
     const BEGAN = 0, MOVED = 1, ENDED = 2;
     const Ang = (a, b) => Math.atan2(-(b.sy - a.sy), b.sx - a.sx) * R2D;          // 原本螢幕 y 往上，這裡 y 往下 → 反號
     const dist2 = (a, b) => Math.hypot(a.sx - b.sx, a.sy - b.sy);
     const deltaAngle = (a, b) => { let d = (b - a) - Math.floor((b - a) / 360) * 360; if (d > 180) d -= 360; return d; };   // Mathf.DeltaAngle
 
+    const big = () => Plan.A.w / 600;                    // 新四塊比原本那塊大幾倍
     function addRipple(p, s, now) { rips[ripNext * 4] = p[0]; rips[ripNext * 4 + 1] = p[2]; rips[ripNext * 4 + 2] = now; rips[ripNext * 4 + 3] = s; ripNext = (ripNext + 1) % NR; }
 
     function oneFinger(t, dt, now) {
@@ -430,19 +462,19 @@ export const TouchPlay = (() => {
             if (now - lastTapT < 0.45 && Math.hypot(t.sx - lastTapPos[0], t.sy - lastTapPos[1]) < 90) { lastTapT = -9; api.onHaptic?.('double'); api.onDoubleTap?.(t.sx, t.sy, t.hit ? t.x : null, t.hit ? t.z : null); }
             else { lastTapT = now; lastTapPos = [t.sx, t.sy]; api.onHaptic?.('tap'); }
         }
-        if (!t.hit) return;
-        const p = [t.x, planeY(), t.z];
-        if (!haveLast) { lastP = p; haveLast = true; }
-        const v = [(p[0] - lastP[0]) / dt, (p[1] - lastP[1]) / dt, (p[2] - lastP[2]) / dt]; lastP = p;
-        vel = [vel[0] + (v[0] - vel[0]) * 0.35, vel[1] + (v[1] - vel[1]) * 0.35, vel[2] + (v[2] - vel[2]) * 0.35];
-        const vm = Math.hypot(vel[0], vel[1], vel[2]);
-        if (vm > 150) vel = [vel[0] / vm * 150, vel[1] / vm * 150, vel[2] / vm * 150];   // Vector3.ClampMagnitude
-        touchP = p;
-        strength = moveTowards(strength, 1, dt / 0.15);
-        // 滑動時沿路留下波紋
-        if (moved > 20 && now - lastRipT > 0.09 && Math.hypot(vel[0], vel[1], vel[2]) > 20) { addRipple(p, 0.55, now); lastRipT = now; }
+        if (!t.hit) { haveLast = false; return; }
+        const p = [t.x, planeY(), t.z], way = t.way.splice(0); if (!way.length) way.push([t.x, t.z]);      // 手指這一格走過的路（一格可能來好幾個點）
+        if (!haveLast) { lastP = [way[0][0], 0, way[0][1]]; haveLast = true; vel = [0, 0, 0]; press = 0; }
+        press = moveTowards(press, 1, dt / 0.08);
+        const d = dt / way.length, q = 1 - Math.exp(-d / 0.045), s = clamp(FING * (t.mpp || 2 * big()), 0, 0.09 * Plan.A.w);
+        for (const [x, z] of way) {
+            vel = [vel[0] + ((x - lastP[0]) / d - vel[0]) * q, 0, vel[2] + ((z - lastP[2]) / d - vel[2]) * q];
+            flow.brush(lastP[0], lastP[2], x, z, vel[0], vel[2], s, press, d); lastP = [x, 0, z];
+        }
+        // 滑動時沿路留下波紋（隔開一點，每一圈都走完，不會被下一圈蓋掉）
+        if (moved > 20 && now - lastRipT > 0.45 && Math.hypot(vel[0], vel[2]) > 20) { addRipple(p, 10.5, now); lastRipT = now; }
         // 點一下：大波紋
-        if (tap) addRipple(p, 1.4, now);
+        if (tap) addRipple(p, 11.4, now);
     }
 
     function twoFingers(a, b) {
@@ -455,20 +487,20 @@ export const TouchPlay = (() => {
             api.onScene?.(); api.onHaptic?.('touch'); hapStep = null;
         }
         if (!scene2) return;
-        const ds = dist2(a, b) / d0, da = deltaAngle(a0, Ang(a, b));
-        if (mode2 === 0) {
-            if (Math.abs(da) > 10) mode2 = 2;
-            else if (Math.abs(ds - 1) > 0.12) mode2 = 1;
+        let ds = dist2(a, b) / d0, da = deltaAngle(a0, Ang(a, b));
+        if (mode2 === 0) {      // 認出是轉還是捏：從這一刻的角度、距離開始算
+            if (Math.abs(da) > 10) { mode2 = 2; a0 = Ang(a, b); da = 0; }
+            else if (Math.abs(ds - 1) > 0.12) { mode2 = 1; d0 = Math.max(dist2(a, b), 1); ds = 1; api.onPinch?.(1, mid, true); }
         }
-        const hs = mode2 === 1 ? Math.floor(Math.log2(Math.max(ds, 1e-3)) * 4) : mode2 === 2 ? Math.floor(da / 15) : null;   // 縮放每 1/4 倍程、漩渦每 15° 喀一下
+        const hs = mode2 === 1 ? Math.round(Math.log2(Math.max(ds, 1e-3)) * 4) : mode2 === 2 ? Math.round(da / 15) : null;   // 縮放每 1/4 倍程、漩渦每 15° 喀一下
         if (hs !== null) { if (hapStep !== null && hs !== hapStep) api.onHaptic?.('tick'); hapStep = hs; }
         if (mode2 === 1) api.onPinch?.(ds, mid, false);
         else if (mode2 === 2) {
             // 螢幕上逆時針轉 → 模型上也逆時針（從南邊看過去，東在右、北在上）
-            twistAng = da * D2R * 1.3;
+            twistTo = da * D2R * 1.3;
             const c = api.hitTest ? api.hitTest(mid[0], mid[1]) : (a.hit && b.hit ? [(a.x + b.x) * 0.5, (a.z + b.z) * 0.5] : null);
             if (c) twistC = [c[0], c[1]];
-            if (a.hit && b.hit) twistRad = clamp(Math.hypot(a.x - b.x, a.z - b.z) * 0.6, 50, 260);
+            if (a.hit && b.hit) twistRad = clamp(Math.hypot(a.x - b.x, a.z - b.z) * 0.6, 50 * big(), 260 * big());
             api.onToast?.('漩渦 ' + String(roundToInt(da)).replace('-', '−') + '°');
         }
     }
@@ -477,7 +509,8 @@ export const TouchPlay = (() => {
         U._DzTouch = [touchP[0], touchP[1], touchP[2], strength];
         U._DzTouchV = [vel[0], vel[1], vel[2], 0];
         U._DzTwist = [twistC[0], twistC[1], twistAng, twistRad];
-        U._DzRips = rips;
+        U._DzRips = rips; U._DzRipS = big();
+        const L = flow.h * 3.6; U._DzFlowBox = [flow.x0, flow.z0, 1 / flow.side, 1 / flow.side]; U._DzFlowK = [flow.on ? 1 : 0, L * 0.42, L * 0.8, L * 0.09];
         let any = false;
         for (let i = 0; i < NR; i++) if (rips[i * 4 + 3] > 0 && now - rips[i * 4 + 2] < 4.2) any = true;
         U._DzRipOn = any ? 1 : 0;                        // 沒有波紋在跑：著色器就不算那 8 圈
@@ -485,10 +518,11 @@ export const TouchPlay = (() => {
 
     // 每幀一次（DzTouchPlay.Update）。time＝著色器用的同一個時鐘（波紋的起始時間記的是它）
     function update(dt, time) {
-        dt = Math.max(dt, 1e-3);
+        dt = Math.max(dt, 1e-3); flow.area(Plan.A);
         const list = [...touches.values()];
         for (const t of list) t.phase = t.began ? BEGAN : t.ended ? ENDED : MOVED;
         const n = list.length;
+        if (!(n === 0 && gh)) strength = moveTowards(strength, 0, dt / 0.6);              // DEMO 的手指（畫法跟原本一樣）讓給真的手指
         if (n === 1) oneFinger(list[0], dt, time);
         else if (n === 0 && gh) {
             const p = [gh.p[0], planeY(), gh.p[1]]; if (!haveLast) { lastP = p; haveLast = true; }
@@ -496,13 +530,15 @@ export const TouchPlay = (() => {
             if (time - lastRipT > 0.5) { addRipple(p, 0.55 * gh.k, time); lastRipT = time; }                     // 沿路留下小波紋
             if (gh.rip !== ghRip) { ghRip = gh.rip; addRipple([gh.r[0], 0, gh.r[1]], 1.4 * gh.k, time); }        // 每一拍炸開一圈大的
         }
-        else { haveLast = false; strength = moveTowards(strength, 0, dt / 0.6); const k = Math.exp(-dt * 4); vel = [vel[0] * k, vel[1] * k, vel[2] * k]; }
+        else { haveLast = false; press = 0; const k = Math.exp(-dt * 4); vel = [vel[0] * k, vel[1] * k, vel[2] * k]; }
+        flow.step(dt);
         if (n === 2) twoFingers(list[0], list[1]);
         else {
             mode2 = 0; scene2 = false; d0 = 0;
-            twistAng *= Math.exp(-dt * 1.4);             // 放開後慢慢轉回來
-            if (n === 0 && gh) { twistAng = gh.a; twistC = gh.c; twistRad = gh.rad; }
+            twistTo *= Math.exp(-dt * 1.4);              // 放開後慢慢轉回來
         }
+        twistAng += (twistTo - twistAng) * (1 - Math.exp(-dt * 22));
+        if (n === 0 && gh) { twistAng = twistTo = gh.a; twistC = gh.c; twistRad = gh.rad; }
         push(time);
         for (const t of list) {                          // 這一幀看過了：放開的拿掉（同一幀內按下又放開的，下一幀才算放開）
             if (t.phase === ENDED) touches.delete(t.id);
@@ -519,22 +555,43 @@ applyTableParams();   // 先把預設值送進 U（之後改了 tablePrm 要再�
 const LINE_PX = 1.3;      // 連線多粗（像素，短邊 1080 時）
 export class Table {
     // G＝glx.js 模組；U＝sky.js 的全域參數表；T＝貼圖表（T.__black 是 1×1 黑）
-    constructor(gl, G, U, T) {
+    constructor(gl, G, U, T, { once = true } = {}) {
         this.gl = gl; this.G = G; this.U = U; this.T = T;
         this.P = {
-            splat: G.program(gl, SH.SPLAT_VS, SH.SPLAT_FS, '桌上光點'),
-            glow: G.program(gl, SH.GLOW_VS, SH.GLOW_FS, '桌上光點柔焦層'),
-            lines: G.program(gl, SH.LINES_VS, SH.LINES_FS, '桌上線條'), line2: G.program(gl, SH.LINE2_VS, SH.LINE2_FS, '桌上線條（修平）'),
             depth: G.program(gl, SH.DEPTH_VS, SH.DEPTH_FS, '桌上遮擋'),
             blur: G.program(gl, SH.BLIT_VS, SH.BLUR_FS, '柔焦模糊'),
             down: G.program(gl, SH.BLIT_VS, SH.DOWN_FS, '柔焦縮小'),
             comp: G.program(gl, SH.BLIT_VS, SH.COMP_FS, '柔焦疊回'),
             zone: G.program(gl, SH.ZONE_VS, SH.ZONE_FS, '規劃圖'),
         };
+        // 一格只算一次（table-shaders.js 的 DOT_VS 那一段）；很舊、畫不了的顯示卡用原本的畫法（畫面一樣，比較慢）
+        this.once = once && gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] >= 64;
+        if (this.once) try {
+            const S = ['tP', 'tC'];
+            Object.assign(this.P, {
+                sim: G.program(gl, SH.SIM_VS, SH.SIM_FS, '桌上光點（算）', S), simL: G.program(gl, SH.SIML_VS, SH.SIM_FS, '桌上線條（算）', S),
+                dot: G.program(gl, SH.DOT_VS, SH.DOT_FS, '桌上光點'), dotG: G.program(gl, SH.DOT_VS, SH.DOTG_FS, '桌上光點柔焦層'),
+                lineQ: G.program(gl, SH.LINEQ_VS, SH.LINE2_FS, '桌上線條'), lineG: G.program(gl, SH.LINEG_VS, SH.LINES_FS, '桌上線條柔焦層'),
+            });
+        } catch (e) { console.warn('桌上光點改用原本的畫法', e); this.once = false; }
+        if (!this.once) this._oldWay();
         this.quad = gl.createVertexArray();
         // 小圖優先用半精度浮點（Unity：ARGBHalf），不能畫進去就退回 8 位元
         this.half = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
-        this.rt = null; this.splat = null; this.lines = null; this.occ = null; this.ready = false;
+        this.rt = null; this.splat = null; this.lines = null; this.occ = null; this.ready = false; this.cur = null; this.ring = 0;
+        // 手指攪動的水流（TouchPlay.flow）：每格一點，線性取樣
+        const F = TouchPlay.flow; this.flowTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.flowTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, F.N, F.N); F.dirty = true;
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        // 「只算」的時候綁一張 1×1 的小圖：不要讓手機的顯示卡為了它把整張畫面搬進搬出
+        const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1);
+        this.tiny = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this.tiny); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    _oldWay() {
+        const gl = this.gl, G = this.G; this.once = false;
+        Object.assign(this.P, {
+            splat: G.program(gl, SH.SPLAT_VS, SH.SPLAT_FS, '桌上光點'), glow: G.program(gl, SH.GLOW_VS, SH.GLOW_FS, '桌上光點柔焦層'),
+            lines: G.program(gl, SH.LINES_VS, SH.LINES_FS, '桌上線條'), line2: G.program(gl, SH.LINE2_VS, SH.LINE2_FS, '桌上線條（修平）'),
+        });
     }
 
     // 光點＋遮擋，建好所有緩衝。T21＝原本那一塊；M50＝新的四塊 A1 A2 B1 B2（C:/Android/glow_50/tools 產生，格式和座標都一樣）
@@ -544,33 +601,34 @@ export class Table {
         const get = fetchBytes;
         const [pts, mesh] = await Promise.all([get(base + model + '_pts.bytes'), get(base + model + (model === 'T21' ? '_mesh.bytes' : '_occ.bytes'))]);
         onStatus?.('生成光點…');
-        const m = buildTableMeshes(pts), o = parseOccluder(mesh);
-        const buf = data => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
+        const m = buildTableMeshes(pts), o = parseOccluder(mesh), r = orderByRand(m); m.splat = m.lines = null;
+        const buf = (data, use = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, use); return b; };
         const A = (loc, n, type, stride, off, div) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, false, stride, off); gl.vertexAttribDivisor(loc, div); };
+        const VAO = f => { const v = gl.createVertexArray(); gl.bindVertexArray(v); f(); return v; };
+        // 算好的東西放哪（每筆 24 位元組）；兩份輪流用，這一格在寫的時候上一格還在讀
+        const TF = 24, keep = (n, vaos) => [0, 1].map(() => {
+            const b = buf(n * TF, gl.DYNAMIC_COPY), tf = gl.createTransformFeedback();
+            const v = vaos.map(f => VAO(() => { gl.bindBuffer(gl.ARRAY_BUFFER, b); f(); }));
+            gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+            gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, b); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); gl.bindBuffer(gl.TRANSFORM_FEEDBACK_BUFFER, null);
+            return { b, tf, v };
+        });
+        const each = (l, stride, off, div) => { A(l, 4, gl.FLOAT, stride, off, div); A(l + 1, 4, gl.HALF_FLOAT, stride, off + 16, div); };
 
-        // 光點：每顆一筆（28 位元組），四個角由 gl_VertexID 算
-        let vao = gl.createVertexArray(), vb = buf(m.splat);
-        gl.bindVertexArray(vao);
-        A(0, 3, gl.FLOAT, SPLAT_STRIDE, 0, 1);
-        A(2, 2, gl.HALF_FLOAT, SPLAT_STRIDE, 12, 1); A(3, 2, gl.HALF_FLOAT, SPLAT_STRIDE, 16, 1); A(4, 2, gl.HALF_FLOAT, SPLAT_STRIDE, 20, 1); A(5, 2, gl.HALF_FLOAT, SPLAT_STRIDE, 24, 1);
-        this.splat = { vao, vb, n: m.total };
+        // 光點：每顆一筆（28 位元組）。原本的畫法＝一筆畫四個角（gl_VertexID 算角），所以 div＝1
+        const div = this.once ? 0 : 1, vb = buf(r.splat);
+        const vao = VAO(() => { A(0, 3, gl.FLOAT, SPLAT_STRIDE, 0, div); for (let k = 0; k < 4; k++) A(2 + k, 2, gl.HALF_FLOAT, SPLAT_STRIDE, 12 + k * 4, div); });
+        this.splat = { vao, vb, key: r.dotKey, out: this.once ? keep(m.total, [() => each(0, TF, 0, 0)]) : null };
 
-        // 線條：每個端點一筆（32 位元組）
-        vao = gl.createVertexArray(); vb = buf(m.lines);
-        gl.bindVertexArray(vao);
-        A(0, 3, gl.FLOAT, LINE_STRIDE, 0, 0); A(1, 2, gl.HALF_FLOAT, LINE_STRIDE, 12, 0);
-        A(2, 2, gl.HALF_FLOAT, LINE_STRIDE, 16, 0); A(3, 2, gl.HALF_FLOAT, LINE_STRIDE, 20, 0); A(4, 2, gl.HALF_FLOAT, LINE_STRIDE, 24, 0); A(5, 2, gl.HALF_FLOAT, LINE_STRIDE, 28, 0);
-        // 同一份資料，一條線段一筆（64 位元組＝兩個端點）：畫成細長方形
-        const vao2 = gl.createVertexArray(), S2 = LINE_STRIDE * 2; gl.bindVertexArray(vao2);
-        for (const [l, o] of [[0, 0], [6, LINE_STRIDE]]) { A(l, 3, gl.FLOAT, S2, o, 1); for (let k = 0; k < 5; k++) A(l + 1 + k, 2, gl.HALF_FLOAT, S2, o + 12 + k * 4, 1); }
-        this.lines = { vao, vao2, vb, n: m.segments * 2 };
+        // 線條：每個端點一筆（32 位元組）；一條線段兩筆＝64 位元組，畫成細長方形
+        const vbL = buf(r.lines), S2 = LINE_STRIDE * 2;
+        const vaoL = VAO(() => { A(0, 3, gl.FLOAT, LINE_STRIDE, 0, 0); for (let k = 0; k < 5; k++) A(1 + k, 2, gl.HALF_FLOAT, LINE_STRIDE, 12 + k * 4, 0); });
+        const vao2 = this.once ? null : VAO(() => { for (const [l, o] of [[0, 0], [6, LINE_STRIDE]]) { A(l, 3, gl.FLOAT, S2, o, 1); for (let k = 0; k < 5; k++) A(l + 1 + k, 2, gl.HALF_FLOAT, S2, o + 12 + k * 4, 1); } });
+        this.lines = { vao: vaoL, vao2, vb: vbL, key: r.segKey, out: this.once ? keep(m.segments * 2, [() => each(0, TF, 0, 0), () => { each(0, TF * 2, 0, 1); each(2, TF * 2, TF, 1); }]) : null };
 
         // 遮擋（實體模型）
-        vao = gl.createVertexArray(); vb = buf(o.pos);
-        gl.bindVertexArray(vao);
-        A(0, 3, gl.FLOAT, 0, 0, 0);
-        const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, o.idx, gl.STATIC_DRAW);
-        this.occ = { vao, vb, ib, n: o.nt * 3 };
+        const vbO = buf(o.pos), ib = gl.createBuffer(), vaoO = VAO(() => { A(0, 3, gl.FLOAT, 0, 0, 0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, o.idx, gl.STATIC_DRAW); });
+        this.occ = { vao: vaoO, vb: vbO, ib, n: o.nt * 3 };
         gl.bindVertexArray(null);
         this.model = model; this.occData = o; this.zoneMesh = null; this.zoneAnchors = this.zoneHull = null;   // 規劃圖第一次打開時才算每棟的分區
 
@@ -657,9 +715,53 @@ export class Table {
         gl.bindFramebuffer(gl.FRAMEBUFFER, keep);
     }
 
-    // 遮擋（只寫深度）＋光點＋線條，畫進目前綁定的畫面緩衝。clear：0＝不清、1＝只清深度、2＝顏色和深度都清
-    _scene(prSplat, ex, lineOn, lineK, clear) {
-        const gl = this.gl, G = this.G, U = this.U, T = this.T, P = this.P;
+    // 一格開始時先叫一次（要在開始畫背景之前）：每顆光點、每條線的兩端各算一次，存在顯示卡裡。draw() 拿來畫；忘了叫也沒關係，draw() 會自己補
+    sim(cam, objToWorld, time) {
+        if (!this.ready) return;
+        const gl = this.gl, G = this.G, U = this.U, T = this.T, P = this.P, W = cam.uScreen[0], H = cam.uScreen[1];
+        // ---- DzGlow.Pre：一個像素在 1 公尺外有多寬（公尺）
+        const m11 = Math.max(Math.abs(cam.uP11), 1e-4), pxAng = 2 / (m11 * Math.max(H, 1)), V = cam.uVP;
+        U._DzCrispPxK = 0.6 * pxAng;                     // 實心點至少 1.2 像素寬
+        U._DzGlowPxK = 0.75 * 4 * pxAng;                 // 柔焦層的點至少 1.5 個（1/4 貼圖的）像素
+        // 深度 z＝uZw.x × w ＋ uZw.y（從相機矩陣的第三、四列算）
+        const a = (V[2] * V[3] + V[6] * V[7] + V[10] * V[11]) / (V[3] * V[3] + V[7] * V[7] + V[11] * V[11]);
+        const F = TouchPlay.flow;
+        if (F.dirty) { F.dirty = false; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.flowTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, F.N, F.N, gl.RGBA, gl.FLOAT, F.data); }
+        const ex = { _DzFlowTex: this.flowTex, _DzFlowCam: [cam.uCamPos[0] / U._DzMeter, cam.uCamPos[1] / U._DzMeter, cam.uCamPos[2] / U._DzMeter, 0.008 / U._DzMeter], uVP: V, uCamPos: cam.uCamPos, uCamR: cam.uCamR, uCamU: cam.uCamU, uObjToWorld: objToWorld, uTime: time, _DzLineK: 1, uScreen: [W, H], _DzLineW: LINE_PX * Math.max(Math.min(W, H) / 1080, 0.7) / 2, uZw: [a, V[14] - a * V[15]] };
+        if (this.model !== 'T21') {                      // 新四塊大一倍，要站遠看：離超過 0.55 m 就少畫一些點（每顆自己的亂數決定，走近又全部回來），不然整片擠成白的
+            const c = cam.uCamPos, d = Math.hypot(c[0] - 0.25, c[1], c[2] - 0.1); ex._DzDensity = U._DzDensity * clamp(0.55 / d, 0.35, 1);
+        }
+        const lineOn = (U._DzLine ?? 0) > 0.001;         // 線條亮度 0 的時候畫了也是加 0，就不畫
+        const dens = ex._DzDensity ?? U._DzDensity, nd = countUpTo(this.splat.key, dens), ns = lineOn ? countUpTo(this.lines.key, dens) : 0;
+        this.cur = { cam, ex, nd, ns, m11 };
+        if (!this.once) return;
+        this.ring ^= 1;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.tiny); gl.viewport(0, 0, 1, 1); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+        gl.enable(gl.RASTERIZER_DISCARD);
+        for (const [pr, o, n] of [[P.sim, this.splat, nd], [P.simL, this.lines, ns * 2]]) {
+            if (!n) continue;
+            G.use(gl, pr, U, T, ex); gl.bindVertexArray(o.vao); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, o.out[this.ring].tf);
+            gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, n); gl.endTransformFeedback();
+        }
+        gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); gl.disable(gl.RASTERIZER_DISCARD); gl.bindVertexArray(null);
+        if (!this.tried && nd) {                         // 第一次：看看這台的顯示卡是不是真的有寫進去（沒有就換回原本的畫法）
+            this.tried = true; const q = new Float32Array(6 * 16); gl.bindBuffer(gl.ARRAY_BUFFER, this.splat.out[this.ring].b); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, q); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+            let good = 0; for (let i = 0; i < 16; i++) if (Number.isFinite(q[i * 6]) && q[i * 6 + 3] !== 0) good++;
+            if (gl.getError() || good < Math.min(nd, 16)) { console.warn('桌上光點改用原本的畫法（這台算不出來）'); this._oldWay(); this._oldVao(); }
+        }
+    }
+    _oldVao() {      // 換回原本的畫法：同一份資料改成一筆畫四個角
+        const gl = this.gl, A = (l, n, type, stride, off) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, type, false, stride, off); gl.vertexAttribDivisor(l, 1); }, S2 = LINE_STRIDE * 2;
+        gl.bindVertexArray(this.splat.vao); for (const l of [0, 2, 3, 4, 5]) gl.vertexAttribDivisor(l, 1);
+        this.lines.vao2 = gl.createVertexArray(); gl.bindVertexArray(this.lines.vao2); gl.bindBuffer(gl.ARRAY_BUFFER, this.lines.vb);
+        for (const [l, o] of [[0, 0], [6, LINE_STRIDE]]) { A(l, 3, gl.FLOAT, S2, o); for (let k = 0; k < 5; k++) A(l + 1 + k, 2, gl.HALF_FLOAT, S2, o + 12 + k * 4); }
+        gl.bindVertexArray(null); this._freeOut();
+    }
+    _freeOut() { const gl = this.gl; for (const o of [this.splat, this.lines]) { for (const q of o?.out || []) { gl.deleteBuffer(q.b); gl.deleteTransformFeedback(q.tf); q.v.forEach(v => gl.deleteVertexArray(v)); } if (o) o.out = null; } }
+
+    // 遮擋（只寫深度）＋光點＋線條，畫進目前綁定的畫面緩衝（高 h 像素）。soft＝柔焦層。clear：0＝不清、1＝只清深度、2＝顏色和深度都清
+    _scene(soft, h, clear) {
+        const gl = this.gl, G = this.G, U = this.U, T = this.T, P = this.P, { ex, nd, ns, m11 } = this.cur;
         gl.disable(gl.CULL_FACE);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true);
         if (clear) { gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(clear === 2 ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT : gl.DEPTH_BUFFER_BIT); }
@@ -670,12 +772,21 @@ export class Table {
         gl.colorMask(true, true, true, true);
         // DzSplat／DzSplatGlow／DzLines：Blend One One、ZWrite Off、ZTest LEqual、Cull Off
         gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-        G.use(gl, prSplat, U, T, ex);
-        gl.bindVertexArray(this.splat.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.splat.n);
-        if (lineOn) {
-            if (lineK < 1) { G.use(gl, P.lines, U, T, { ...ex, _DzLineK: lineK }); gl.bindVertexArray(this.lines.vao); gl.drawArrays(gl.LINES, 0, this.lines.n); }
-            // 修平的線比原本粗一點，亮度照粗細減 → 整體跟原本一樣亮
-            else { G.use(gl, P.line2, U, T, { ...ex, _DzLineK: lineK * 0.45 / ex._DzLineW }); gl.bindVertexArray(this.lines.vao2); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.lines.n / 2); }
+        const lineK = soft ? 0.12 : 0.45 / ex._DzLineW;  // 柔焦層的線條亮度打折（1/4 小圖，一條線等於 4 倍粗）；畫面上修平的線比一個像素粗，亮度照粗細減 → 整體跟原本一樣亮
+        if (this.once) {
+            const D = this.splat.out[this.ring], L = this.lines.out[this.ring];
+            if (nd) { G.use(gl, soft ? P.dotG : P.dot, U, T, { ...ex, _DzMinK: soft ? U._DzGlowPxK : U._DzCrispPxK, uPtK: m11 * h / 2 }); gl.bindVertexArray(D.v[0]); gl.drawArrays(gl.POINTS, 0, nd); }
+            if (ns) {
+                G.use(gl, soft ? P.lineG : P.lineQ, U, T, { ...ex, _DzLineK: lineK }); gl.bindVertexArray(L.v[soft ? 0 : 1]);
+                if (soft) gl.drawArrays(gl.LINES, 0, ns * 2); else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ns);
+            }
+            return;
+        }
+        G.use(gl, soft ? P.glow : P.splat, U, T, ex);
+        gl.bindVertexArray(this.splat.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nd);
+        if (ns) {
+            G.use(gl, soft ? P.lines : P.line2, U, T, { ...ex, _DzLineK: lineK }); gl.bindVertexArray(soft ? this.lines.vao : this.lines.vao2);
+            if (soft) gl.drawArrays(gl.LINES, 0, ns * 2); else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ns);
         }
     }
     // Graphics.Blit：整張 src 用某一道處理畫到 dst
@@ -710,20 +821,12 @@ export class Table {
         const W = cam.uScreen[0], H = cam.uScreen[1];
         if (!this.rt || this.rt.w !== W || this.rt.h !== H) this.resize(W, H);
 
-        // ---- DzGlow.Pre：一個像素在 1 公尺外有多寬（公尺）
-        const m11 = Math.max(Math.abs(cam.uP11), 1e-4);
-        const pxAng = 2 / (m11 * Math.max(H, 1));
-        U._DzCrispPxK = 0.6 * pxAng;                     // 實心點至少 1.2 像素寬
-        U._DzGlowPxK = 0.75 * 4 * pxAng;                 // 柔焦層的點至少 1.5 個（1/4 貼圖的）像素
-        const ex = { uVP: cam.uVP, uCamPos: cam.uCamPos, uCamR: cam.uCamR, uCamU: cam.uCamU, uObjToWorld: objToWorld, uTime: time, _DzLineK: 1, uScreen: [W, H], _DzLineW: LINE_PX * Math.max(Math.min(W, H) / 1080, 0.7) / 2 };
-        if (this.model !== 'T21') {                      // 新四塊大一倍，要站遠看：離超過 0.55 m 就少畫一些點（每顆自己的亂數決定，走近又全部回來），不然整片擠成白的
-            const c = cam.uCamPos, d = Math.hypot(c[0] - 0.25, c[1], c[2] - 0.1); ex._DzDensity = U._DzDensity * clamp(0.55 / d, 0.35, 1);
-        }
-        const lineOn = (U._DzLine ?? 0) > 0.001;         // 線條亮度 0 的時候畫了也是加 0，就不畫
+        if (!this.cur || this.cur.cam !== cam) { this.sim(cam, objToWorld, time); gl.bindFramebuffer(gl.FRAMEBUFFER, mainFb); }
+        const ex = this.cur.ex;
 
         // ---- 主畫面：遮擋 → 光點 → 線條（Unity 是場景裡的三個物件）
         gl.viewport(0, 0, W, H);
-        this._scene(P.splat, ex, lineOn, 1, opt.keepDepth ? 0 : 1);
+        this._scene(false, H, opt.keepDepth ? 0 : 1);
         // ---- 0.56 規劃圖（DzZone：Transparent、ZWrite Off、ZTest LEqual、Cull Off、Offset −1 −1、一般的透明混色）
         if ((U._DzDiagram ?? 0) > 0.001 && this.ensureZone()) {
             gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
@@ -744,7 +847,7 @@ export class Table {
             const { A, B, C, D } = this.rt;
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); gl.viewport(0, 0, A.w, A.h);
-            this._scene(P.glow, ex, lineOn, 0.12, 2);    // 柔焦層的線條亮度打折（1/4 小圖，一條線等於 4 倍粗）
+            this._scene(true, A.h, 2);
             gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.BLEND);
 
             this._blur(A, B, rx * 0.6, ry * 0.6, 1);         // 第一層（1/4）：窄
@@ -762,6 +865,7 @@ export class Table {
     free() {
         const gl = this.gl;
         this._free();
+        this._freeOut(); this.cur = null;
         for (const m of [this.splat, this.lines, this.occ]) if (m) { gl.deleteVertexArray(m.vao); if (m.vao2) gl.deleteVertexArray(m.vao2); gl.deleteBuffer(m.vb); if (m.ib) gl.deleteBuffer(m.ib); }
         this.splat = this.lines = this.occ = null; this.ready = false;
     }

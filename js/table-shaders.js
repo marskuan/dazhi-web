@@ -17,7 +17,7 @@ float ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.
 // ---------------------------------------------------------------- DzSplatCore.cginc（頂點程式；DZ_GLOW＝柔焦層、DZ_LINE＝線條）
 //   物件空間單位＝實體公尺；x 東、y 上、z 北。真實 1 m＝_DzMeter（1/2500）實體 m
 //   aUV1＝(段 0–3, phase)　aUV2＝流向 (E, N)　aUV3＝(種類 0/1/2, 亮度)　aUV4＝(往上飄 vz, 到最近亮樓的距離 m)
-//   線條另外有 aUV0＝(長度淡出, 0)；光點的 UV0（方片角 0/1）由 gl_VertexID 算
+//   線條另外有 aUV0＝(長度淡出, 密度用的亂數)；光點的 UV0（方片角 0/1）由 gl_VertexID 算
 const CORE = `
 uniform float _DzDensity, _DzSize, _DzSizeVar, _DzBright, _DzWaveStr, _DzWavePeriod, _DzFlow;
 uniform float _DzCityLight, _DzTimeOverride, _DzPxK, _DzBR, _DzWL, _DzMeter;
@@ -37,7 +37,9 @@ uniform float _DzMotAmp, _DzMotT, _DzSwimScale, _DzBreathPeriod;      // MotT＝
 // 手指互動（TouchPlay 每格送進來；座標都是真實公尺，x 東、y 上、z 北）
 uniform vec4 _DzTouch, _DzTouchV, _DzTwist;
 uniform vec4 _DzRips[8];
-uniform float _DzRipOn;
+uniform float _DzRipOn, _DzRipS;     // RipS＝手指的波紋放大幾倍（新四塊比較大）
+// 0.74 手指攪動的水流（flow.js 每格算好的小圖）：這裡的光點往東、往北被帶離原位幾公尺、多亮
+uniform sampler2D _DzFlowTex; uniform vec4 _DzFlowBox, _DzFlowK, _DzFlowCam;      // Box＝(西南角 x、z, 1÷邊長 ×2)；K＝(有沒有在動, 往上飄幾公尺, 亂流多大, 亂流幾公尺)；Cam＝(鏡頭在哪, 手指碰的平面多高)
 // 最小點徑（每公尺距離幾公尺；Table.draw 依相機算好送進來）
 uniform float _DzCrispPxK, _DzGlowPxK;
 // 線條層：亮度滑桿；_DzLineK＝材質屬性（畫面上＝1；柔焦層 0.12）
@@ -71,8 +73,12 @@ layout(location = 3) in vec2 aUV2;
 layout(location = 4) in vec2 aUV3;
 layout(location = 5) in vec2 aUV4;
 #endif
+#ifdef DZ_SIM
+out vec4 tP; flat out uvec2 tC;      // 只算、不畫：存起來給後面兩道用（DOT_VS、LINEQ_VS）
+#else
 out vec2 vC;
 out vec3 vCol;
+#endif
 
 vec3 SwimField(vec3 q, float t)
 {
@@ -104,21 +110,27 @@ void main()
 {
     float tt = (_DzTimeOverride >= 0.0) ? _DzTimeOverride : uTime;
 #ifdef DZ_LINE
-    vec2 uv0 = aUV0;
-    vec2 c = vec2(0.0, 0.0);                              // 線條：端點不展開成方片
+    vec2 uv0 = aUV0, c = vec2(0.0);                       // 線條：端點不展開成方片
+    float vis = step(uv0.y, _DzDensity);                  // 密度滑桿：這個端點自己的亂數（載入時抽好）
 #else
-    vec2 uv0 = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1));
-    vec2 c = uv0 * 2.0 - 1.0;
+#ifdef DZ_SIM
+    vec2 c = vec2(0.0);
+#else
+    vec2 c = vec2(float(gl_VertexID & 1), float((gl_VertexID >> 1) & 1)) * 2.0 - 1.0;
+#endif
+    const float vis = 1.0;                                // 光點照自己的亂數排好了，密度滑桿只送前面那幾成進來：送進來的都要畫
 #endif
     float ph = aUV1.y;
     float rs = fract(sin(ph * 12.9898 + 1.7) * 43758.5453);
-    float rk = fract(sin(ph * 78.233 + 3.1) * 24634.6345);
-    float vis = step(rk, _DzDensity);
-    // 這顆點不畫（密度滑桿篩掉、或這一段的燈關了）→ 丟到畫面外，後面都不用算
 #ifndef DZ_LINE
-    if (vis < 0.5 || (_DzCityLight - aUV1.x * 0.25) <= 0.0)
+    if ((_DzCityLight - aUV1.x * 0.25) <= 0.0)            // 這一段的燈關了 → 丟到畫面外，後面都不用算
     {
-        gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vC = vec2(0.0, 0.0); vCol = vec3(0.0, 0.0, 0.0);
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+#ifdef DZ_SIM
+        tP = vec4(2.0, 2.0, 0.0, 1.0); tC = uvec2(0u);
+#else
+        vC = vec2(0.0, 0.0); vCol = vec3(0.0, 0.0, 0.0);
+#endif
         return;
     }
 #endif
@@ -209,6 +221,20 @@ void main()
         vec2 aw = dq / max(dd, 0.001);
         touchD = (vec3(aw.x, 0.7, aw.y) * 14.0 + _DzTouchV.xyz * 0.12) * tf;
     }
+    if (_DzFlowK.x > 0.5)
+    {
+        // 看起來在手指底下的都要跟著動：飄在半空的光絲，換算成從鏡頭看過去它蓋住的那塊地
+        vec3 fp = pr + disp, fd = fp - _DzFlowCam.xyz;
+        vec2 fg = fp.xz + fd.xz * clamp((fp.y - _DzFlowCam.w) / max(-fd.y, 0.15 * length(fd)), -1.0, 1.0);
+        vec4 F = textureLod(_DzFlowTex, (fg - _DzFlowBox.xy) * _DzFlowBox.zw, 0.0);
+        if (F.z > 0.002 || abs(F.x) + abs(F.y) > 0.05)
+        {
+            float me = 0.8 + 0.4 * rs;                    // 每顆跟上的程度差一點 → 散成流沙，不是整張布被拉動；差太多絲會糊掉
+            touchD += vec3(F.x * me, F.z * _DzFlowK.y * (0.35 + rs), F.y * me);
+            vec3 sf = SwimField(pr / _DzFlowK.z, tt * 1.1); touchD += vec3(sf.x, abs(sf.y), sf.z) * (F.z * _DzFlowK.w);
+            bm *= 1.0 - 0.36 * F.z;       // 光點被推到一起會疊亮，收回來：要看的是流動，不是閃一下
+        }
+    }
     if (abs(_DzTwist.z) > 0.00005)
     {
         vec2 tq = pr.xz - _DzTwist.xy;
@@ -227,9 +253,10 @@ void main()
             {
                 vec2 rq = pr.xz - RP.xy;
                 float rd = length(rq);
-                float rz = (rd - age * 140.0) / 18.0;            // 不能用 pow：底數會是負的
-                float ring = exp(-rz * rz) * exp(-age * 1.1) * RP.w;
-                touchD += vec3(rq.x / max(rd, 1.0) * 6.0, 10.0, rq.y / max(rd, 1.0) * 6.0) * ring;
+                float fg = step(5.0, RP.w), S = mix(1.0, _DzRipS, fg);       // 手指的（強度多加 10 當記號）：跟著模型大小、浮出來不是突然跳出來；DEMO 的照原本
+                float rz = (rd - age * 140.0 * S) / (18.0 * S);  // 不能用 pow：底數會是負的
+                float ring = exp(-rz * rz) * exp(-age * 1.1) * (RP.w - 10.0 * fg) * mix(1.0, 0.6 * min(age / 0.14, 1.0), fg);
+                touchD += vec3(rq.x / max(rd, 1.0) * 6.0, 10.0, rq.y / max(rd, 1.0) * 6.0) * (ring * S);
                 ringSum += ring;
             }
         }
@@ -262,6 +289,7 @@ void main()
     float scl = length(uObjToWorld[0].xyz);
     float dist = length(uCamPos - pw);
     float hs0 = max(msz * 0.5 * K * scl, dist * _DzPxK * msz);
+#ifndef DZ_SIM
 #ifdef DZ_GLOW
     float hmin = dist * _DzGlowPxK;
 #else
@@ -274,6 +302,7 @@ void main()
 #endif
     // 原本：pv = V·pw; pv.xy += c * hs * vis; pos = P·pv
     pw += (uCamR * c.x + uCamU * c.y) * (hs * vis);
+#endif
     gl_Position = uVP * vec4(pw, 1.0);
 
     float fade = sin(3.14159 * s);
@@ -294,8 +323,17 @@ void main()
         float lvl = aUV3.y / max(_DzPlanTyp, 0.1) * max(_DzBright, 0.0);     // 1＝現在一般的一盞
         planK = mix(1.0, min(1.0, cap / max(lvl, 1e-4)), _DzPlan);
     }
-    vCol = lc * planK * silkB * fade * k * aUV3.y * _DzBR * max(_DzBright, 0.0) * (0.6 + 1.3 * crest) / (0.6 + 0.4 * m0) * max(bm, 0.0) * vis * areaK;
+    vec3 col = lc * planK * silkB * fade * k * aUV3.y * _DzBR * max(_DzBright, 0.0) * (0.6 + 1.3 * crest) / (0.6 + 0.4 * m0) * max(bm, 0.0) * vis;
+#ifdef DZ_SIM
+#ifdef DZ_LINE
+    col *= uv0.x * 2.5;                                   // 越長的線越淡
+#endif
+    tP = vec4(gl_Position.xy, dist, gl_Position.w);
+    tC = uvec2(packHalf2x16(col.rg), packHalf2x16(vec2(col.b, hs0 / max(dist, 1e-6) * 1024.0)));
+#else
+    vCol = col * areaK;
     vC = c;
+#endif
 }
 #ifdef DZ_LINE2
 void main()
@@ -351,6 +389,72 @@ uniform float _DzLineW;
 void main()
 {
     o = vec4(vCol * clamp(_DzLineW + 0.5 - abs(vC.x), 0.0, 1.0), 1.0);
+}`;
+
+// ---------------------------------------------------------------- 0.74 一格只算一次
+//   每顆光點的位置、大小、顏色要算一大串（六種動態、絲霧、手指、波紋、規劃的光色…）。以前畫面、柔焦兩道，每顆各算四個角＝同一顆算 8 次；修平的線也是 8 次
+//   現在每顆光點、每條線的兩端先各算一次存起來（transform feedback），兩道都直接拿去畫；光點一顆就是一個「點」，不用四個角。畫出來的樣子一樣
+//   存的 24 位元組：tP＝(畫面位置 x、y，離鏡頭幾公尺，深度 w)、tC＝四個半精度 (顏色 r、g、b，半徑÷距離×1024)；深度 z 用 w 換算（uZw）
+export const SIM_VS = HEAD + '#define DZ_SIM 1\n' + CORE;
+export const SIML_VS = HEAD + '#define DZ_SIM 1\n#define DZ_LINE 1\n' + CORE;
+export const SIM_FS = `#version 300 es
+precision mediump float;
+out vec4 o;
+void main() { o = vec4(0.0); }`;
+const LITE = `
+uniform vec2 uZw;
+`;
+export const DOT_VS = HEAD + LITE + `
+layout(location = 0) in vec4 tP; layout(location = 1) in vec4 tC;
+uniform float _DzMinK, uPtK;         // 最小點徑（每公尺距離幾公尺）、1 公尺外的 1 公尺在這張圖上有多少像素
+out vec3 vCol;
+void main()
+{
+    float r0 = tC.w / 1024.0, r = max(r0, _DzMinK);
+    gl_Position = vec4(tP.xy, uZw.x * tP.w + uZw.y, tP.w);
+    gl_PointSize = 2.0 * r * tP.z / tP.w * uPtK;
+    vCol = tC.rgb * (r0 * r0 / (r * r));                  // 被放大的點：總亮度不變
+}`;
+export const DOT_FS = HEAD + `
+in vec3 vCol;
+out vec4 o;
+void main()
+{
+    vec2 c = gl_PointCoord * 2.0 - 1.0;                   // 實心圓點，跟 SPLAT_FS 一樣
+    o = vec4(vCol * sat((1.0 - dot(c, c)) * 3.0), 1.0);
+}`;
+export const DOTG_FS = HEAD + `
+in vec3 vCol;
+out vec4 o;
+void main()
+{
+    vec2 c = gl_PointCoord * 2.0 - 1.0;                   // 柔焦層，跟 GLOW_FS 一樣
+    o = vec4(vCol * exp(-dot(c, c) * 3.0), 1.0);
+}`;
+// 柔焦層的線（gl.LINES）、畫面上的線（細長方形、邊緣修平）
+export const LINEG_VS = HEAD + LITE + `
+layout(location = 0) in vec4 tP; layout(location = 1) in vec4 tC;
+uniform float _DzLine, _DzLineK;
+out vec2 vC; out vec3 vCol;
+void main()
+{
+    gl_Position = vec4(tP.xy, uZw.x * tP.w + uZw.y, tP.w);
+    vC = vec2(0.0); vCol = tC.rgb * (max(_DzLine, 0.0) * _DzLineK);
+}`;
+export const LINEQ_VS = HEAD + LITE + `
+layout(location = 0) in vec4 aP; layout(location = 1) in vec4 aC; layout(location = 2) in vec4 bP; layout(location = 3) in vec4 bC;
+uniform vec2 uScreen; uniform float _DzLine, _DzLineK, _DzLineW;      // LineW＝線的半寬（像素）
+out vec2 vC; out vec3 vCol;
+void main()
+{
+    bool e = (gl_VertexID & 2) != 0;
+    vec4 P = e ? bP : aP, Q = e ? aP : bP;                                           // 這一端、另一端
+    vC = vec2(0.0); vCol = vec3(0.0);
+    if (min(P.w, Q.w) < 1e-3) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }    // 有一端在鏡頭後面：不畫
+    vec2 d = (Q.xy / Q.w - P.xy / P.w) * uScreen * (e ? -0.5 : 0.5); d /= max(length(d), 1e-4);
+    float s = (float(gl_VertexID & 1) * 2.0 - 1.0) * (_DzLineW + 0.55);              // LINE2_FS 在半寬＋0.5 以外是 0，不用多畫
+    gl_Position = vec4(P.xy + vec2(-d.y, d.x) * s * 2.0 / uScreen * P.w, uZw.x * P.w + uZw.y, P.w);
+    vC = vec2(s, 0.0); vCol = (e ? bC.rgb : aC.rgb) * (max(_DzLine, 0.0) * _DzLineK);
 }`;
 
 // DzDepthOnly.shader：實體模型的遮擋網格，只寫深度（畫的時候 colorMask 全關）

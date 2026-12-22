@@ -6,7 +6,7 @@ export function makeGL(canvas) {
     return gl;
 }
 
-export function program(gl, vsSrc, fsSrc, name = '') {
+export function program(gl, vsSrc, fsSrc, name = '', keep = null) {      // keep＝頂點程式算好要存起來的東西（transform feedback）
     const mk = (type, src) => {
         const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
         if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
@@ -19,6 +19,7 @@ export function program(gl, vsSrc, fsSrc, name = '') {
     };
     const p = gl.createProgram();
     gl.attachShader(p, mk(gl.VERTEX_SHADER, vsSrc)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fsSrc));
+    if (keep) gl.transformFeedbackVaryings(p, keep, gl.INTERLEAVED_ATTRIBS);
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('著色器連結失敗 [' + name + ']\n' + gl.getProgramInfoLog(p));
     const uni = [];

@@ -1188,6 +1188,24 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     for (const n of ['pointerup', 'pointercancel']) addEventListener(n, () => { held = Math.max(0, held - 1); lastTouch = now(); }, true);
     addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !e.buttons) held = 0; }, true);   // 滑鼠在視窗外面放開的話收不到 pointerup
     addEventListener('resize', () => letGo?.());                              // 拖到一半轉手機：放開，不然數值會跳掉
+    {   // 剛快速滑過（撥光點、滑桿、轉頭）就按按鈕：手機瀏覽器會把那一下拿去停住「甩動」，按鈕收不到 click
+        //   → 手指真的按在同一顆上又放開，過 60 毫秒還沒有 click 的，自己補上；之後才到的那個不算
+        const pend = new Map(), done = new Map(); let q = null;
+        addEventListener('pointerdown', e => { const b = e.pointerType === 'touch' && e.target.closest?.('button, #dz-dial'); if (b) q = { b, id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; }, true);
+        addEventListener('pointermove', e => { if (q && q.id === e.pointerId && Math.hypot(e.clientX - q.x, e.clientY - q.y) > 12) q = null; }, true);
+        addEventListener('pointercancel', e => { if (q && q.id === e.pointerId) q = null; }, true);
+        addEventListener('pointerup', e => {
+            if (!q || q.id !== e.pointerId) return;
+            const { b, t } = q; q = null; if (e.timeStamp - t > 450) return;      // 按住不放的不算點
+            clearTimeout(pend.get(b)); pend.set(b, setTimeout(() => { pend.delete(b); done.set(b, now()); b.click(); }, 60));
+        }, true);
+        addEventListener('click', e => {
+            const b = e.isTrusted && e.target.closest?.('button, #dz-dial'); if (!b) return;
+            if (pend.has(b)) { clearTimeout(pend.get(b)); pend.delete(b); }
+            else if (now() - (done.get(b) ?? -9) < 0.4) { e.stopImmediatePropagation(); e.preventDefault(); }
+            done.delete(b);
+        }, true);
+    }
     addEventListener('keydown', e => { lastTouch = now(); if (e.key !== 'Escape') return; if (tut.on) tut.close(); else if (open || wide) close(); });
     addEventListener('pagehide', () => save());
     {   // env(safe-area-inset-*) 的像素值（抽屜、小人、規劃圖的說明框用 JS 算位置，要知道這些數）
