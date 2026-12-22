@@ -354,7 +354,7 @@ function mapPose() {
     }
     const c = st.tcam; if (st.mode !== 'table' || !c) return null;
     const d = add(c.uCamF, c.uCamU);                                         // 跟 App 一樣：前方＋上方（往下看的時候也有方向）
-    return { x: c.uCamPos[0] * 2500, z: c.uCamPos[2] * 2500, head: Math.atan2(d[0], d[2]) / D2R, run: st.going ? 0 : null, gait: GAIT_WAIT };
+    return { x: c.uCamPos[0] * 2500, z: c.uCamPos[2] * 2500, head: Math.atan2(d[0], d[2]) / D2R, run: st.going ? 0 : null, gait: GAIT_WAIT, still: !!ar };      // still＝對著實體模型看：追蹤會有一點抖，方向的小變化不算轉頭
 }
 // 規劃圖的標籤：四個點的位置（模型座標）投影到畫面（CSS 像素），看不到是 null；.box＝模型的範圍
 function zoneScreen() {
