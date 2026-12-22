@@ -518,12 +518,12 @@ export class Table {
         this.rt = null; this.splat = null; this.lines = null; this.occ = null; this.ready = false;
     }
 
-    // 抓 base+'T21_pts.bytes'、base+'T21_mesh.bytes'，建好所有緩衝
-    async load(base = 'data/', onStatus) {
+    // 光點＋遮擋，建好所有緩衝。T21＝原本那一塊；M50＝新的四塊 A1 A2 B1 B2（C:/Android/glow_50/tools 產生，格式和座標都一樣）
+    async load(base = 'data/', onStatus, model = 'T21') {
         const gl = this.gl;
         onStatus?.('載入桌上模型的光點…');
         const get = fetchBytes;
-        const [pts, mesh] = await Promise.all([get(base + 'T21_pts.bytes'), get(base + 'T21_mesh.bytes')]);
+        const [pts, mesh] = await Promise.all([get(base + model + '_pts.bytes'), get(base + model + (model === 'T21' ? '_mesh.bytes' : '_occ.bytes'))]);
         onStatus?.('生成光點…');
         const m = buildTableMeshes(pts), o = parseOccluder(mesh);
         const buf = data => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };

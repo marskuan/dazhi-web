@@ -35,7 +35,9 @@ let link = null, table = null, ar = null;
 // 畫面有三種：start＝開始畫面、table＝桌上模型的光點（開相機對著實體模型，或沒有模型時用手轉著看）、street＝走進街景
 st.mode = 'start'; st.streetReady = false; st.tcam = null;
 const orb = { az: 0, el: 45, zoom: 1 };                      // 沒開相機時的觀看角度（跟 Unity 出圖用的一樣：從南邊斜 45° 看；距離看 seatNow）
-const BOARD = [0.12, 0.008, 0.10], I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+// 桌上是哪個模型（網址加 ?m=50＝新的四塊 50×50 公分；沒加＝原本的 T21）。座標同一套：原點在 T21 的西南角，所以新的往南多 15 公分
+const MODEL = Q.get('m') === '50' ? 'M50' : 'T21', BOX = MODEL === 'M50' ? { x0: 0, x1: 0.5, z0: -0.15, z1: 0.35 } : { x0: 0, x1: 0.24, z0: 0, z1: 0.2 };
+const BOARD = [(BOX.x0 + BOX.x1) / 2, 0.008, (BOX.z0 + BOX.z1) / 2], I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 if (Q.has('utc')) test.utcMs = Date.parse(Q.get('utc'));
 if (Q.has('snap') || Q.has('t')) test.snap = true;
 
@@ -125,7 +127,7 @@ async function startTable(useCam) {
         if (useCam && !Q.has('rec')) { pend = new AR(gl, T); await pend.askOrientation(); pend.openCam().catch(() => { }); }   // iPhone：方向感測器要在按按鈕的當下問
         else if (useCam) pend = new AR(gl, T);
         st.arPending = pend;
-        await table.load('data/', status);
+        await table.load('data/', status, MODEL);
         loadTicker(false);
         if (Q.has('style')) applyStyle(+Q.get('style'));
         for (const [k, v] of Q) if (k.startsWith('tp.')) tablePrm[k.slice(3)] = +v;
@@ -141,7 +143,7 @@ async function startTable(useCam) {
         if (Q.has('hfov')) pend.hfov = +Q.get('hfov');
         if (Q.has('sensor')) pend.sensor = Q.get('sensor');
         pend.onStatus = () => { };
-        pend.start({ rec: Q.get('rec') }).then(() => {
+        pend.start({ rec: Q.get('rec'), model: Q.get('m') === '50' ? 'M50' : 'T21' }).then(() => {
             ar = pend; TM.mark('辨識可以用', pend.dl);
             if (!Q.has('shot')) toast('在模型上點兩下可以走進街景', 5000);
         }, e => {
@@ -213,7 +215,7 @@ async function restoreGPU() {
         Plan.dropGPU(); SkyGlow.texDirty = true;
         table = new Table(gl, G, U, T);
         for (const a of new Set([ar, st.arPending])) a?.initGPU();
-        if (st.tableOn) await table.load('data/');
+        if (st.tableOn) await table.load('data/', undefined, MODEL);
         if (old()) return;
         while (st.busy) { await new Promise(r => setTimeout(r, 100)); if (old()) return; }      // 正在走路／進街景：等那一份做完再重建
         if (streetP) await streetP.catch(() => { });
@@ -267,13 +269,17 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         }
         TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
         freePlace(st.place); st.place = np; st.walkT = 1;
-        ui.toastOff(); st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(BOARD[0] * 2500 - np.stand[0], BOARD[2] * 2500 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
+        ui.toastOff(); st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(300 - np.stand[0], 250 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         setMode('street');
     } catch (e) { console.error(e); toast(fail + '，檢查網路後再試一次', 4000); }
     finally { st.busy = false; }
 }
 // 在桌上模型點兩下（DzSkyMode.RequestStreet）：o、d＝光點座標（實體公尺）裡的視線
-const requestStreet = (o, d) => travel(() => link.enter(o, d), { miss: '點在模型上再試一次' });
+//   街景目前只有 T21 那一塊（600×500 公尺）有資料：點到新四塊的其他地方就說明，不硬進
+function requestStreet(o, d) {
+    if (MODEL !== 'T21') { const t = (0.008 - o[1]) / d[1], x = (o[0] + d[0] * t) * 2500, z = (o[2] + d[2] * t) * 2500; if (!(t > 0 && x > 0 && x < 600 && z > 0 && z < 500)) { toast('這一區的街景還沒做，點大直街那一塊試試', 3500); return; } }
+    return travel(() => link.enter(o, d), { miss: '點在模型上再試一次' });
+}
 // 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z)
 const requestStreetAt = (x, z) => travel(() => link.enterAt(x, z), { miss: '放在模型範圍裡再試一次' });
 // 小地圖上「你在這裡」（DzControlUI.ArPose／DzSkyMode.MapPose）：真實公尺＋朝向（北＝0°、順時針）
@@ -315,7 +321,7 @@ function planStars(cur) {
 function pegDrop(r) {
     if (r.map) { requestStreetAt(r.x, r.z); return; }
     if (st.mode === 'street') { walkTo(r.px, r.py); return; }
-    const h = tableHit(r.px, r.py), onB = h && h[0] > 0 && h[0] < 600 && h[1] > 0 && h[1] < 500;
+    const h = tableHit(r.px, r.py), onB = h && h[0] > BOX.x0 * 2500 && h[0] < BOX.x1 * 2500 && h[1] > BOX.z0 * 2500 && h[1] < BOX.z1 * 2500;
     if (!onB) { toast('對準模型再放下小人'); return; }
     const ry = tableRay(r.px, r.py); if (ry) requestStreet(ry.o, ry.d);
 }
@@ -506,13 +512,13 @@ function camAt(d, elDeg, azDeg, up) {                                   // up＝
 }
 // 模型擺在哪：上面那排按鈕和下面那一排的正中間，上下一樣寬（不是整個畫面的正中間，那樣橫拿時下緣會被按鈕列蓋掉 23%）
 //   只在畫面大小變了才重算（用一開始的 45°、放大 1 倍算），所以轉和放大時中心點不會動
-const EDGE = [[0, 0.008, 0.2], [0.24, 0.008, 0.2], [0, 0.004, 0], [0.24, 0.004, 0]];   // 板子的後緣、前緣（公尺）
+const EDGE = [[BOX.x0, 0.008, BOX.z1], [BOX.x1, 0.008, BOX.z1], [BOX.x0, 0.004, BOX.z0], [BOX.x1, 0.004, BOX.z0]];   // 板子的後緣、前緣（公尺）
 let seat = null;
 function seatNow() {
     const w = canvas.width, h = canvas.height;
     if (seat && seat.w === w && seat.h === h) return seat;
     const u = uiUnit() / Math.max(canvas.clientHeight, 1), top = 158 * u, low = 1 - 306 * u, room = Math.max(low - top - 84 * u, 0.4);   // 佔畫面高的幾成：上面一排的下緣、下面一排的上緣、中間各留 42u
-    let d = Math.max(0.36, 0.17 / (Math.tan(FOV * D2R / 2) * (w / h))), a = 0, b = 1;   // 直拿時畫面窄：退後到整塊板子的寬度看得到
+    let d = Math.max(0.36, 0.17 / (Math.tan(FOV * D2R / 2) * (w / h))) * (BOX.x1 - BOX.x0) / 0.24, a = 0, b = 1;   // 直拿時畫面窄：退後到整塊板子的寬度看得到
     for (let i = 0; i < 6; i++) {
         const m = camAt(d, 45, 0, 0).uVP, y = EDGE.map(p => 0.5 - 0.5 * (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / (m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]));
         a = Math.min(...y); b = Math.max(...y); if (b - a <= room * 1.002) break;
