@@ -12,8 +12,8 @@ export class StreetLink {
         this.w.onerror = e => { for (const p of this.wait.values()) p.rej(new Error('街景執行緒出錯：' + (e.message || ''))); this.wait.clear(); };
     }
     // 載入失敗要重來時：關掉這條執行緒，還在等的都算失敗
-    stop() { this.w.terminate(); for (const p of this.wait.values()) p.rej(new Error('已停止')); this.wait.clear(); }
-    call(op, args = {}) { return new Promise((res, rej) => { const id = ++this.seq; this.wait.set(id, { res, rej }); this.w.postMessage({ id, op, ...args }); }); }
+    stop() { this.off = true; this.w.terminate(); for (const p of this.wait.values()) p.rej(new Error('已停止')); this.wait.clear(); }
+    call(op, args = {}) { return new Promise((res, rej) => { if (this.off) { rej(new Error('已停止')); return; } const id = ++this.seq; this.wait.set(id, { res, rej }); this.w.postMessage({ id, op, ...args }); }); }
     load(status, win) { if (status) this.onStatus = status; return this.call('load', { base: new URL('../data/', import.meta.url).href, win }); }   // win＝新四塊的哪一個視窗
     world() { return this.call('world'); }
     go(x, z) { return this.call('go', { x, z }); }

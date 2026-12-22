@@ -768,7 +768,7 @@ async function toggleSensor() {
 
 window.__save = name => new Promise(r => canvas.toBlob(async b => { await fetch('/__save?name=' + name, { method: 'POST', body: b }); r(name); }, 'image/png'));
 window.__go = async (x, z, az, alt) => {   // 測試用：直接站到模型座標 (x, z)
-    const np = await makePlace(await link.build(await goTo(x, z)));
+    const p = await goTo(x, z), np = await makePlace(await link.build(p));      // 先換好視窗才問 link
     freePlace(st.place); st.place = np; st.walkT = 1; if (az !== undefined) cam.az = az; if (alt !== undefined) cam.alt = alt; return np.info;
 };
 window.__st = st; window.__cam = cam; window.__prm = prm;
