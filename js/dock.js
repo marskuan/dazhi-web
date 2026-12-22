@@ -183,8 +183,7 @@ body[data-mode=street][data-from=table] #dz-exit { display: flex; }
 #dz-zl .z { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 #dz-zl .ln { position: absolute; left: -.5px; width: 1px; bottom: 0; transform-origin: 50% 100%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
 #dz-zl .dt { position: absolute; left: calc(-5 * var(--u)); top: calc(-5 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); border-radius: 50%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
-#dz-zl .pl { position: absolute; left: 0; top: 0; border-radius: calc(${R} * var(--u)); padding: calc(${M - 12} * var(--u)) calc(${M - 2} * var(--u)) calc(${M - 10} * var(--u)); text-align: left; white-space: nowrap; }
-#dz-zl.s .pl { padding: calc(14 * var(--u)) calc(${M - 2} * var(--u)) calc(15 * var(--u)); }
+#dz-zl .pl { position: absolute; left: 0; top: 0; border-radius: calc(${R} * var(--u)); padding: calc(var(--pp, ${M - 12}) * var(--u)) calc(${M - 2} * var(--u)) calc((var(--pp, ${M - 12}) + 2) * var(--u)); text-align: left; white-space: nowrap; }
 #dz-zl .pl b { display: block; font-weight: 700; font-size: var(--t2); line-height: var(--l2); }
 #dz-zl .pl span { display: block; font-size: var(--t1); line-height: var(--l1); color: ${C.d}; }
 /* 0.59／0.60 小地圖＋0.61 小人 */
@@ -237,7 +236,10 @@ export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole =
             const hA = Math.max(0, ...A.map(z => wh[z][j])), hB = Math.max(0, ...B.map(z => wh[z][j]));
             const e0 = Math.max(safe[j] + hA, Math.min(mb[j] - g, safe[j + 2] - (hB ? hB + g : 0))), e1 = Math.max(A.length ? e0 + g : safe[j], Math.min(mb[j + 2] + g, safe[j + 2] - hB));   // 模型太近、跑出畫面時停在範圍邊上
             const oa = f & 1 ? [A[1], A[0]] : A, ob = f & 2 ? [B[1], B[0]] : B; let ra, rb;
-            if (!far) { ra = line(oa, 0, e0); rb = line(ob, 1, e1); }
+            if (!far) {
+                ra = line(oa, 0, e0); rb = line(ob, 1, e1);
+                if (i && ra.length === 2 && rb.length === 2) for (const k of [0, 1]) { const p = ra[k][1], q = rb[k][1], t = (p[1] + q[1]) / 2; p[3] += t - p[1]; p[1] = t; q[3] += t - q[1]; q[1] = t; }   // 橫拿：左右兩欄同一列取平均，才會一樣高
+            }
             else {   // A＝外面那一排（先排）；B＝靠近模型那一排，往左右讓開，中間留給外面那兩條線
                 const near = far === 1 ? clamp(mb[j] - g, safe[j] + hA + g + hB, safe[j + 2]) : clamp(mb[j + 2] + g, safe[j], safe[j + 2] - hA - g - hB), y0 = far === 1 ? near - hB : near, y1 = y0 + hB;
                 ra = line(oa, far === 1 ? 0 : 1, far === 1 ? near - hB - g : near + hB + g); c += aside(ra);
@@ -764,7 +766,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const pl = el('div', 'dz-panel pl', r, `<b>${t}</b><span>${ZL_SUB[z][0]}</span><span>${ZL_SUB[z][1]}</span>`);
         return { r, pl, ln, d: null };
     });
-    let zlKey = -1;
+    let zlKey = -1, zlPad = M - 12;
     function tickPlan(dt) {
         if (skyHide && Plan.Diagram) { Plan.Diagram = false; refresh(); }           // 規劃圖只在模型上看
         const mv = modeVisible() && !skyHide;
@@ -778,8 +780,10 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const u = U(), pt = innerHeight > innerWidth, W = innerWidth, m = M * u, low = open ? open.card : mapA > 0.5 ? mapEl : null;
         const up = !topHid, tops = [up && modeA > 0.5 && modeEl, up && chip.classList.contains('on') && chip].filter(Boolean), mb = (sp.box || [W / 2, innerHeight / 2, W / 2, innerHeight / 2]).slice();
         const safe = [saL + m, saTop + m + (pt ? Math.max(1, tops.length) : 1) * (HT + M) * u, W - saR - m, innerHeight - saB - (2 * M + DH + (60 - 2 * M - DH) * sm(dockHT)) * u];
-        const tiny = !pt && safe[3] - saTop - m < (2 * 199 + M) * u; zlEl.classList.toggle('s', tiny);   // 橫拿又很矮（手機瀏覽器有網址列）：兩個框疊不下，就把框裡和框間都縮成小的那一種，四個才都看得到
         if (!pt && safe[3] - safe[1] < 2 * zls[2].pl.offsetHeight + m) { safe[1] = saTop + m; safe[0] += (HT + M) * u; }        // 橫拿又太矮：從「?」那一排開始排，左邊讓開「?」
+        const room = (safe[3] - saTop - m) / u, tiny = !pt && room < 2 * 199 + M, pp = tiny ? clamp(((room - G) / 2 - 140) / 2, 10, M - 12) : M - 12;   // 橫拿又很矮（手機瀏覽器有網址列）：同一欄兩個框只空 G，框裡的上下留白照剩下的高度縮，四個才都看得到
+        if (pp !== zlPad) { zlPad = pp; zlEl.style.setProperty('--pp', pp.toFixed(1)); }
+        if (tiny) safe[3] = safe[1] + 2 * zls[2].pl.offsetHeight + G * u;
         const hole = pt && mapA > 0.5 ? [W / 2 - (42 + M) * u, W / 2 + (42 + M) * u, safe[1] + (124 + M) * u] : null;           // 直拿：小人站在上面中間，框可以站他兩邊
         if (pt) { if (low) safe[3] -= low.offsetHeight + m; }                                                                  // 直拿：滑桿或小地圖在下面
         else for (const e of [low, ...tops]) if (e) { const h = e.offsetWidth / 2; mb[0] = Math.min(mb[0], W / 2 - h - (e === mapEl && pegX < -1 ? (M + 84) * u : 0)); mb[2] = Math.max(mb[2], W / 2 + h); }   // 橫拿：框排在標題、狀態、滑桿、小地圖（和站在地圖旁邊的小人）的兩邊
