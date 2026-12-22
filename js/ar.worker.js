@@ -1,8 +1,8 @@
 // 辨識的背景執行緒：C++ 引擎（WebAssembly）＋ AI 關鍵點模型（onnxruntime-web）
-//   流程照手機 App（DiyMtApp）：還沒認到模型時，先讓 AI 在這張畫面找 9 個關鍵點，再連同關鍵點交給引擎；
+//   流程照手機 App（DiyMtApp）：還沒認到模型時，先讓 AI 在這張畫面找關鍵點，再連同關鍵點交給引擎；
 //   已經追蹤到就只跑引擎（快）。App 裡 AI 和引擎是同時跑的，這裡只有一條執行緒，所以是先後做
 import createDzm from '../vendor/dzm/dzm.mjs';
-import { Engine, DZM, NET } from './dzm-engine.js';
+import { Engine, DZM, NET, MODELS } from './dzm-engine.js';
 import * as ort from '../vendor/ort/ort.wasm.min.mjs';
 
 let eng = null, sess = null, camKey = '', lastState = DZM.NO_POSE, netDoneT = -1e9, useNet = true, t0 = -1;
@@ -10,17 +10,18 @@ import { fetchBytes as getBytes, NETLOG } from './net.js';
 import { joinNet16 } from './net16.js';
 const fetchBytes = async u => new Uint8Array(await getBytes(u));
 
-async function init(base) {
+async function init(base, model) {
+    const md = MODELS[model] || MODELS.T21;
     const say = s => postMessage({ type: 'status', text: s });
     say('載入辨識引擎…');
     const M = await createDzm();
     // AI 模型（半精度權重，約 5.5 MB）跟辨識資料一起開始下載
     fetch(new URL('../vendor/ort/ort-wasm-simd-threaded.wasm', import.meta.url)).then(r => r.arrayBuffer()).catch(() => { });   // AI 的執行程式（3.8 MB）也先開始下載
-    const netP = Promise.all([getBytes(base + 'kpnet.g'), getBytes(base + 'kpnet.w16')]).then(([g, w]) => joinNet16(g, w));
+    const netP = Promise.all([getBytes(base + md.net + '.g'), getBytes(base + md.net + '.w16')]).then(([g, w]) => joinNet16(g, w));
     netP.catch(() => { });
-    const [track, region, height] = await Promise.all(['T21_track.bytes', 'T21_region.bytes', 'T21_height.bytes'].map(f => fetchBytes(base + f)));
+    const [track, region, height] = await Promise.all(['track', 'region', 'height'].map(f => fetchBytes(base + md.files + '_' + f + '.bytes')));
     eng = new Engine(M, track, region, height);
-    eng.applyAppParams(true);
+    eng.applyAppParams(true, md.params);
     say('載入 AI 模型…');
     try {
         ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
@@ -54,7 +55,7 @@ async function frame(m) {
 onmessage = async e => {
     const m = e.data;
     try {
-        if (m.type === 'init') await init(m.base);
+        if (m.type === 'init') await init(m.base, m.model);
         else if (m.type === 'frame') await frame(m);
         else if (m.type === 'reset') { eng?.reset(); lastState = DZM.NO_POSE; }
         else if (m.type === 'param') eng?.setParam(m.name, m.value);

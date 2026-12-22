@@ -46,7 +46,7 @@ export class AR {
     }
 
     // 開始：rec＝測試用的錄影資料夾網址（手機錄的那種：frames.u8、gyro.csv、meta.csv、intrinsics.txt）；沒給就開相機
-    async start({ rec = null, base = 'data/ar/', mesh = null } = {}) {
+    async start({ rec = null, base = 'data/ar/', mesh = null, model = 'T21' } = {}) {
         this.worker = new Worker(new URL('./ar.worker.js', import.meta.url), { type: 'module' });
         const ready = new Promise((res, rej) => {
             this.worker.onmessage = e => {
@@ -58,7 +58,7 @@ export class AR {
             };
             this.worker.onerror = e => rej(new Error(e.message || '辨識執行緒啟動失敗'));
         });
-        this.worker.postMessage({ type: 'init', base: new URL(base, location.href).href });
+        this.worker.postMessage({ type: 'init', base: new URL(base, location.href).href, model });
         if (mesh) this._edges(mesh);
         if (rec) await this._openRec(rec); else await this.openCam();
         await ready;
