@@ -265,7 +265,7 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         }
         TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
         freePlace(st.place); st.place = np; st.walkT = 1;
-        st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(BOARD[0] * 2500 - np.stand[0], BOARD[2] * 2500 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
+        ui.toastOff(); st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(BOARD[0] * 2500 - np.stand[0], BOARD[2] * 2500 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         setMode('street');
     } catch (e) { console.error(e); toast(fail + '，檢查網路後再試一次', 4000); }
     finally { st.busy = false; }
@@ -467,7 +467,7 @@ function frameAt(now) {
             const lampOld = ws < 0.5;
             appendStreet(st.old, sub(ve, oe), kOld, enterMix, fxT, v3, lampOld, true);
             if (kNew > 0.002) appendStreet(pl, sub(ve, ne), kNew, enterMix, fxT, v3, !lampOld, false);
-            if (st.walkT >= 1) { freePlace(st.old); st.old = null; }
+            if (st.walkT >= 1) { freePlace(st.old); st.old = null; ui.toastOff(); }
         } else appendStreet(pl, [0, 0, 0], 1, enterMix, fxT, [0, 0, 0, 0], true, true);
     }
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
