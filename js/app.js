@@ -33,7 +33,7 @@ const st = {
     fixedCopies: Q.has('copies') ? +Q.get('copies') : 0, fixedTime: Q.has('t') ? +Q.get('t') : -1,
 };
 let link = null, table = null, ar = null;
-// 畫面有三種：start＝開始畫面、table＝桌上模型的光點（開相機對著實體模型，或沒有模型時用手轉著看）、street＝走進街景
+// 畫面有三種：start＝載入中、table＝桌上模型的光點（用手轉著看；按右上角的相機可以對著實體模型看）、street＝走進街景
 st.mode = 'start'; st.streetReady = false; st.tcam = null;
 const orb = { az: 0, el: 45, zoom: 1 };                      // 沒開相機時的觀看角度（跟 Unity 出圖用的一樣：從南邊斜 45° 看；距離看 seatNow）
 // 桌上是哪個模型（網址加 ?m=50＝新的四塊 50×50 公分；沒加＝原本的 T21）。座標同一套：原點在 T21 的西南角，所以新的往南多 15 公分
@@ -125,22 +125,14 @@ async function init() {
     status('');
     $('load').classList.add('off');
     if (Q.has('x') || Q.has('street')) await startStreetOnly();
-    else if (Q.has('rec')) await startTable(true);
-    else if (Q.get('cam') === '0') await startTable(false);
-    else $('start').classList.add('on');
+    else { await startTable(); if (Q.has('rec')) toggleCam(); }                      // 12-22 使用者：一開始不用問有沒有相機，直接進去
 }
 
-// ---- 桌上模型（相機 AR，或沒有模型時用手轉著看）
-// 順序：桌上光點（約 2 MB）先下載、先顯示 → 辨識（AI＋辨識資料，約 16 MB）在背景載，好了自動切到相機 → 再預先載街景
-//   一個一個來，光點才不會跟大檔搶網路；相機在按按鈕的當下就先開（不佔網路）
-async function startTable(useCam) {
-    $('start').classList.remove('on'); $('load').classList.remove('off');
+// ---- 桌上模型：一打開就進來，用手轉著看。順序：光點（約 2 MB）先下載、先顯示 → 再預先載街景（一個一個來，光點才不會跟大檔搶網路）
+async function startTable() {
+    $('load').onclick = null; $('load').classList.remove('off');
     TM.start(); loadTicker(true); st.tableOn = true;
     try {
-        let pend = null;
-        if (useCam && !Q.has('rec')) { pend = new AR(gl, T); await pend.askOrientation(); pend.openCam().catch(() => { }); }   // iPhone：方向感測器要在按按鈕的當下問
-        else if (useCam) pend = new AR(gl, T);
-        st.arPending = pend;
         await table.load('data/', status, MODEL);
         loadTicker(false);
         if (Q.has('style')) applyStyle(+Q.get('style'));
@@ -148,28 +140,34 @@ async function startTable(useCam) {
         setMode('table');
         $('load').classList.add('off');
         TM.mark('看到桌上光點');
-        if (!pend) {
-            if (!Q.has('shot')) toast('拖曳旁邊可以轉；在模型上點兩下可以走進街景', 5000);
-            prefetchStreet();
-            return;
-        }
-        if (!Q.has('shot')) toast('好了會自動切到相機', 4000);
+        if (!Q.has('shot') && !Q.has('rec')) toast('拖曳旁邊可以轉；在模型上點兩下可以走進街景', 5000);
+        if (!Q.has('rec')) prefetchStreet();
+    } catch (e) {                                                  // 下載失敗：留在載入中的畫面，點一下再試
+        console.error(e); loadTicker(false); status('下載不完整，檢查網路後點這裡再試一次'); $('load').onclick = () => startTable();
+    }
+}
+// ---- 右上角的相機：對著實體模型看（AR），再按一次關掉。辨識（AI＋辨識資料，約 16 MB）按了才下載，好了自動切到相機
+async function toggleCam() {
+    if (ar || st.arPending) { const a = st.arPending || ar; ar = st.arPending = null; a.stop(); ui.setCam(false); H.double(); ui.setStatus(''); return; }
+    const pend = st.arPending = new AR(gl, T), off = () => st.arPending !== pend; ui.setCam(true); H.heavy();
+    try {
+        if (!Q.has('rec')) { await pend.askOrientation(); pend.openCam().catch(() => { }); }      // iPhone：方向感測器要在按按鈕的當下問；相機也當下就先開
+        if (off()) { pend.stop(); return; }
+        toast('辨識資料下載中，好了會自動切到相機', 4000); TM.start();
         if (Q.has('hfov')) pend.hfov = +Q.get('hfov');
         if (Q.has('sensor')) pend.sensor = Q.get('sensor');
         pend.onStatus = () => { };
-        pend.start({ rec: Q.get('rec'), model: Q.get('m') === '50' ? 'M50' : 'T21' }).then(() => {
-            ar = pend; TM.mark('辨識可以用', pend.dl);
-            if (!Q.has('shot')) toast('在模型上點兩下可以走進街景', 5000);
-        }, e => {
-            console.error(e); pend.stop(); TM.mark('辨識失敗');
-            const why = { NotAllowedError: '（沒有開相機的權限）', SecurityError: '（沒有開相機的權限）', NotFoundError: '（找不到相機）', OverconstrainedError: '（找不到相機）', NotReadableError: '（相機正被別的程式使用）' }[e.name] || '';
-            const cam = why || e instanceof DOMException || /相機/.test(e.message);   // 相機的錯誤是 DOMException；下載和辨識執行緒的錯誤都包成 Error
-            toast(cam ? '相機開不起來，改成用手轉著看' + why : '辨識資料載不下來，先用手轉著看', 5000);   // 細節在 console，畫面上只講原因和接下來會怎樣
-        }).finally(() => { st.arPending = null; prefetchStreet(); });
-    } catch (e) {                                                  // 下載失敗：回到開始畫面，可以再按一次
-        console.error(e); st.arPending?.stop(); st.arPending = null; loadTicker(false); status(''); $('load').classList.add('off'); $('start').classList.add('on');
-        toast('啟動失敗，檢查網路後再按一次', 6000);
-    }
+        await pend.start({ rec: Q.get('rec'), model: MODEL });
+        if (off()) { pend.stop(); return; }
+        st.arPending = null; ar = pend; TM.mark('辨識可以用', pend.dl);
+        if (!Q.has('shot')) toast('在模型上點兩下可以走進街景', 5000);
+    } catch (e) {
+        pend.stop(); if (off()) return;                            // 下載到一半自己關掉的：不用說什麼
+        st.arPending = null; ui.setCam(false); console.error(e); TM.mark('辨識失敗');
+        const why = { NotAllowedError: '（沒有開相機的權限）', SecurityError: '（沒有開相機的權限）', NotFoundError: '（找不到相機）', OverconstrainedError: '（找不到相機）', NotReadableError: '（相機正被別的程式使用）' }[e.name] || '';
+        const cam = why || e instanceof DOMException || /相機/.test(e.message);   // 相機的錯誤是 DOMException；下載和辨識執行緒的錯誤都包成 Error
+        toast(cam ? '相機開不起來，先用手轉著看' + why : '辨識資料載不下來，先用手轉著看', 5000);   // 細節在 console，畫面上只講原因和接下來會怎樣
+    } finally { prefetchStreet(); }
 }
 function prefetchStreet() { loadStreet().catch(e => { console.error(e); }); }
 // 各種資料都只載一次；失敗就清掉，下次要用的時候再載（不然網路斷過一次就再也進不去）
@@ -267,7 +265,7 @@ async function restoreGPU() {
 // 測試用：直接站到整區座標 (x, z)，需要的話先換視窗
 async function goTo(x, z) { const w = winAt(x, z); if (w !== win) commitWin(await openWin(w)); return link.go(x - win.ox, z - win.oz); }
 async function startStreetOnly() {
-    $('start').classList.remove('on'); $('load').classList.remove('off'); oriStart();
+    $('load').classList.remove('off'); oriStart();
     try {
         status('載入街景資料…'); st.mode = 'street';
         TM.start();
@@ -717,7 +715,9 @@ function modelHit(o, d) {
 function frameTable(tNow, dt) {
     const dm = ui.demo, A = Plan.A, g = dm && dm.touch, at = (x, z) => [A.x0 + A.w * x, A.z0 + A.h * z];
     TouchPlay.ghost(g ? { p: at(g.x, g.z), k: dm.k, rip: g.rip, r: at(g.rx, g.rz), c: at(g.tx, g.tz), a: 2.2 * g.twist * g.tw * dm.k, rad: 0.3 * Math.min(A.w, A.h) } : null);        // 0.73 DEMO：自己動的手指
-    applyParams(); applyTableParams(); Modes.update(dt); TouchPlay.update(dt, tNow);
+    tablePrm.show = dm ? smooth(0, 1, dm.k) : 0; tablePrm.calm = smooth(0, 1, Plan.M) * (1 - tablePrm.show); tablePrm.cam = ar ? 1 : 0;      // DEMO 用自己的燈光；我的設計：飄出去的光絲收回原地
+    Modes.update(dt); if (st.fixedTime >= 0) Modes.t = st.fixedTime * tablePrm.motSpeed;
+    applyParams(); applyTableParams(); TouchPlay.update(dt, tNow);
     U._DzBright = prm.bright * (1 - Plan.DFade);                // 0.55 規劃圖：光點淡掉，只看分區
     if (st.fixedTime < 0) ColorWave.Push(tNow, prm.temp, prm.hue, prm.sat);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h);
@@ -799,7 +799,7 @@ function bindUI() {
     ui = makeUI({
         store: !Q.has('shot') && !Q.has('nosave'),
         onExit: () => { demoWant = ''; demoBack = null; setMode('table'); },
-        onDemo: demoGo,
+        onDemo: demoGo, onCam: toggleCam,
         mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
         onForward: walkForward,
         // 從刻度尺那一排開始滑：wait＝先不轉頭；go＝是在轉頭（補上剛剛滑過的那一段）；fold＝是在收介面
@@ -811,8 +811,7 @@ function bindUI() {
     ui.load(over);
     if (Q.has('shot')) document.body.classList.add('shot');
 
-    $('camBtn').addEventListener('click', () => startTable(true));
-    $('noCamBtn').addEventListener('click', () => startTable(false));
+    tablePrm.model = MODEL;
 
     // 手指／滑鼠。街景：拖曳看四周、兩指放大、點兩下往那裡走。
     //   桌上模型：碰到模型的手指交給 TouchPlay（撥光點、波紋、兩指轉成漩渦）；沒開相機時，從模型外面開始拖＝轉視角，兩指捏合／滾輪＝拉近

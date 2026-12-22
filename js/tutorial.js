@@ -237,7 +237,7 @@ function buildPages() {
     const NewPage = (title, body, len) => { const p = { title, body, len, stage: SNode(null), tick: null }; pages.push(p); return p; };
     // 1 對準模型
     {
-        const p = NewPage('對準模型', '把手機鏡頭對著 T21 實體模型，\n哪個角度都可以。\n上方出現「已對準」之後，\n光點就會貼在模型上。', 4.6);
+        const p = NewPage('對準模型', '按右上角的相機，把手機對著實體模型，\n哪個角度都可以。\n上方出現「已對準」之後，\n光點就會貼在模型上。', 4.6);
         const s = p.stage, gy = -150;
         SetSeg(SLine(s, 3, Al(W, 0.5)), V(-270, gy), V(270, gy));
         const rnd = Rng(3), dots = [];

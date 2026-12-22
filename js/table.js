@@ -300,16 +300,28 @@ export const tablePrm = {
     brightMul: 1.2,           // 亮度倍率
     waveLen: 30,              // 波長公尺
     meter: 1 / 2500,          // 比例（真實 1 公尺＝幾公尺實體）
+    model: 'T21',             // 桌上是哪個模型（線條多寡不同，亮度要分開算）
+    cam: 0,                   // 1＝疊在相機畫面上：背景本來就有光，光點加亮成 2 倍才看得到
+    show: 0,                  // DEMO 接到幾成：DEMO 有自己的一套燈光（原本的顏色和亮度）
+    calm: 0,                  // 我的設計切到幾成：飄出去的光絲收回原地
 };
+// 12-22 使用者：「預設用我剛剛給你的影片」。那支影片的設定（亮度 1.8%、線條 160%、白平衡暖 46、色相 −34°、彩度 185%、大小 1.0）＝現在的預設，滑桿顯示 100%、中性、0°
+//   （滑桿的 100% 還是「現在的大直」：街景、天空、看得到幾顆星不跟著變）
+//   顏色＝三種光和絲霧先套好影片的白平衡、色相、彩度；可以是負的，跟原本一樣最後才夾到 0
+const VIDEO = { home: [-0.2074, 0.6274, 0.9387], shop: [0.4693, 0.4124, 1.2236], tower: [1.0662, 0.8297, 0.8422], silk: [-0.3889, 0.4393, 0.8767] };
+//   亮度：線條只是把光分到線上去，不是多出來的光 → 線條調多少，整體都一樣亮。[沒有線條時的亮度, 線條每 100% 多出幾倍的光]（量的）
+const GAIN = { T21: [0.0503, 1.905], M50: [0.0437, 0.895] };
 
 // 六種動態：切換時舊的淡出、新的淡入（DzSplatParams.Update／SnapMode）。每幀呼叫 Modes.update(dt)
 export const Modes = {
     names: ['呼吸', '游動', '漩渦', '上升', '波紋', '閃爍'],
     w: new Float32Array(6), init: false,
+    t: 0,                     // 動態走到第幾秒：每一格加「過了幾秒 × 速度」，調速度的時候光點不會整個跳一下
     set(index) { tablePrm.motionMode = clamp(Math.round(index) || 0, 0, 5); if (!Modes.init) Modes.snap(); Modes.push(); },
     snap() { for (let i = 0; i < 6; i++) Modes.w[i] = i === tablePrm.motionMode ? 1 : 0; Modes.init = true; Modes.push(); },   // 立刻切到目前的模式（不過渡）
     update(dt) {
         if (!Modes.init) Modes.snap();
+        Modes.t += dt * Math.max(tablePrm.motSpeed, 0);
         const st = dt / Math.max(tablePrm.switchSec, 0.01);
         for (let i = 0; i < 6; i++) Modes.w[i] = moveTowards(Modes.w[i], i === tablePrm.motionMode ? 1 : 0, st);
         Modes.push();
@@ -324,13 +336,15 @@ export function applyTableParams() {
     U._DzSize = p.size; U._DzSizeVar = p.sizeVar;
     U._DzWaveStr = p.waveStr; U._DzWavePeriod = p.wavePeriod; U._DzFlow = p.flow;
     U._DzCityLight = p.cityLight; U._DzTimeOverride = p.timeOverride;
-    U._DzPxK = p.pxK; U._DzBR = p.brightMul; U._DzWL = p.waveLen; U._DzMeter = p.meter;
+    const look = p.style === 1 ? 1 - p.show : 0, g = GAIN[p.model] || GAIN.T21, C = (a, b) => [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * look);
+    U._DzColHome = [...C(p.colHome, VIDEO.home), 1]; U._DzColShop = [...C(p.colShop, VIDEO.shop), 1]; U._DzColTower = [...C(p.colTower, VIDEO.tower), 1];      // 只有桌上模型用（街景用的是真實燈色）
+    U._DzPxK = p.pxK; U._DzBR = p.brightMul * (1 + (g[0] * (1 + p.cam) / (1 + g[1] * p.line) - 1) * look); U._DzWL = p.waveLen; U._DzMeter = p.meter;
     U._DzGlow = p.glow; U._DzGlowSize = p.glowSize; U._DzStreak = p.streak; U._DzLine = p.line;
     U._DzGlowMix = [p.glowMix[0], p.glowMix[1], 0, 0];
     p.motionMode = clamp(Math.round(p.motionMode) || 0, 0, 5);
     if (!Modes.init) Modes.snap(); else Modes.push();
-    U._DzMotAmp = p.motAmp; U._DzMotSpeed = p.motSpeed; U._DzSwimScale = p.swimScale; U._DzBreathPeriod = p.breathPeriod;
-    U._DzSilk = p.silk; U._DzSilkLen = p.silkLen; U._DzSilkCol = [p.silkCol[0], p.silkCol[1], p.silkCol[2], 1];
+    U._DzMotAmp = p.motAmp; U._DzMotT = p.timeOverride >= 0 ? p.timeOverride * p.motSpeed : Modes.t; U._DzSwimScale = p.swimScale; U._DzBreathPeriod = p.breathPeriod;
+    U._DzSilk = p.silk * (1 - p.calm); U._DzSilkLen = p.silkLen; U._DzSilkCol = [...C(p.silkCol, VIDEO.silk), 1];
 }
 
 // 風格（DzSplatParams.套用風格）：整組外觀一次換掉（只改表現：顏色、粒子粗細、柔光、動態；不加也不減物件）
@@ -338,11 +352,11 @@ export function applyTableParams() {
 export const STYLES = [
     { name: '原本', set: {
         colHome: [1.0, 0.70, 0.42], colShop: [1.0, 0.55, 0.26], colTower: [0.80, 0.86, 1.0],
-        size: 1.0, sizeVar: 0.25, glow: 2.2, glowSize: 1.8, streak: 1.5, motionMode: 0, motAmp: 1, silk: 0, brightMul: 1.2 } },
+        size: 1.0, sizeVar: 0.25, glow: 2.2, glowSize: 1.8, streak: 1.5, line: 0, motionMode: 0, motAmp: 1, silk: 0, brightMul: 1.2 } },
     // 深藍→紫→白的極細粒子，亮的地方偏白紫、散開的地方偏藍，外圍是圓的柔光
     { name: '藍紫絲霧', set: {
         colHome: [0.20, 0.34, 1.0], colShop: [0.58, 0.34, 1.0], colTower: [0.88, 0.90, 1.0], silkCol: [0.06, 0.14, 0.85],
-        size: 0.6, sizeVar: 0.5, glow: 2.4, glowSize: 2.4, streak: 0, motionMode: 1, motAmp: 1, silk: 1, silkLen: 230, brightMul: 3.2 } },
+        size: 1.0, sizeVar: 0.5, glow: 2.4, glowSize: 2.4, streak: 0, line: 1.6, motionMode: 1, motAmp: 1, silk: 1, silkLen: 230, brightMul: 3.2 } },
 ];
 export function applyStyle(name) {                       // 名稱（'原本'、'藍紫絲霧'）或編號（0、1）
     const i = typeof name === 'number' ? clamp(Math.round(name), 0, STYLES.length - 1) : STYLES.findIndex(s => s.name === name);

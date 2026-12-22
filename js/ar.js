@@ -68,6 +68,7 @@ export class AR {
     async _openCamera() {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('這個瀏覽器開不了相機（要用 https 或 localhost）');
         const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } });
+        if (this.dead) { stream.getTracks().forEach(t => t.stop()); throw new Error('相機已經關掉'); }      // 鏡頭還沒開好就按了關
         const v = document.createElement('video'); v.playsInline = true; v.muted = true; v.srcObject = stream;
         await v.play(); this.video = v; this.stream = stream;
         this._listenOrientation();
@@ -79,7 +80,11 @@ export class AR {
         const frames = new Uint8Array(await (await fetch(url + 'frames.u8')).arrayBuffer());
         this.rec = { w, h, fx, fy, cx, cy, frames, n: Math.floor(frames.length / (w * h)), gyro: csv(await txt('gyro.csv')), meta: csv(await txt('meta.csv')).slice(1), i: 0, t0: performance.now(), fps: 15, loop: true, step: -1 };
     }
-    stop() { this.stream?.getTracks().forEach(t => t.stop()); this.worker?.terminate(); this.video = null; this.rec = null; this.worker = null; this.ready = false; this.pose = null; }
+    stop() {
+        if (this.dead) return; this.dead = true; removeEventListener('deviceorientation', this.oriFn);
+        this.stream?.getTracks().forEach(t => t.stop()); this.worker?.terminate(); this.video = null; this.rec = null; this.worker = null; this.ready = false; this.pose = null;
+        for (const t of [this.texA, this.texB]) this.gl.deleteTexture(t);
+    }
 
     // ---- 手機方向 → 相機到世界的旋轉（OpenCV 相機軸、世界 y 朝上、沒有位移）＋世界的「上」在相機座標的方向
     async askOrientation() {   // iPhone 要在使用者按按鈕的當下問
@@ -87,7 +92,8 @@ export class AR {
         return true;
     }
     _listenOrientation() {
-        addEventListener('deviceorientation', e => { if (e.beta !== null && e.gamma !== null) { this.ori = [e.alpha || 0, e.beta, e.gamma]; this.oriOk = true; } });
+        this.oriFn = e => { if (e.beta !== null && e.gamma !== null) { this.ori = [e.alpha || 0, e.beta, e.gamma]; this.oriOk = true; } };
+        addEventListener('deviceorientation', this.oriFn);
     }
     _sensor() {
         if (!this.oriOk) return { T: null, up: null };

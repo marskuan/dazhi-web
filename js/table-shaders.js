@@ -33,7 +33,7 @@ vec4 PlanZone(vec2 real)
 uniform float _DzHue, _DzSat, _DzTemp;
 // 動態：六種模式的權重。_DzModeA＝(呼吸, 游動, 漩渦, 上升)　_DzModeB＝(波紋, 閃爍, –, –)
 uniform vec4 _DzModeA, _DzModeB;
-uniform float _DzMotAmp, _DzMotSpeed, _DzSwimScale, _DzBreathPeriod;
+uniform float _DzMotAmp, _DzMotT, _DzSwimScale, _DzBreathPeriod;      // MotT＝動態走到第幾秒（速度滑桿累計出來的）
 // 手指互動（TouchPlay 每格送進來；座標都是真實公尺，x 東、y 上、z 北）
 uniform vec4 _DzTouch, _DzTouchV, _DzTwist;
 uniform vec4 _DzRips[8];
@@ -133,7 +133,7 @@ void main()
     float K = _DzMeter;
     vec3 pr = aV / K;
     float A = max(_DzMotAmp, 0.0), A1 = sat(A);
-    float ts = tt * max(_DzMotSpeed, 0.0);
+    float ts = _DzMotT;
     float sc = max(_DzSwimScale, 1.0);
     vec4 wa = _DzModeA, wb = _DzModeB;
 
@@ -171,9 +171,9 @@ void main()
     disp *= A;
     // ---- 絲霧：同一個地方出發、走得遠近不同的點，會排在同一條流線上 → 看起來是一條絲 ----
     float silkA = 0.0, silkB = 1.0;
-    if (_DzSilk > 0.0005 && fract(ph * 91.7 + 0.31) < 0.5 * sat(_DzSilk))
+    if (_DzSilk > 0.0005 && fract(ph * 91.7 + 0.31) < 0.5)              // _DzSilk＝飄出去幾成（0＝收回原地）
     {
-        float life = fract(ph * 13.37 + rs + tt * 0.03 * max(_DzMotSpeed, 0.0));   // 每顆點 0→1：慢慢飄出去，淡掉，再從原地出現
+        float life = fract(ph * 13.37 + rs + _DzMotT * 0.03);   // 每顆點 0→1：慢慢飄出去，淡掉，再從原地出現
         silkA = life * life;
         float L = _DzSilkLen * silkA;
         // 出發點收成一格一格（每格約 55 公尺一個）：同一格的點走同一條流線，才會連成一條細絲而不是散成一片霧
@@ -186,8 +186,8 @@ void main()
             vec3 f = SwimField(q / 150.0, tt * 0.04); f.y = abs(f.y) * 0.8 + 0.35;      // 只往上，不鑽到桌面下
             q += f * L / 3.0;
         }
-        disp += q + off * (0.10 + 0.45 * silkA) - pr;                                    // 絲：近的地方細、越遠越散
-        silkB = ss(0.0, 0.06, life) * pow(sat(1.0 - silkA), 1.3) * 1.6;
+        disp += (q + off * (0.10 + 0.45 * silkA) - pr) * _DzSilk;                                    // 絲：近的地方細、越遠越散
+        silkB = mix(1.0, ss(0.0, 0.06, life) * pow(sat(1.0 - silkA), 1.3) * 1.6, _DzSilk); silkA *= _DzSilk;
     }
     float bm = 1.0 + wa.x * (0.35 + 1.3 * br - 1.0) * A1
                    + wa.w * (riseB - 1.0) * A1

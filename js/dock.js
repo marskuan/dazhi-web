@@ -15,7 +15,7 @@ import { UMIN, UMAX } from './tutorial.js';
 import { icon } from './icons.js';
 import { show } from './demo.js';
 
-const PREF_VER = 5;
+const PREF_VER = 6;
 const f = Math.fround;
 const clamp = (x, a, b) => Math.min(Math.max(x, a), b);
 const clamp01 = x => clamp(x, 0, 1);
@@ -172,6 +172,10 @@ body[data-mode=street] .dz-sky, body.dz-demo[data-mode=table] #dz-dial { opacity
 #dz-info.side dl { margin: calc(${G} * var(--u)) 0 0 calc(${M} * var(--u)); padding: 0 0 0 calc(${M} * var(--u)); border: 0; border-left: 1px solid ${C.line}; align-content: center; }
 #dz-hit { left: 0; top: 0; z-index: 37; touch-action: none; }
 #dz-line { position: absolute; left: calc(12 * var(--u)); width: calc(6 * var(--u)); height: calc(96 * var(--u)); margin-top: calc(-48 * var(--u)); border-radius: calc(3 * var(--u)); background: ${C.t}; }
+#dz-cam { right: calc(${M} * var(--u) + env(safe-area-inset-right)); top: calc(${M} * var(--u) + env(safe-area-inset-top)); width: calc(${HT} * var(--u)); height: calc(${HT} * var(--u)); display: none; place-items: center; padding: 0; color: ${C.t}; cursor: pointer; z-index: 39; }
+#dz-cam .dz-ic { width: calc(${HT / 2} * var(--u)); height: calc(${HT / 2} * var(--u)); }
+#dz-cam.on { background: ${ACC}; color: ${C.s}; box-shadow: none; }
+body[data-mode=table]:not(.dz-demo) #dz-cam { display: grid; }
 #dz-exit { height: calc(${HT} * var(--u)); padding: 0 calc(${M} * var(--u)); font: inherit; font-size: var(--t3); color: ${C.t}; white-space: nowrap; cursor: pointer; z-index: 38; align-items: center; }
 #dz-exit { display: none; padding-left: calc(${M - 16} * var(--u)); gap: calc(2 * var(--u)); }   /* 箭頭看得到的左緣離框 42、右緣離字 21 */
 body[data-mode=street][data-from=table] #dz-exit { display: flex; }
@@ -286,7 +290,7 @@ export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole =
     return win;
 }
 
-export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLines, map3D, onPegDrop, onForward, onGrab, zoneScreen, planStars, needPlan, onDemo } = {}) {
+export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLines, map3D, onPegDrop, onForward, onGrab, zoneScreen, planStars, needPlan, onDemo, onCam } = {}) {
     const doc = document;
     const st = doc.createElement('style'); st.textContent = CSS; doc.head.appendChild(st);
     const el = (tag, cls, parent, html) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; (parent || doc.body).appendChild(e); return e; };
@@ -364,7 +368,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
             const box = el('div', 'dz-modes', row(H_MODE)); g.chips = [];
             Modes.names.forEach((nm, m) => {
                 const c = el('button', 'dz-mode', box); c.type = 'button'; c.textContent = nm; g.chips.push(c);
-                c.addEventListener('click', () => { H.tap(); if (demoLock()) return; Modes.set(m); applyTableParams(); lastTouch = now(); refresh(); save(); });
+                c.addEventListener('click', () => { H.tap(); if (locked()) return; Modes.set(m); applyTableParams(); lastTouch = now(); refresh(); save(); });
             });
         }
         if (tabbed(g)) {
@@ -527,12 +531,12 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         toastEl.textContent = s; toastEl.style.width = '';
         const r = document.createRange(); r.selectNodeContents(toastEl); toastEl.style.width = `calc(${Math.ceil(r.getBoundingClientRect().width) + 1}px + ${2 * M} * var(--u))`;   // 換行後框跟著字縮，兩邊留的空一樣
         toastUntil = now() + ms / 1000; }
-    let toastY = 0;                                                          // 提示：畫面中間偏上；下面有滑桿卡、地圖（或開始畫面的字）時往上讓，中間空 M
+    let toastY = 0;                                                          // 提示：畫面中間偏上；下面有滑桿卡、地圖時往上讓，中間空 M
     function tickToast(t, dt) {
         toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA; if (toastA <= 0) { toastY = 0; return; }
-        const u = U(), h = toastEl.offsetHeight / 2, mid = innerHeight / 2 - 60 * u, st = doc.body.dataset.mode === 'start' && doc.querySelector('.st-btns');
-        const low = st ? st.getBoundingClientRect().top : innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapBig ? 2 * M + DH + mapSize(1)[1] + MAN_H : skyHide ? 3 * M + DH + GOH : M + DH) * u;
-        const top = saTop + (M + (st || topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h), to = y - h < top ? mid : y;   // 上面也沒位子（橫拿開大地圖）就留在中間
+        const u = U(), h = toastEl.offsetHeight / 2, mid = innerHeight / 2 - 60 * u;
+        const low = innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapBig ? 2 * M + DH + mapSize(1)[1] + MAN_H : skyHide ? 3 * M + DH + GOH : M + DH) * u;
+        const top = saTop + (M + (topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h), to = y - h < top ? mid : y;   // 上面也沒位子（橫拿開大地圖）就留在中間
         toastY = toastY ? toastY + (to - toastY) * Math.min(1, dt * 10) : to; toastEl.style.top = toastY + 'px';
     }
 
@@ -733,7 +737,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         chip.style.transform = `translate(-50%, calc(${modeA * (HT + M) - kt * 300} * var(--u)))`;   // 上方那顆在的時候，狀態膠囊往下讓一排
         modeEl.style.opacity = modeA * modeFree * (1 - kt); modeEl.style.pointerEvents = +modeEl.style.opacity > 0.5 ? 'auto' : 'none';
         modeEl.style.transform = `translate(-50%, calc(${-kt * 300} * var(--u)))`;
-        if (kt !== tfWas) { tfWas = kt; doc.documentElement.style.setProperty('--tf', kt.toFixed(4)); for (const e of [tut.btn, exit, dial]) e.style.visibility = kt < 1 ? '' : 'hidden'; }
+        if (kt !== tfWas) { tfWas = kt; doc.documentElement.style.setProperty('--tf', kt.toFixed(4)); for (const e of [tut.btn, exit, dial, camB]) e.style.visibility = kt < 1 ? '' : 'hidden'; }
         tline2.style.opacity = kt; tline2.style.pointerEvents = kt > 0.5 ? 'auto' : 'none'; tline2.style.visibility = kt > 0 ? '' : 'hidden';
         // 左右的線：地圖開著、滑到那一邊收著的時候才有；兩條一樣高（街景左邊的線是說明框的，本來就在）
         const has = s => mapOn && (IF.sd === s || (skyHide && !!m3 && IS.sd === s)), ly = `translateY(calc(${D.baseY + info.offsetHeight / U() / 2 - 100} * var(--u) + ${saTop}px))`;
@@ -762,19 +766,15 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         needPlan().then(() => { toast('分區資料好了', 1000); open(); }, () => toast('分區資料讀不到，檢查網路後再按一次', 4000)).finally(() => { planWait = false; });
         return false;
     }
-    // 我的設計＝固定的一組光（Plan.SET）：亮度、密度、白平衡、彩度、色相跟著切換慢慢換過去，再按一次換回按之前的
-    //   開著（和切換途中）這五條鎖住，免得設計又被滑桿帶走；大小、特效、動態只是呈現方式，照樣可以調
-    const isLight = p => p.key in Plan.SET;
-    function locked(p) {
-        if (demoLock()) return true;
-        if (!snap || !isLight(p)) return false;
-        lastTouch = now(); toast('先關掉「我的設計」再調', 2500); return true;
-    }
+    // 我的設計＝自己固定的一整組（Plan.SET、Plan.MODE）：每一條滑桿跟著切換慢慢換過去，再按一次換回按之前的
+    //   開著（和切換途中）所有面板都鎖住：之前調的（線條、特效、大小…）不會混進設計，設計也不會被滑桿帶走
+    const designLock = () => { if (!snap) return false; lastTouch = now(); toast('先關掉「我的設計」再調', 2500); return true; };
+    const locked = () => demoLock() || designLock();
     function tickDesign() {
         if (!snap || demo) return;
         const done = !Plan.On && Plan.Mix <= 0, k = done ? 0 : Plan.Mix * Plan.Mix * (3 - 2 * Plan.Mix);
         let moved = false;
-        all.forEach((p, i) => { if (!isLight(p)) return; const v = snap[i] + (Plan.SET[p.key] - snap[i]) * k; if (v !== p.get()) { p.set(v); p.hstep = hstep(p, v); moved = true; } });
+        all.forEach((p, i) => { const v = snap[i] + (Plan.SET[p.key] - snap[i]) * k; if (v !== p.get()) { p.set(v); p.hstep = hstep(p, v); moved = true; } });
         if (done) { snap = null; snapMode = -1; save(); }
         if (moved || done) { applyTableParams(); refresh(); buildTracks(); }
     }
@@ -807,10 +807,10 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         if (on === Plan.On || (on && !withPlan(() => setDesign(true)))) return;
         if (on) {
             if (!snap) { snap = all.map(p => p.get()); snapMode = tablePrm.motionMode; }   // 還在換回去的途中又按開：沿用原本記下的那組
-            Plan.On = true; Plan.Diagram = false; H.heavy();
+            Plan.On = true; Plan.Diagram = false; Modes.set(Plan.MODE); H.heavy();
         } else {
             Plan.On = false;
-            if (snap) { all.forEach((p, i) => { if (!isLight(p)) p.set(snap[i]); }); if (snapMode >= 0) Modes.set(snapMode); applyTableParams(); save(); }   // 五條光的滑桿由 tickDesign 換回去
+            if (snap && snapMode >= 0) { Modes.set(snapMode); save(); }              // 滑桿由 tickDesign 慢慢換回去
             H.double();
         }
         modeOffAt = on ? -1 : now() + 2.5; modeNext = 0; refresh();
@@ -873,7 +873,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         // 點被自己的框、滑桿卡、小地圖或按鈕列蓋住，或框超出範圍：這一個先淡掉，位子夠了再出來（邊界留一點，才不會一直閃）
         //   框碰到別的東西（「?」、標題、狀態、滑桿、地圖、小人、按鈕列）也一樣。換排法（上下、左右對調）時不滑過去，先淡掉、換好位子再出來，才不會互相穿過
         const rect = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }, busy = zls.some(L => L.hop && L.o > 0);
-        const cov = [low, dockHT < 0.5 ? dock : null].filter(Boolean).map(rect), obs = [...cov, ...[up && tut.btn, ...tops, mapV && !open && peg].filter(Boolean).map(rect)];
+        const cov = [low, dockHT < 0.5 ? dock : null].filter(Boolean).map(rect), obs = [...cov, ...[up && tut.btn, up && !demo && camB, ...tops, mapV && !open && peg].filter(Boolean).map(rect)];
         const man = mapV && !open ? rect(peg) : null; if (man) { man[0] += 11 * u; man[2] -= 11 * u; man[1] -= 12 * u; }   // 小人：只算畫出來的寬度（框比他寬），頭上多留一點
         zls.forEach((L, z) => {
             const p = sp[z]; if (!p) { L.d = null; L.o = 0; L.hop = false; return; }
@@ -953,7 +953,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     function layoutItems(dt, street, pegR) {
         if (!mapOn) return;
         const u = U(), pt = innerHeight > innerWidth, L0 = saL + M * u, R = innerWidth - saR - M * u, T0 = saTop + (2 * M + HT) * u, low = innerHeight - saB - M * u, g = M * u - 1, obs = [], add = e => { if (e.offsetWidth) obs.push(rectOf(e)); };
-        if (!topHid) { add(tut.btn); if (street) { if (streetFromTable) add(exit); add(tape); add(dial); } else { if (modeA > 0.5) add(modeEl); if (chip.classList.contains('on')) add(chip); if (demo) add(dial); } }
+        if (!topHid) { add(tut.btn); add(camB); if (street) { if (streetFromTable) add(exit); add(tape); add(dial); } else { if (modeA > 0.5) add(modeEl); if (chip.classList.contains('on')) add(chip); if (demo) add(dial); } }
         let dk = null; if (dockHT < 0.5) { const w = (wide ? L.w1 : L.w0) * u, y = innerHeight - saB - (M + (wide ? L.h1 : L.h0)) * u; obs.push(dk = [innerWidth / 2 - w / 2, y, innerWidth / 2 + w / 2, innerHeight]); }
         if (street && D.target > 0.5) { const x = saL + D.baseX * u, y = saTop + D.baseY * u; obs.push([x, y, x + info.offsetWidth, y + info.offsetHeight]); }
         if (pegR) obs.push(pegR);
@@ -1139,6 +1139,9 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
 
     // ---------------------------------------------------------------- 0.62–0.64 教學「?」
     const tut = makeTutorial({ el, H, onOpen: () => { close(); setGoKnow(false); } });
+    // 右上角的相機（對著實體模型看）：跟「?」一樣大、一樣高，左右對稱
+    const camB = el('button', 'dz dz-panel dz-top dz-pad', null, icon(14)); camB.id = 'dz-cam'; camB.type = 'button'; camB.setAttribute('aria-label', '開相機對準模型'); camB.setAttribute('aria-pressed', 'false');
+    camB.addEventListener('click', () => { lastTouch = now(); onCam?.(); }); camB.addEventListener('pointerdown', swStart(2)); eats(camB);
     tut.btn.addEventListener('pointerdown', swStart(2)); eats(tut.btn);       // 0.72 「?」也是上面那一組：往上滑一起收
 
     // ---------------------------------------------------------------- 每幀
@@ -1195,6 +1198,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     requestAnimationFrame(update);
 
     return {
+        setCam(on) { camB.classList.toggle('on', on); camB.setAttribute('aria-pressed', on); },
         load, save, close, toast, toastOff() { toastUntil = 0; }, setStatus, refresh, tut,
         learnGo() { setGoKnow(true); },                                          // 點兩下往前走成功了
         get dockFold() { return sm(dockHT); },
