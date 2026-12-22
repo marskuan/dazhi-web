@@ -5,34 +5,22 @@ import { fetchBytes, fetchBlob, fetchText, NETLOG } from './net.js';
 import { SkyGlow } from './sky.js';
 
 const V = v => [v.x, v.y, v.z];
-let h2f = null;
-function halfTable() {   // 半精度 → 單精度（跟顯示卡解出來的一樣）
-    if (h2f) return h2f;
-    h2f = new Float32Array(65536);
-    for (let h = 0; h < 65536; h++) {
-        const s = h & 0x8000 ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
-        h2f[h] = e === 0 ? s * m * 2 ** -24 : e === 31 ? (m ? NaN : s * Infinity) : s * (1 + m / 1024) * 2 ** (e - 15);
-    }
-    return h2f;
-}
-// Unity 的網格（每片 4 個頂點、每個頂點 40 bytes）→ 網頁版的實例資料（每片 56 bytes：中心 3f、軸 a 3f、軸 b 3f、e 4f、顏色＋種類 4 bytes）
+// Unity 的網格（每片 4 個頂點、每個頂點 40 bytes）→ 網頁版的資料（每顆 40 bytes：中心 3f、軸 a 3h、軸 b 3h、e 4h、顏色＋種類 4 bytes、飄多遠＋容不容易飄 2 個 16 位元）
 //   燈再抄一份接在最後面（Unity 是第二個子網格：粒子畫完才單獨畫燈）
 function toInst(b) {
-    const T = halfTable(), n = b.n, nLamp = b.nLampIdx / 6;
-    const out = new ArrayBuffer((n + nLamp) * 56), of = new Float32Array(out), ob = new Uint8Array(out);
-    const vf = new Float32Array(b.vbuf), vu = new Uint16Array(b.vbuf), vb = new Uint8Array(b.vbuf);
-    const put = (s, q) => {                              // q＝來源第幾片 → s＝寫到第幾片
-        const fo = q * 40, uo = q * 80, bo = q * 160, o = s * 14, o8 = s * 56;
-        of[o] = vf[fo]; of[o + 1] = vf[fo + 1]; of[o + 2] = vf[fo + 2];
-        of[o + 3] = T[vu[uo + 8]]; of[o + 4] = T[vu[uo + 9]]; of[o + 5] = T[vu[uo + 10]];
-        of[o + 6] = T[vu[uo + 12]]; of[o + 7] = T[vu[uo + 13]]; of[o + 8] = T[vu[uo + 14]];
-        of[o + 9] = T[vu[uo + 16]]; of[o + 10] = T[vu[uo + 17]]; of[o + 11] = T[vu[uo + 18]]; of[o + 12] = T[vu[uo + 19]];
-        ob[o8 + 52] = vb[bo + 12]; ob[o8 + 53] = vb[bo + 13]; ob[o8 + 54] = vb[bo + 14]; ob[o8 + 55] = vb[bo + 15];
+    const n = b.n, nLamp = b.nLampIdx / 6, out = new ArrayBuffer((n + nLamp) * 40), oi = new Int32Array(out), ou = new Uint16Array(out);
+    const vi = new Int32Array(b.vbuf), vu = new Uint16Array(b.vbuf);
+    const put = (s, q) => {                              // q＝來源第幾片 → s＝寫到第幾顆
+        const f = q * 40, u = q * 80, o = s * 10, w = s * 20;
+        oi[o] = vi[f]; oi[o + 1] = vi[f + 1]; oi[o + 2] = vi[f + 2];
+        ou[w + 6] = vu[u + 8]; ou[w + 7] = vu[u + 9]; ou[w + 8] = vu[u + 10]; ou[w + 9] = vu[u + 12]; ou[w + 10] = vu[u + 13]; ou[w + 11] = vu[u + 14];
+        ou[w + 12] = vu[u + 16]; ou[w + 13] = vu[u + 17]; ou[w + 14] = vu[u + 18]; ou[w + 15] = vu[u + 19];
+        oi[o + 8] = vi[f + 3]; ou[w + 18] = b.h[q * 2]; ou[w + 19] = b.h[q * 2 + 1];
     };
     for (let s = 0; s < n; s++) put(s, s);
     const i0 = b.idx.length - b.nLampIdx;
     for (let k = 0; k < nLamp; k++) put(n + k, b.idx[i0 + k * 6] >> 2);
-    return { inst: out, n, nLamp, lampAt: n };
+    return { inst: out, n, nPt: b.nPt, seg: b.seg, nLamp, lampAt: n };
 }
 
 async function bytes(url, need = true) {

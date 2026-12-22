@@ -1460,13 +1460,13 @@ class CdList {
 }
 
 // 樹冠的點：每格照距離決定放幾個，大多在樹冠表面、少數在裡面；顏色＝空拍影像，越低越暗；亮度查樹腳地面的光照圖
-function Trees(eye, A, H) {
+function Trees(eye, A, H, ST = 1) {
     const l = new SpList(); if (treeH === null) return l;
     const oc = hasOrtho(), ex = eye.x, ey = eye.y, ez = eye.z;
     const SG = f(cfg.SG), TK = f(cfg.SCAN_TREE_K);
     for (let z = 0; z < NY; z++)
         for (let x = 0; x < NX; x++) {
-            const h = treeH[z * NX + x]; if (h <= 0) continue;
+            const h = treeH[z * NX + x]; if (h <= 0 || (ST > 1 && (x * 3 + z * 5) % ST !== 0)) continue;
             const g = hG[z * NX + x];
             const d0x = f(f(x + 0.5) - ex), d0y = f(f(g + f(h * f(0.7))) - ey), d0z = f(f(z + 0.5) - ez);
             const d = f(sqrt(f(f(f(d0x * d0x) + f(d0y * d0y)) + f(d0z * d0z)))); if (d < f(1.2)) continue;
@@ -1532,6 +1532,53 @@ function Visible(H, ex, ey, ez, px, py, pz, tol) {
     return f(f(f(py - ey) + tol) / r) >= H[b * HR + k];
 }
 
+// 0.71 把粒子排成一組一組：鏡頭看哪邊就只送那幾段給顯示卡（畫面一樣，只是看不到的不用白算）
+//   一組＝離眼睛多遠 × 平常會不會飄 × 最多飄出多大的角度；組裡照方向分 32 區，區裡由遠到近。燈那幾種排在最後
+//   「容不容易飄」h4、「飄多遠」h3 改在這裡決定（原本是著色器裡的亂數）：同一個方向的粒子照數列平均分配，每一小塊裡飄的比例跟原本一樣
+//   LOOSE_*、0.0516 那些要跟著色器第 9 道（loose、sm、LA）一致
+const SEC_T = [1, 2, 3, 4, 5, 6, 7].map(k => f(Math.tan(k * Math.PI / 16)));
+const LOOSE_MAX = 0.73, LOOSE_FAR = 0.4, LOOSE_HOLD = 0.6, FLY = 2.84;          // 飄的速度上限（橫的）＝0.97＋1.87 × 亂流
+const GRP_D = [40, 15, 0], GRP_R = [[0.12, 0.2, 0.3, 0.45, 0.65], [0.2, 0.3, 0.45, 0.65, 0.85], [0.3, 0.45, 0.65, 0.85]];   // 遠、中、近；飄出的角度（sin）分幾級
+const GRP_AT = [0, 8, 16], GRP_N = 23, GRP_P = 10;                             // 每段距離：不會飄的（低、高）2 組、會飄的幾組、哪個方向都可能的 1 組
+function Arrange(ord, n, LF, LCc, ex, ey, ez) {
+    const hh = new Uint16Array(n * 2);
+    {   // 照方向（八面體展開後的 Z 字順序）排一次，順著給數列
+        const cell = new Uint16Array(n), at = new Int32Array(65537), sp = x => { x = (x | (x << 4)) & 0x0f0f; x = (x | (x << 2)) & 0x3333; return (x | (x << 1)) & 0x5555; };
+        for (let i = 0; i < n; i++) {
+            let x = LF[i * 13] - ex, y = LF[i * 13 + 1] - ey, z = LF[i * 13 + 2] - ez; const m = abs(x) + abs(y) + abs(z) + 1e-9; x /= m; z /= m;
+            if (y < 0) { const u = (1 - abs(z)) * (x >= 0 ? 1 : -1); z = (1 - abs(x)) * (z >= 0 ? 1 : -1); x = u; }
+            const c = sp(Math.min(255, ((x + 1) * 128) | 0)) | (sp(Math.min(255, ((z + 1) * 128) | 0)) << 1); cell[i] = c; at[c + 1]++;
+        }
+        for (let c = 0; c < 65536; c++) at[c + 1] += at[c];
+        for (let i = 0; i < n; i++) { const r = at[cell[i]]++, u = 0.5 + r * 0.7548776662466927, v = 0.5 + r * 0.5698402909980532; hh[i * 2] = ((u - Math.floor(u)) * 65536) | 0; hh[i * 2 + 1] = ((v - Math.floor(v)) * 65536) | 0; }
+    }
+    const grp = new Uint16Array(n), at = new Int32Array(GRP_N * 32 + 2), par = new Float32Array(GRP_N * GRP_P);
+    for (let g = 0; g < GRP_N; g++) { par[g * GRP_P + 6] = 9; par[g * GRP_P + 7] = -9; par[g * GRP_P + 8] = 1e9; }
+    for (let i = 0; i < n; i++) {
+        const o = i * 13, t = LCc[i * 4 + 3]; let c = GRP_N * 32;
+        if (t < 4 || t === T_WIN) {
+            const dx = f(LF[o] - ex), dy = LF[o + 1] - ey, dz = f(LF[o + 2] - ez), ax = abs(dx), az = abs(dz);
+            let k = 0; while (k < 7 && ax > f(SEC_T[k] * az)) k++;                 // 離南北軸幾格（一格 11.25°）
+            const sec = dx >= 0 ? (dz >= 0 ? k : 15 - k) : (dz < 0 ? 16 + k : 31 - k);
+            const dh = Math.max(Math.hypot(dx, dz), 0.05), d0 = Math.hypot(dh, dy) * 1.03, inv = 1 / dh, dk = (0.6 + d0 * 0.015) * inv;
+            const jit = 1.7 * (Math.hypot(LF[o + 3], LF[o + 4], LF[o + 5]) + Math.hypot(LF[o + 6], LF[o + 7], LF[o + 8])) * inv, sw = jit + (0.0516 + 0.0312 * d0) * inv;   // 平常的晃動＋13 份之間錯開多少
+            const h3 = hh[i * 2] / 65535, h4 = hh[i * 2 + 1] / 65535, edge = Math.floor(LF[o + 12] * 0.5 + 1e-3) / 15, la = (1.5 + 6 * h3) * dk;
+            const fk = clamp((d0 - 45) / 155, 0, 1), loose = LOOSE_MAX + LOOSE_FAR * fk * fk * (3 - 2 * fk) - LOOSE_HOLD * edge > h4, rr = la * FLY + sw, el = Math.atan2(dy, dh);
+            const b = dh >= GRP_D[0] ? 0 : dh >= GRP_D[1] ? 1 : 2, E = GRP_R[b]; let g = E.length + 2;
+            if (!loose && sw < 0.12) g = el < 0.17 ? 0 : 1; else if (loose) { let q = 0; while (q < E.length && rr >= E[q]) q++; g = q + 2; }
+            g += GRP_AT[b]; c = g * 32 + sec;
+            const p = g * GRP_P, M = (j, v) => { if (v > par[p + j]) par[p + j] = v; };
+            if (loose) par[p] = 1; M(1, sw); M(2, la); M(3, dk); M(4, (0.5 + 0.03 * d0) * 1.26 * inv); M(5, inv); if (el < par[p + 6]) par[p + 6] = el; if (el > par[p + 7]) par[p + 7] = el; if (d0 < par[p + 8]) par[p + 8] = d0; M(9, d0);
+        }
+        grp[i] = c; at[c + 1]++;
+    }
+    for (let c = 0; c <= GRP_N * 32; c++) at[c + 1] += at[c];
+    const off = at.slice(0, GRP_N * 32 + 1), out = new Int32Array(n), h = new Uint16Array(n * 2);
+    for (let s = 0; s < n; s++) { const i = ord[s], q = at[grp[i]]++; out[q] = i; h[q * 2] = hh[i * 2]; h[q * 2 + 1] = hh[i * 2 + 1]; }
+    ord.set(out);
+    return { nPt: off[GRP_N * 32], h, seg: { n: GRP_N, off, par } };                // off[組 × 32＋區]＝從第幾顆開始；par＝每組 10 個上限（見 app.js 的 cloudRanges）
+}
+
 // C# 的 Built：vbuf＝頂點資料（每個頂點 40 bytes，跟 Unity 的頂點緩衝區一模一樣）、idx＝索引、n＝潑濺數（每片 4 個頂點）、
 //   A＝間距係數、nLampIdx＝idx 最後幾個是「只有燈」的那幾片（第二個子網格）
 // 站在 eye（真實座標）看出去：表面的點（看得到的才留，越遠越疏）＋樹＋燈＋往上竄的光
@@ -1545,33 +1592,38 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     const H = Horizon(eye);
     const tH = Math.round(now() - t0);
     const ex = eye.x, ey = eye.y, ez = eye.z;
-    let A = f(0.0125);                      // 起始間距：大部分位置最後都落在 0.0095–0.014，從中間開始，通常排一、兩次就剛好（原本 0.0095 幾乎每次都太密）
     const gsOn = gsN > 0 && Hz(ex, ez, GsSpot) < f(GsR * f(0.85));
     const gsCut = f(GsR * f(0.9));
     if (gsOn) budget = Math.max(60000, budget - gsN);
-    let cd = null, trees = null;
-    for (let it = 0; it < 3; it++) {
-        cd = new CdList(budget + (budget >> 1));
+    const most = f(budget * f(1.1)), treeMax = f(budget * f(0.4));      // 每個地點都排到滿：budget…budget × 1.1；樹最多佔四成
+    let A = f(0.0118), cd = null, trees = null;
+    const lay = ST => {                     // 用間距 A 排一次，回傳有幾顆（ST＞1：只排 1/ST，乘回來當估計）
+        cd = new CdList(ST > 1 ? budget >> 2 : budget + (budget >> 1));
         const r0 = new NetRandom(20261215);
-        Collect(bv, bt, true, eye, A, H, r0, cd);
-        Collect(gv, gt, false, eye, A, H, r0, cd);
+        Collect(bv, bt, true, eye, A, H, r0, cd, ST);
+        Collect(gv, gt, false, eye, A, H, r0, cd, ST);
         if (gsOn) { const F = cd.f; cd.removeAll((i) => Hz(F[i * 9], F[i * 9 + 2], GsSpot) < gsCut); }
-        trees = SCAN ? Trees(eye, A, H) : null;
+        trees = SCAN ? Trees(eye, A, H, ST) : null;
         if (gsOn && trees !== null) { const F = trees.f; trees.removeAll((i) => Hz(F[i * 13], F[i * 13 + 2], GsSpot) < gsCut); }
-        if (trees !== null && trees.n > f(budget * f(0.4))) {   // 樹最多佔四成
-            const kt = f(f(budget * f(0.4)) / trees.n); let ti = 0;
+        if (ST === 1 && trees !== null && trees.n > treeMax) {
+            const kt = f(treeMax / trees.n); let ti = 0;
             trees.removeAll(() => HI(ti++, 7, 3, 102) > kt);
         }
-        const tot = cd.n + (trees !== null ? trees.n : 0);
-        if ((tot >= f(budget * f(0.88)) && tot <= f(budget * f(1.03))) || it === 2) break;   // 太多也要重排
-        A = clamp(f(A * f(sqrt(f(tot / f(f(0.96) * budget))))), f(0.0025), f(0.05));
+        return cd.n * ST + (trees !== null ? Math.min(trees.n * ST, treeMax) : 0);
+    };
+    const fit = tot => { A = clamp(f(A * f(sqrt(f(tot / f(f(1.05) * budget))))), f(0.0025), f(0.05)); };
+    fit(lay(8)); fit(lay(8));               // 先估兩次要多密（各只排八分之一，很快），通常接著排一次就剛好
+    for (let it = 0; it < 3; it++) {
+        const tot = lay(1);
+        if ((tot >= budget && tot <= most) || it === 2) break;
+        fit(tot);
     }
     const nTree = trees !== null ? trees.n : 0;
     const nCand = cd.n + nTree;
     const rng = new NetRandom(7);
     const list = new SpList(budget + 40000);
     seenWin.clear(); winGlow = new SpList(1024); dbgGf = 0;
-    const keep = mn(1, f(budget / Math.max(nCand, 1)));
+    const keep = mn(1, f(most / Math.max(nCand, 1)));
     for (let i = 0; i < cd.n; i++)
         if (keep >= 1 || rng.NextDouble() < keep) Dot(cd, i, eye, rng, list);
     const nDot = list.n;
@@ -1704,6 +1756,7 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
         key[i] = f(-dd * dd); ord[i] = i;
     }
     sortKeysItems(key, ord);
+    const arr = Arrange(ord, n, LF, LCc, ex, ey, ez);
     let nLampQ = 0; for (let i = 0; i < n; i++) { const a = LCc[i * 4 + 3]; if (a === T_CORE || a === T_HALO) nLampQ++; }
     const vbuf = new ArrayBuffer(n * 4 * 40), vf = new Float32Array(vbuf), vu = new Uint16Array(vbuf), vb = new Uint8Array(vbuf);
     const idx = new Uint32Array(n * 6 + nLampQ * 6);
@@ -1732,7 +1785,7 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     }
     curPano = null;
     return {
-        vbuf, idx, n, eye, A, nLampIdx: nLampQ * 6,
+        vbuf, idx, n, nPt: arr.nPt, h: arr.h, seg: arr.seg, eye, A, nLampIdx: nLampQ * 6,
         stats: { nGs, nDot, nTree, nCand, nGlow, nLight, nStreak, nPhoto, nShell, nOrtho, nEdgeSeg, cover, horizonMs: tH, ms: Math.round(now() - t0) },
         info: '潑濺 ' + n + '（真實 3DGS ' + nGs + '、點 ' + nDot + '、樹 ' + nTree + '／候選 ' + nCand + '、亮窗的光 ' + nGlow + '、燈 ' + nLight + '、往上的光 ' + nStreak
             + (pano !== null ? '、取到照片顏色 ' + nPhoto + '、照片補景 ' + nShell + '、空拍影像上色 ' + nOrtho : '') + '、折線 ' + nEdgeSeg + ' 段）間距係數 ' + A.toFixed(4) + '、整圈平均重疊 ' + cover.toFixed(2) + ' 層' + '、地平線 ' + tH + ' ms、共 ' + Math.round(now() - t0) + ' ms',
@@ -1817,10 +1870,11 @@ function tangents(nx, ny, nz) {
     _t0 = x; _t1 = y; _t2 = z;
     _t3 = f(f(ny * z) - f(nz * y)); _t4 = f(f(nz * x) - f(nx * z)); _t5 = f(f(nx * y) - f(ny * x));
 }
-function Collect(v, t, bld, eye, A, H, rng, list) {
+function Collect(v, t, bld, eye, A, H, rng, list, ST = 1) {      // ST＞1：只排 1/ST，拿來估數量
     const ex = eye.x, ey = eye.y, ez = eye.z, st = _st;
     const SCAN = cfg.SCAN, JIT = SCAN ? 1 : f(0.56);
     const C13 = f(1.3), C035 = f(0.35), C03 = f(0.3), C02 = f(0.2), C06 = f(0.6), CP = f(1.0746), CR = f(0.8660);
+    let pn = 0;
     for (let i = 0; i < t.length; i += 3) {
         const ia = t[i] * 3, ib = t[i + 1] * 3, ic = t[i + 2] * 3;
         const ax = v[ia], ay = v[ia + 1], az = v[ia + 2], bx = v[ib], by = v[ib + 1], bz = v[ib + 2], cx = v[ic], cy = v[ic + 1], cz = v[ic + 2];
@@ -1887,7 +1941,9 @@ function Collect(v, t, bld, eye, A, H, rng, list) {
             const j0 = floor(f(mn(va, mn(vb, vc)) / row)) - 1, j1 = floor(f(mx(va, mx(vb, vc)) / row)) + 1;
             const i0 = floor(f(mn(ua, mn(ub, uc)) / pitch)) - 1, i1 = floor(f(mx(ua, mx(ub, uc)) / pitch)) + 1;
             const cells = (j1 - j0 + 1) * (i1 - i0 + 1);
+            const sk = ST > 1 ? (pn++ * 5) % ST : 0;
             if (cnt < C06 || cells > 40 * Math.trunc(f(cnt + 2))) {   // 很小或很細長的三角形：照面積用亂數決定放幾個
+                if (sk !== 0) continue;
                 let k = cnt | 0; if (rng.NextDouble() < f(cnt - k)) k++;
                 for (let q = 0; q < k; q++) {
                     const r1 = f(sqrt(f(rng.NextDouble()))), r2 = f(rng.NextDouble());
@@ -1901,7 +1957,7 @@ function Collect(v, t, bld, eye, A, H, rng, list) {
             if (abs(den) < f(1e-12)) continue;
             const inv = f(1 / den), pk = f(pitch * 997) | 0;
             const vbc = f(vb - vc), ucb = f(uc - ub), vca = f(vc - va), uac = f(ua - uc);
-            for (let j = j0; j <= j1; j++) {
+            for (let j = j0 + sk; j <= j1; j += ST) {
                 const jo = (j & 1) !== 0 ? 0.5 : 0;
                 for (let k = i0; k <= i1; k++) {
                     const u = f(f(f(f(k + jo) + 0.5) + f(f(HI(k, j, pk, 1) - 0.5) * JIT)) * pitch);

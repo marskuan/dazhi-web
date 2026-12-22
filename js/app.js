@@ -28,7 +28,7 @@ const cam = { az: +(Q.get('az') ?? 20), alt: +(Q.get('alt') ?? 4), zoom: 1, R: [
 const st = {
     ready: false, place: null,            // place＝現在站的地方（粒子、燈量、天空）
     old: null, walkT: 1, walkDur: 1,      // 走路：出發地那一份
-    busy: false, fxIn: 99, copyNow: -1, copyDt: 1 / 30, copyTick: 0, stars: null, visible: 0, nextCount: 0,
+    busy: false, fxIn: 99, copyNow: -1, copyAim: -1, copyDt: 1 / 30, copyTick: 0, copyKeep: 0, stars: null, visible: 0, nextCount: 0,
     fixedCopies: Q.has('copies') ? +Q.get('copies') : 0, fixedTime: Q.has('t') ? +Q.get('t') : -1,
 };
 let link = null, table = null, ar = null;
@@ -77,7 +77,9 @@ const TM = {
 
 // ---------------------------------------------------------------- 初始化
 // 顯示卡上的東西：著色器和基本貼圖（顯示卡資源被收回之後要整份重建，見 restoreGPU）
+let QUAD = false; const GUARD = 16;                          // 粒子用「點」畫；GUARD＝視窗往外多留幾個像素，中心剛好在畫面外的粒子才不會整顆不見
 function makeGPU() {
+    QUAD = Q.has('quad') || gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] < 64;      // 很舊的顯示卡畫不了夠大的點 → 用原本的方塊
     P.sky = G.program(gl, SH.FS_VS, SH.SKY_FS, '天空');
     P.lens = G.program(gl, SH.FS_VS, SH.LENS_FS, '鏡頭');
     P.present = G.program(gl, SH.FS_VS, SH.PRESENT_FS, '送上螢幕');
@@ -89,10 +91,11 @@ function makeGPU() {
         if (d === 'copy') fs = rep(fs, 'oC = vec4(c, _DzSkyFade * cov);', 'if (_DzCopy > 0.5) c = mix(c, vec3(0.0, 1.0, 0.0), 0.5); oC = vec4(c, _DzSkyFade * cov);');
         if (d === 'pano') vs = rep(vs, 'if (textureLod(_DzPanoM, uvP, 0.0).r < 0.04) alb = min(textureLod(_DzPano, uvP, 0.0).rgb * _DzPanoK.y, 1.0);', 'if (textureLod(_DzPanoM, uvP, 0.0).r < 0.04) alb = vec3(1.0, 0.0, 0.0); else alb = vec3(0.0, 0.0, 1.0);');
         if (d === 'raw') vs = rep(vs, 'c *= _DzBody.z * (0.7 + 0.6 * h2);', 'c = alb * 0.6; c *= _DzBody.z * (0.7 + 0.6 * h2);');
-        if (d === 'lm') vs = rep(vs, 'c *= _DzBody.z * (0.7 + 0.6 * h2);', 'c = vec3(dot(c, vec3(0.333)) > 1e-4 ? 0.5 : 0.0, _DzCopy > 0.5 ? 0.4 : 0.0, isWin); c *= _DzBody.z * (0.7 + 0.6 * h2);');
+        if (d === 'lm') vs = rep(vs, 'c *= _DzBody.z * (0.7 + 0.6 * h2);', 'c = vec3(dot(c, vec3(0.333)) > 1e-4 ? 0.5 : 0.0, gCopy > 0.5 ? 0.4 : 0.0, isWin); c *= _DzBody.z * (0.7 + 0.6 * h2);');
         if (d === 'why') vs = rep(vs, 'c *= _DzBody.z * (0.7 + 0.6 * h2);', '{ float za = step(max(alb.r, max(alb.g, alb.b)), 0.03), zc = step(max(c.r, max(c.g, c.b)), 0.002); c = isWin > 0.5 ? vec3(0.05) : (zc > 0.5 ? (za > 0.5 ? vec3(0.0, 0.2, 3.0) : vec3(0.0, 3.0, 0.0)) : vec3(0.25)); } c *= _DzBody.z * (0.7 + 0.6 * h2);');
-        if (d === 'c0') vs = rep(vs, 'vec3 hp = ov + _DzCopy * vec3(17.31, 5.73, 11.17);', 'if (_DzCopy < 0.5) return; vec3 hp = ov + _DzCopy * vec3(17.31, 5.73, 11.17);');
-        P.p9 = G.program(gl, vs, fs, '立體粒子');
+        if (d === 'c0') vs = rep(vs, 'vec3 hp = ov + gCopy * vec3(17.31, 5.73, 11.17);', 'if (gCopy < 0.5) return; vec3 hp = ov + gCopy * vec3(17.31, 5.73, 11.17);');
+        const df = x => QUAD ? x.replace('#version 300 es\n', '#version 300 es\n#define QUAD\n') : x;
+        P.p9 = G.program(gl, df(vs), df(fs), '立體粒子');
     }
     P.p0 = G.program(gl, SH.P0_VS, SH.P0_FS, '燈');
     P.p8 = G.program(gl, SH.P8_VS, SH.P8_FS, '房子實體');
@@ -378,17 +381,17 @@ function resize() {
 }
 
 // ---------------------------------------------------------------- 街景的網格 → 顯示卡
-const INST = 56;   // 每顆粒子 56 位元組：位置 3、軸 3＋3、額外 4（都是 float）＋顏色與種類 4（byte）
-function instVAO(buf, firstByte) {
+const INST = 40;   // 每顆粒子 40 位元組：位置 3（float）、軸 3＋3、額外 4（半精度）＋顏色與種類 4（byte）＋飄多遠、容不容易飄（各 16 位元）
+function instVAO(buf, firstByte, div = 1) {                     // div＝1：一筆資料畫一片（4 個角）；0：一筆資料一個點
     const vao = gl.createVertexArray(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    const A = (loc, n, type, nrm, off) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, nrm, INST, firstByte + off); gl.vertexAttribDivisor(loc, 1); };
-    A(0, 3, gl.FLOAT, false, 0); A(2, 3, gl.FLOAT, false, 12); A(3, 3, gl.FLOAT, false, 24); A(4, 4, gl.FLOAT, false, 36); A(1, 4, gl.UNSIGNED_BYTE, true, 52);
+    const A = (loc, n, type, nrm, off) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, nrm, INST, firstByte + off); gl.vertexAttribDivisor(loc, div); };
+    A(0, 3, gl.FLOAT, false, 0); A(2, 3, gl.HALF_FLOAT, false, 12); A(3, 3, gl.HALF_FLOAT, false, 18); A(4, 4, gl.HALF_FLOAT, false, 24); A(1, 4, gl.UNSIGNED_BYTE, true, 32); A(5, 2, gl.UNSIGNED_SHORT, true, 36);
     gl.bindVertexArray(null);
     return vao;
 }
 async function makePlace(b, w = win) {                                // w＝這個位置在哪個街景視窗
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, b.inst, gl.STATIC_DRAW);
-    const pl = { ...b, org: [w.ox, w.oz], buf, vao: instVAO(buf, 0), vaoLamp: b.nLamp > 0 ? instVAO(buf, (b.lampAt ?? b.n - b.nLamp) * INST) : null, pano: null, panoM: null };       // skyT＝站在這裡時模型裡的光照亮天空多少（背景執行緒算好附上來）
+    const pl = { ...b, org: [w.ox, w.oz], buf, vao: instVAO(buf, 0, QUAD ? 1 : 0), vaoLamp: b.nLamp > 0 ? instVAO(buf, (b.lampAt ?? b.n - b.nLamp) * INST) : null, pano: null, panoM: null };       // skyT＝站在這裡時模型裡的光照亮天空多少（背景執行緒算好附上來）
     delete pl.inst;
     if (b.pano) {
         try {
@@ -423,18 +426,62 @@ function camBasis() {
     cam.fov = 2 * Math.atan(Math.tan(fov0 * D2R / 2) / cam.zoom) / D2R;
     const vp = G.viewProj(cam.R, cam.Up, cam.F, cam.fov, canvas.width / canvas.height, 0.1, 3000);
     camU = { uVP: vp.m, uP11: vp.p11, uTan: vp.tan, uCamPos: [0, 0, 0], uCamR: cam.R, uCamU: cam.Up, uCamF: cam.F, uScreen: [canvas.width, canvas.height] };
+    // 畫面四個邊的平面（通過鏡頭、朝內），粒子用它判斷看不看得到
+    const [tx, ty] = vp.tan, w = canvas.width, h = canvas.height, pl = new Float32Array(16);
+    [[cam.R, -1, tx], [cam.R, 1, tx], [cam.Up, -1, ty], [cam.Up, 1, ty]].forEach(([a, s, t], i) => { const n = norm(add(mul(cam.F, t), mul(a, s))); pl.set([...n, Math.abs(n[0]) + Math.abs(n[1]) + Math.abs(n[2])], i * 4); });
+    camU.uPl = pl; camU.uGuard = [w / (w + 2 * GUARD), h / (h + 2 * GUARD)];
 }
-function adaptCopies(dt) {
+// 畫幾份（一份約 26 萬顆，滿的是 13 份）：跑得動就一直是滿的。每秒不到 15 張才少畫，超過 18 張就補回來，最少也有 4 份；一點一點增減，看不出跳動
+//   busy＝剛走進來、走路、調顏色的波紋（那幾秒要算的比較多）：不補，慢到每秒不到 11 張才少畫，結束後馬上回到之前的份數
+//   這支手機跑得動幾份會記下來，下次一走進街景就從那裡開始
+const COPY_MIN = 4, COPY_KEY = 'dz.copies', copyStore = !Q.has('nosave') && !Q.has('shot');
+function adaptCopies(dt, busy) {
     if (st.fixedCopies > 0) { st.copyNow = st.fixedCopies; return; }
-    if (st.copyNow < 0) st.copyNow = 3;
-    st.copyDt += (Math.min(dt, 0.25) - st.copyDt) * 0.08; st.copyTick += dt;
-    if (st.copyTick < 0.4) return;
-    st.copyTick = 0;
-    if (st.copyDt > 1 / 22) st.copyNow = Math.max(1, st.copyNow * 0.82);
-    else if (st.copyDt < 1 / 28) st.copyNow = Math.min(K.COPIES, st.copyNow * 1.12 + 0.15);
+    if (st.copyNow < 0) { let v = 0; try { v = copyStore ? +localStorage.getItem(COPY_KEY) : 0; } catch (e) { } st.copyNow = st.copyAim = v >= COPY_MIN && v < K.COPIES ? v : K.COPIES; }
+    st.copyDt += (Math.min(dt, 0.25) - st.copyDt) * 0.1; st.copyTick += dt;
+    if (busy) st.copyKeep = Math.max(st.copyKeep, st.copyAim);
+    else if (st.copyKeep) { st.copyAim = st.copyKeep; st.copyKeep = 0; st.copyDt = 1 / 16.5; st.copyTick = -0.6; }
+    if (st.copyTick >= 0.4) {
+        st.copyTick = 0;
+        const fps = 1 / st.copyDt, n = st.copyNow, a = st.copyAim;
+        if (fps < (busy ? 11 : 15)) st.copyAim = Math.max(COPY_MIN, Math.min(a, n * 0.85));
+        else if (!busy && fps > 18) st.copyAim = Math.min(K.COPIES, fps > 27 ? n * 1.25 + 0.3 : n * 1.1 + 0.15);
+        if (copyStore && !busy && st.copyAim !== a) try { localStorage.setItem(COPY_KEY, st.copyAim.toFixed(1)); } catch (e) { }
+    }
+    st.copyNow += Math.max(-4 * dt, Math.min(6 * dt, st.copyAim - st.copyNow));
 }
 function fsDraw(pr, extra) { G.use(gl, pr, U, T, { ...camU, ...extra }); gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 3); }
 
+// 這一張要送哪幾段粒子（street.js 的 Arrange 排好的）：每一組算「最多會飄出多大的角度」，跟鏡頭左右看得到的方向有重疊的區才送
+//   回傳 [從第幾顆, 幾顆, 從第幾顆, 幾顆, …]。這裡只是粗篩，寧可多送；真的看不看得到由著色器逐顆判斷
+const rangeL = [], RANGE_ALL = Q.has('all') || [...Q.keys()].some(k => k.startsWith('k.'));      // ?all＝全部都送（對照用）
+function cloudRanges(pl, obj) {
+    const S = pl.seg, L = rangeL; L.length = 0;
+    if (!S || RANGE_ALL || U._DzWalkFade < 0.999 || Math.hypot(U._DzFxV[0], U._DzFxV[1], U._DzFxV[2]) > 1e-4) { L.push(0, pl.nPt); return L; }      // 走路途中：全部送
+    const mix = U._DzFx[0], rip = U._DzCwK[0] > 0.5, walk = Math.hypot(obj[0], obj[1], obj[2]), fly = 0.97 + 1.87 * K.TURB, e = clamp01(mix / 0.45), Dt = mix > 0 ? 11 * e * e * (3 - 2 * e) : 0;
+    const F = cam.F, tx = camU.uTan[0] * 1.03, ty = camU.uTan[1] * 1.03, W = Math.PI / 16, P = camU.uPl;
+    let all = false; for (const s of [1, -1]) all ||= s * P[1] > -0.03 && s * P[5] > -0.03 && s * P[9] > -0.03 && s * P[13] > -0.03;      // 正上方或正下方在畫面裡：每個方向都看得到
+    const a0 = Math.atan2(F[0], F[2]); let lo = 0, hi = 0;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        const x = F[0] + cam.R[0] * sx * tx + cam.Up[0] * sy * ty, z = F[2] + cam.R[2] * sx * tx + cam.Up[2] * sy * ty; let d = Math.atan2(x, z) - a0; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+        if (d < lo) lo = d; if (d > hi) hi = d;
+    }
+    // 調顏色的波紋從腳邊往外傳：這一組（離眼睛 d0～d1）現在有沒有碰到波（算法同著色器的 CwSet）
+    const cw = U._DzCw, cw2 = U._DzCw2, at = d => Math.min(22.99, Math.max(0, U._DzCwK[3] * (1 - Math.exp(-Math.max(d, 0) / 45)) * U._DzCwK[1]));
+    const hit = (d0, d1) => { for (let k = Math.floor(at(d0 * 0.94 - walk - 0.3)), e1 = Math.floor(at(d1 * 1.03 + walk + 0.3)) + 1; k <= e1; k++) if (cw[k * 4 + 3] > 5e-4 || Math.abs(cw2[k * 4]) > 5e-4 || cw2[k * 4 + 1] > 5e-4) return true; return false; };
+    const el = Math.asin(Math.max(-1, Math.min(1, F[1]))), eh = Math.atan(Math.hypot(tx, ty)), put = (a, b) => { if (b <= a) return; const n = L.length; if (n && L[n - 2] + L[n - 1] === a) L[n - 1] += b - a; else L.push(a, b - a); };
+    for (let g = 0; g < S.n; g++) {
+        const q = g * 10, p = S.par, o = g * 32, i0 = S.off[o], i1 = S.off[o + 32]; if (i1 <= i0) continue;
+        const wv = rip && hit(p[q + 8], p[q + 9]), fl = p[q] > 0 || wv; let r = p[q + 1] + walk * p[q + 5]; if (fl) r += p[q + 2] * fly; if (Dt) r += p[q + 3] * Dt * fly; if (wv) r += p[q + 4];
+        if (r >= 0.985) { put(i0, i1); continue; }
+        const dl = Math.asin(r) + 0.006;
+        if (!fl && !Dt && (p[q + 7] + dl < el - eh || p[q + 6] - dl > el + eh)) continue;               // 整組都在畫面上面或下面
+        const s0 = Math.floor((a0 + lo - dl) / W), m = Math.floor((a0 + hi + dl) / W) - s0 + 1;
+        if (all || m >= 32) { put(i0, i1); continue; }
+        const s = ((s0 % 32) + 32) % 32; put(S.off[o + s], S.off[o + Math.min(32, s + m)]); if (s + m > 32) put(i0, S.off[o + s + m - 32]);
+    }
+    return L;
+}
 // 畫一份粒子（DzSkyMode.DrawCloud）：立體粒子畫 n 份，最後單獨畫燈
 function drawCloud(pl, obj, lamps) {
     const ex = { ...camU, uObj: obj };
@@ -448,9 +495,16 @@ function drawCloud(pl, obj, lamps) {
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     G.use(gl, P.p9, U, T, { ...ex, _DzCopy: 0, _DzCopyA: 1 });
     gl.bindVertexArray(pl.vao);
-    const nP = pl.lampAt ?? pl.n - pl.nLamp;
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nP);
-    for (let k = 1; k < n; k++) { G.set1(gl, P.p9, '_DzCopy', k); G.set1(gl, P.p9, '_DzCopyA', clamp01(n - k)); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nP); }
+    if (QUAD) for (let k = 0; k < n; k++) {
+        if (k) { G.set1(gl, P.p9, '_DzCopy', k); G.set1(gl, P.p9, '_DzCopyA', clamp01(n - k)); }
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, pl.nPt);
+    }
+    else {      // 一段一段送；一次畫完所有份數（著色器用 gl_InstanceID 知道是第幾份）
+        gl.viewport(-GUARD, -GUARD, target.w + 2 * GUARD, target.h + 2 * GUARD);
+        const L = cloudRanges(pl, obj), nc = Math.ceil(n - 1e-4);
+        for (let i = 0; i < L.length; i += 2) gl.drawArraysInstanced(gl.POINTS, L[i], L[i + 1], nc);
+        gl.viewport(0, 0, target.w, target.h);
+    }
     if (lamps && pl.vaoLamp) {
         gl.depthMask(false); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         G.use(gl, P.p0, U, T, { ...ex, _DzCopy: 0 });
@@ -496,9 +550,9 @@ function frameAt(now) {
     fsDraw(P.sky);
 
     if (pl) {
-        adaptCopies(dt);
         st.fxIn += dt;
         const enterMix = EnterMix(st.fxIn), fxT = tNow % 600;
+        adaptCopies(dt, (st.walkT < 1 && !!st.old) || enterMix > 0.02 || U._DzCwK[0] > 0.5);
         if (st.walkT < 1 && st.old) {
             st.walkT = Math.min(st.walkT + dt / st.walkDur, 1);
             // DzSkyMode.AppendWalk（立體粒子）：鏡頭直接從出發地穿過粒子飛到目的地，兩地的粒子在路上一顆一顆換手
