@@ -2,7 +2,7 @@
 //   data/、vendor/（大檔，換內容時一定會改 VERSION）：有存就直接用，沒有才下載
 //   其他（網頁、程式，都很小）：先上網拿最新的，網路不通才用存的；每次都跟伺服器確認有沒有更新（不然剛更新的 10 分鐘內會新舊混著用）
 //   資料有改就把 VERSION 加一，舊的存檔會整個清掉
-const VERSION = 'dz-2';
+const VERSION = 'dz-3';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
     for (const k of await caches.keys()) if (k !== VERSION) await caches.delete(k);
