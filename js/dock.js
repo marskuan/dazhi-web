@@ -203,7 +203,7 @@ body.shot .dz { display: none !important; }
 //   hole＝直拿時站在上面中間的小人 [左, 右, 下]（已經含空 M）：跟他同高的那一排分站兩邊
 //   stack（沒開相機、模型不會晃的時候）：點被框蓋住、線穿過別的框都要避開；直拿上下各一排放不下時，四個都排在模型的同一邊，疊兩排
 export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole = null) {
-    const g = M * u, E = 32 * u, i = pt ? 0 : 1, j = 1 - i;               // i＝一排裡面的方向，j＝離開模型的方向
+    const g = M * u, E = 12 * u, r = R * u, i = pt ? 0 : 1, j = 1 - i;               // i＝一排裡面的方向，j＝離開模型的方向
     const vis = [0, 1, 2, 3].filter(z => sp[z]), lo = safe[i], hi = safe[i + 2]; let win = null;
     const line = (ids, side, e) => {                                       // 一排：先各自對準自己的點，太近就推開到剛好 M
         const s = ids.map(z => wh[z][i]), a = ids.map((z, k) => clamp(sp[z][i] - s[k] / 2, lo, Math.max(lo, hi - s[k])));
@@ -212,7 +212,11 @@ export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole =
         }
         return ids.map((z, k) => { const b = [0, 0, 0, 0]; b[i] = a[k]; b[i + 2] = a[k] + s[k]; b[j] = side ? e : e - wh[z][j]; b[j + 2] = side ? e + wh[z][j] : e; return [z, b]; });
     };
-    const tip = (z, b) => { const p = sp[z], q = [0, 0]; q[i] = clamp(p[i], b[i] + E, b[i + 2] - E); q[j] = p[j] > b[j + 2] ? b[j + 2] : p[j] < b[j] ? b[j] : clamp(p[j], b[j], b[j + 2]); return q; };   // 線接在框的哪裡
+    const tip = (z, b) => {                                                // 線接在框的哪裡：盡量直直接過去；接到圓角那一段時往裡多伸一點（框疊在線上面，看起來剛好碰到框邊）
+        const p = sp[z], q = [0, 0]; q[i] = clamp(p[i], b[i] + E, b[i + 2] - E);
+        const o = Math.min(q[i] - b[i], b[i + 2] - q[i]), k = o < r ? r - Math.sqrt(r * r - (r - o) * (r - o)) : 0;
+        q[j] = p[j] > b[j + 2] ? b[j + 2] - k : p[j] < b[j] ? b[j] + k : p[j]; return q;
+    };
     const aside = r => {                                                   // 跟小人同高的那一排：分站他兩邊；站不下就扣分
         let c = 0; if (hole && r.length && r[0][1][1] < hole[2]) r.forEach(([z, b], n) => {
             const w = b[2] - b[0], left = r.length > 1 ? n === 0 : sp[z][0] < (hole[0] + hole[1]) / 2;
