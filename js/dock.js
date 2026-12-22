@@ -72,7 +72,7 @@ function trackColor(p, t) {
 const M = 42, G = 21, HT = 116, R = 58;
 const CELL = 181, RING = 88, ICO = 55, PADY = 42, CH = 180 + PADY;            // 一排＝圓環 88＋名稱＋數值，看得到的高度 180；CH＝兩排之間的距離
 const H_TAB = 116, H_MODE = 92, H_BARE = 118, H_ROW = 144, VPAD = 12, KNOB = 17;   // 滑桿卡：名稱的上緣、圓鈕的下緣、左右都離框 M
-const R1 = ['亮度', '白平衡', '我的設計', '規劃圖', '彩度', '地圖'], R2 = ['大小', '特效', '彩度', '色相', '動態'];   // 第一排（平常看得到的）、展開才有的
+const R1 = ['亮度', '白平衡', '我的設計', '規劃圖', '彩度', '地圖'], R2 = ['大小', '特效', '彩度', '色相', '動態', '說明'];   // 第一排（平常看得到的）、展開才有的
 
 // 行高（l1～l5、教學內文 lb）、按鈕裡名稱和數值的位置（nt、vt）
 const LH = f => Object.entries({ l1: 45, l2: 48, l3: 52, l4: 58, l5: 74, lb: 57.5, nt: RING + 8, vt: RING + 56 }).map(([k, v]) => `--${k}: ${f(v)};`).join(' ');
@@ -181,8 +181,10 @@ body[data-mode=street][data-from=table] #dz-exit { display: flex; }
 /* 規劃圖的分區標籤：標題＋兩行規則 → 三行，靠左；跟其他的框一樣黑底白字 */
 #dz-zl { inset: 0; z-index: 30; pointer-events: none; opacity: 0; }
 #dz-zl .z { position: absolute; left: 0; top: 0; width: 0; height: 0; }
-#dz-zl .ln { position: absolute; left: -.5px; width: 1px; bottom: 0; transform-origin: 50% 100%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
-#dz-zl .dt { position: absolute; left: calc(-5 * var(--u)); top: calc(-5 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); border-radius: 50%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
+/* 0.70 指示線和圓點：純白、不要黑色的外框；畫在同一張 SVG 裡，線才會正對圓點的中心（分開擺會各自對齊像素、差 1 格） */
+#dz-zl svg { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+#dz-zl .ln { stroke: #fff; stroke-width: 1px; }
+#dz-zl .dt { fill: #fff; r: calc(6 * var(--u)); }
 #dz-zl .pl { position: absolute; left: 0; top: 0; border-radius: calc(${R} * var(--u)); padding: calc(var(--pp, ${M - 12}) * var(--u)) calc(${M - 2} * var(--u)) calc((var(--pp, ${M - 12}) + 2) * var(--u)); text-align: left; white-space: nowrap; }
 #dz-zl .pl b { display: block; font-weight: 700; font-size: var(--t2); line-height: var(--l2); }
 #dz-zl .pl span { display: block; font-size: var(--t1); line-height: var(--l1); color: ${C.d}; }
@@ -297,8 +299,10 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         { name: '我的設計', icon: 7, plan: true, ps: [] },
         { name: '地圖', icon: 9, map: true, ps: [] },
         { name: '規劃圖', icon: 8, diag: true, ps: [] },
+        // 0.70 說明（只有街景有）：左邊那條白線拉出來的說明框。街景本來 7 顆，兩排分不平，加上它剛好 4＋4
+        { name: '說明', icon: 13, info: true, ps: [] },
     ];
-    for (const g of groups) { g.sel = 0; g.bounce = 0; g.alpha = 0; g.tog = !!(g.plan || g.map || g.diag); }
+    for (const g of groups) { g.sel = 0; g.bounce = 0; g.alpha = 0; g.tog = !!(g.plan || g.map || g.diag || g.info); }
     const all = groups.flatMap(g => g.ps);
     const tabbed = g => !g.modes && g.ps.length >= 3;
     const hideInSky = g => g.name === '特效' || g.name === '動態' || g.diag;
@@ -410,14 +414,15 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         wide = back || !(wide && isOn(g));
         if (g.tog) {   // 一鍵開關：開＝重的一下、關＝輕的兩下（我的設計、規劃圖的震動在 setDesign／setDiagram）
             open = null;
-            if (g.map) { mapOn = back || !mapOn; if (mapOn) H.heavy(); else H.double(); }                  // 0.59 小地圖
+            if (g.info) { if (isOn(g)) { D.target = 0; H.double(); } else { D.target = 1; H.heavy(); if (!roomy()) wide = false; makeRoom(); } }   // 放不下：先收回一排，再不行才收地圖
+            else if (g.map) { mapOn = back || !mapOn; if (mapOn) H.heavy(); else H.double(); }             // 0.59 小地圖
             else if (g.plan) { if (Plan.Diagram) showDesign(); else setDesign(!Plan.On); }   // 規劃圖開著時按「我的設計」：一律切到我的設計（不是把它關掉）
             else setDiagram(!Plan.Diagram);
         } else { H.tap(); open = g; g.card.style.display = 'block'; }
-        if (D.target > 0.5 && !roomy()) D.target = 0;                        // 說明框和滑桿（或地圖）放不下的時候，留後來打開的那一個
+        if (!g.info && D.target > 0.5 && !roomy()) D.target = 0;             // 說明框和滑桿（或地圖）放不下的時候，留後來打開的那一個
         refresh();
     }
-    const isOn = g => !!g.tog && (g.map ? mapOn : g.plan ? Plan.On && !Plan.Diagram : Plan.Diagram);   // 規劃圖開著時看不到我的設計 → 不亮
+    const isOn = g => !!g.tog && (g.info ? D.target > 0.5 : g.map ? mapOn : g.plan ? Plan.On && !Plan.Diagram : Plan.Diagram);   // 規劃圖開著時看不到我的設計 → 不亮
     // 說明框拉開時，下面放不放得下現在開著的滑桿卡／地圖（都沒有就只看按鈕列）：中間要空 M；直拿開地圖時，小人站在它們中間，也要算
     function roomy() {
         const u = U(), low = open ? open.card.offsetHeight / u : mapOn ? mapSize(mapBig ? 1 : 0)[1] : -M;
@@ -456,15 +461,15 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     }
 
     // 下方按鈕列的排法（DzControlUI.Relayout／LayoutDock）：畫面正下方中間，平常只有一排
-    //   直拿：第一排 5 顆，展開時其餘的長在上面一排；街景沒有規劃圖，那一格換成彩度，其他四顆的位置都不變
-    //   橫拿：第一排 6 顆（多放得下彩度），展開時往左右兩邊長出去，還是一排、第一排的位置也不變
+    //   直拿：展開時其餘的長在上面一排，兩排一樣多、一格對一格：模型 5＋5、街景 4＋4；框一樣寬，格子照顆數平分
+    //   橫拿：模型第一排 6 顆（多放得下彩度）、街景 4 顆，展開時往左右兩邊各長 2 顆，還是一排、第一排的位置也不變
     let lastSize = '', dockSky = false, DH = PADY + CH;
     function layout() {
-        const avail = innerWidth / U() - 2 * M, vis = groups.filter(g => !(dockSky && hideInSky(g))), by = n => vis.find(g => g.name === n);
-        const each = k => (avail - RING * k) / (k + 1) + RING;                 // k 顆放一排，左右每個空都一樣大時，一顆佔多寬
+        const avail = innerWidth / U() - 2 * M, vis = groups.filter(g => dockSky ? !hideInSky(g) : !g.info), by = n => vis.find(g => g.name === n);
+        const each = (k, w = avail) => (w - RING * k) / (k + 1) + RING;        // k 顆放一排，左右每個空都一樣大時，一顆佔多寬
         const stack = each(vis.length) < 150;                                 // 一排放不下全部 → 展開時疊成兩排
-        const main = R1.map(by).filter(g => g && !(stack && !dockSky && g.name === '彩度')), rest = R2.map(by).filter(g => g && !main.includes(g));
-        const n = main.length, r = rest.length, cell = Math.min(CELL, each(stack ? n : n + r)), half = r >> 1;
+        const main = R1.map(by).filter(g => g && !((stack || dockSky) && g.name === '彩度')), rest = R2.map(by).filter(g => g && !main.includes(g));
+        const n = main.length, r = rest.length, cell = stack ? each(n, Math.min(avail, 6 * CELL - RING)) : Math.min(CELL, each(n + r)), half = r >> 1;
         const put = (g, x, row) => { g.btn.style.left = `calc(50% + ${x - cell / 2} * var(--u))`; g.btn.style.width = `calc(${cell} * var(--u))`; g.btn.style.bottom = Math.round(CH * row * U()) - 1 + 'px'; };   // 整數像素：上下兩排的字距才會一樣
         main.forEach((g, k) => put(g, (k - (n - 1) / 2) * cell, 0));
         rest.forEach((g, k) => stack ? put(g, (Math.round((k + 0.5) / r * n - 0.5) - (n - 1) / 2) * cell, 1)      // 對齊第一排的格子，左右對稱
@@ -761,8 +766,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const ZL_SUB = [['雞南山・2200K', '只留感應步道燈'], ['離山 50 公尺・琥珀光', '每盞 ≤ 35%・燈背向山'], ['3000K・每盞 ≤ 35%', '22:00 關招牌'], ['3000K・每盞 ≤ 70%', '23:00 關看板']];
     const zlEl = el('div', 'dz'); zlEl.id = 'dz-zl';
     const zls = ZL_TITLE.map((t, z) => {
-        const r = el('div', 'z', zlEl);
-        const ln = el('div', 'ln', r); el('div', 'dt', r);
+        const r = el('div', 'z', zlEl, '<svg><path class="ln"/><circle class="dt" r="2.3"/></svg>'), ln = r.querySelector('.ln');
         const pl = el('div', 'dz-panel pl', r, `<b>${t}</b><span>${ZL_SUB[z][0]}</span><span>${ZL_SUB[z][1]}</span>`);
         return { r, pl, ln, d: null };
     });
@@ -804,7 +808,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
             L.hid = L.hop || (mapOn && mapBig && !pt && !open) || (busy && !(L.o > 0)) || !!at.bad?.[z] || inR(b) || cov.some(inR) || b[1] < safe[1] - 3 || b[3] > safe[3] + 3 || obs.some(q => L.d[0] < q[2] + 2 && L.d[0] + w > q[0] - 2 && L.d[1] < q[3] + 2 && L.d[1] + h > q[1] - 2) || !!man && hits([L.d[2], L.d[3]], p, L.hid ? [man[0] - 4 * u, man[1] - 4 * u, man[2] + 4 * u, man[3] + 4 * u] : man);   // 最後：引線會劃過小人也先淡掉（劃過標題、地圖不管：手拿著看時會太常不見）。橫拿看大地圖時全部先收起來：點都在地圖後面
             L.o = moveTo(L.o ?? 0, L.hid ? 0 : 1, k === 1 ? 1 : dt * (L.hop ? 10 : 6)); L.r.style.opacity = L.o;
             const x = mid(p[0]), y = mid(p[1]); L.r.style.transform = `translate(${x}px, ${y}px)`; L.pl.style.transform = `translate(${px(p[0] + d[0]) - x}px, ${px(p[1] + d[1]) - y}px)`;
-            L.ln.style.height = Math.hypot(d[2], d[3]) + 'px'; L.ln.style.transform = `rotate(${Math.atan2(d[2], -d[3])}rad)`;
+            const q = `M0 0L${d[2].toFixed(2)} ${d[3].toFixed(2)}`; if (q !== L.q) L.ln.setAttribute('d', L.q = q);
         });
     }
 
@@ -980,7 +984,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const tut = makeTutorial({ el, H, onOpen: () => close() });
 
     // ---------------------------------------------------------------- 每幀
-    let lastT = now(), cssU = 0;
+    let lastT = now(), cssU = 0, infoOn = false;
     const syncU = () => { const u = U(); if (u !== cssU) doc.documentElement.style.setProperty('--u', (cssU = u) + 'px'); };   // CSS 和程式用同一個單位（手機有網址列時，100vh 比看得到的高度大）
     function update() {
         requestAnimationFrame(update); syncU();
@@ -990,6 +994,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         if (held) lastTouch = t;                                               // 手指還按著：不算放著不動
         if (t - lastTouch > 12 && (open || wide)) close();                    // 放著不動 12 秒才自己收回一排
         if (chipHideAt > 0 && t > chipHideAt) { chip.classList.remove('on'); chipHideAt = -1; }
+        if ((D.target > 0.5) !== infoOn) { infoOn = !infoOn; refresh(); }       // 說明框也會被白線拉開、往左撥收起、放不下自己收：「說明」那顆跟著亮、滅
         if (dockSky !== skyHide) { dockSky = skyHide; close(); wideT = 0; layout(); skyLayout(); }
         if (wideT !== (wide ? 1 : 0)) { wideT = moveTo(wideT, wide ? 1 : 0, dt / 0.28); applyWide(); }
         if (innerWidth + 'x' + innerHeight !== lastSize) { layout(); skyLayout(); }   // 轉向、或視窗大小變了（分割畫面、摺疊機、電腦拉視窗）都重排

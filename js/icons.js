@@ -1,6 +1,6 @@
 // 圖示：全部是線條，24×24 的格子、同一種粗細（1.75）、圓頭圓角；網站直接用，App 的 DzIcons.cs 由 tools/icons-to-unity.mjs 從這裡轉過去
 //   d＝要描的線（SVG 路徑，只用 M L H V A C Z）；dot＝實心小點 [x, y, 半徑]
-//   0 亮度　1 白平衡　2 彩度　3 色相　4 動態　5 大小　6 特效　7 我的設計　8 規劃圖　9 地圖　10 返回　11 問號　12 辨識引擎（只有 App 有）
+//   0 亮度　1 白平衡　2 彩度　3 色相　4 動態　5 大小　6 特效　7 我的設計　8 規劃圖　9 地圖　10 返回　11 問號　12 辨識引擎（只有 App 有）　13 說明
 export const STROKE = 1.75;
 export const ICONS = [
     // 0 太陽：中間一個圓＋八道光
@@ -29,5 +29,7 @@ export const ICONS = [
     { d: 'M7.25 7.75 A4.75 4.75 0 1 1 14.05 12.03 C12.6 12.8 12 13.8 12 15.4', dot: [[12, 20.1, 1.3]] },
     // 12 掃描框：四個角＋中間一點
     { d: 'M2.75 8 L2.75 5.25 A2.5 2.5 0 0 1 5.25 2.75 L8 2.75 M16 2.75 L18.75 2.75 A2.5 2.5 0 0 1 21.25 5.25 L21.25 8 M21.25 16 L21.25 18.75 A2.5 2.5 0 0 1 18.75 21.25 L16 21.25 M8 21.25 L5.25 21.25 A2.5 2.5 0 0 1 2.75 18.75 L2.75 16', dot: [[12, 12, 2.4]] },
+    // 13 說明：小寫的 i（外面的圓環就是它的圈）
+    { d: 'M9.25 10 L12.25 10 L12.25 20 M8.75 20 L15.75 20', dot: [[12, 4.6, 1.6]] },
 ];
 export const icon = (i, cls = 'dz-ic') => { const c = ICONS[i]; return `<svg viewBox="0 0 24 24" class="${cls}" fill="none" stroke="currentColor" stroke-width="${STROKE}" stroke-linecap="round" stroke-linejoin="round"><path d="${c.d}"/>${(c.dot || []).map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="${p[2]}" fill="currentColor" stroke="none"/>`).join('')}</svg>`; };
