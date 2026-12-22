@@ -681,6 +681,7 @@ function bindUI() {
     const dpr = () => canvas.width / Math.max(canvas.clientWidth, 1);
     let drag = null, lastTap = 0, lastTapXY = [0, 0], pinch = null; const pts = new Map(); let orbDrag = null, z0 = 1;
     const tp = (fn, e) => { const h = tableHit(e.clientX, e.clientY); TouchPlay[fn](e.pointerId, h ? h[0] : null, h ? h[1] : null, e.clientX * dpr(), e.clientY * dpr()); };
+    const onHill = (x, y) => { const r = tableRay(x, y); return !!r && !!modelHit(r.o, r.d); };      // 新四塊的山高 6 公分：點山頂時，平板那一面已經在模型外面了
     const onBoard = h => h && h[0] > BOX.x0 * 2500 - 40 && h[0] < BOX.x1 * 2500 + 40 && h[1] > BOX.z0 * 2500 - 40 && h[1] < BOX.z1 * 2500 + 40;
     TouchPlay.hitTest = (sx, sy) => tableHit(sx / dpr(), sy / dpr());
     TouchPlay.onToast = m => toast(m, 900);
@@ -691,7 +692,7 @@ function bindUI() {
         canvas.setPointerCapture(e.pointerId);
         if (st.mode === 'table') {
             const h = tableHit(e.clientX, e.clientY);
-            if (!ar && !onBoard(h) && pts.size === 0) { orbDrag = { id: e.pointerId, x: e.clientX, y: e.clientY }; H.touch(); return; }
+            if (!ar && !onBoard(h) && pts.size === 0 && !(WIN.length && onHill(e.clientX, e.clientY))) { orbDrag = { id: e.pointerId, x: e.clientX, y: e.clientY }; H.touch(); return; }
             pts.set(e.pointerId, [e.clientX, e.clientY]); tp('down', e); return;
         }
         if (st.mode !== 'street') return;
