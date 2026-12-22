@@ -1596,7 +1596,8 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     const gsCut = f(GsR * f(0.9));
     if (gsOn) budget = Math.max(60000, budget - gsN);
     const most = f(budget * f(1.1)), treeMax = f(budget * f(0.4));      // 每個地點都排到滿：budget…budget × 1.1；樹最多佔四成
-    let A = f(0.0118), cd = null, trees = null;
+    const want = f(f(1.05) * budget);
+    let A = f(0.0118), cd = null, trees = null, nD = 0, nT = 0;
     const lay = ST => {                     // 用間距 A 排一次，回傳有幾顆（ST＞1：只排 1/ST，乘回來當估計）
         cd = new CdList(ST > 1 ? budget >> 2 : budget + (budget >> 1));
         const r0 = new NetRandom(20261215);
@@ -1605,18 +1606,21 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
         if (gsOn) { const F = cd.f; cd.removeAll((i) => Hz(F[i * 9], F[i * 9 + 2], GsSpot) < gsCut); }
         trees = SCAN ? Trees(eye, A, H, ST) : null;
         if (gsOn && trees !== null) { const F = trees.f; trees.removeAll((i) => Hz(F[i * 13], F[i * 13 + 2], GsSpot) < gsCut); }
-        if (ST === 1 && trees !== null && trees.n > treeMax) {
-            const kt = f(treeMax / trees.n); let ti = 0;
+        nD = cd.n * ST; nT = trees !== null ? trees.n * ST : 0;
+        const cap = Math.max(treeMax, f(want - nD));      // 樹林深處看得到的房子和地面太少：剩下的份額給樹，總數還是滿的
+        if (ST === 1 && nT > cap) {
+            const kt = f(cap / trees.n); let ti = 0;
             trees.removeAll(() => HI(ti++, 7, 3, 102) > kt);
         }
-        return cd.n * ST + (trees !== null ? Math.min(trees.n * ST, treeMax) : 0);
+        return nD + Math.min(nT, cap);
     };
-    const fit = tot => { A = clamp(f(A * f(sqrt(f(tot / f(f(1.05) * budget))))), f(0.0025), f(0.05)); };
-    fit(lay(8)); fit(lay(8));               // 先估兩次要多密（各只排八分之一，很快），通常接著排一次就剛好
+    // 顆數跟間距的平方成反比。樹超過四成的地方（山上）樹的顆數是固定的，不會再跟著變密 → 只照房子和地面去算，才能一次排到滿
+    const fit = () => { const full = nT * want > treeMax * (nD + nT); A = clamp(f(A * f(sqrt(f(full ? nD / f(want - treeMax) : (nD + nT) / want)))), full ? f(0.005) : f(0.0025), f(0.05)); };
+    lay(8); fit(); lay(8); fit();           // 先估兩次要多密（各只排八分之一，很快），通常接著排一次就剛好
     for (let it = 0; it < 3; it++) {
         const tot = lay(1);
         if ((tot >= budget && tot <= most) || it === 2) break;
-        fit(tot);
+        fit();
     }
     const nTree = trees !== null ? trees.n : 0;
     const nCand = cd.n + nTree;
