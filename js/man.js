@@ -37,6 +37,10 @@ export function runPose(no, yaw) {
     return { ft: 1, sw: 0, yaw, x: 0, y: 0, hx: (2 + 2.5 * w) * s, hy: R[0] * (1 + 0.5 * w), ln: 15, rl: -(4 + 4 * w) * s, nod: -4, tl: (3 + 3 * w) * s, L: arm(L), R: arm(R), l: leg(L), r: leg(R) };
 }
 
+// 動多少就跑多大步：amp 0…1（0＝只是站在那個方向、手放下；1＝整個跑開）。走得慢、原地等的時候步子小
+const EASY = { ...STAND, ft: 1, ln: 4, L: [0, 20, 14, 0, 1], R: [0, 20, 14, 0, 1], l: [0, 7, 0, 0, 80], r: [0, 7, 0, 0, 80] };
+export const goPose = (no, yaw, amp = 1) => amp >= 1 ? runPose(no, yaw) : mixP({ ...EASY, yaw }, runPose(no, yaw), amp);
+
 // 被拎著：從後頸提起來（那一點不動），整個人掛著晃：肩膀被提高、上臂撐開、前臂甩來甩去，兩腳離地輪流亂蹬、腳尖往下垂
 //   no＝第幾張、sw＝身體被甩到哪（度，正＝腳往右）、lag＝腿再多甩幾度、fr＝慌張的程度 0…1
 export function heldPose(no, sw = 0, lag = 0, fr = 1) {

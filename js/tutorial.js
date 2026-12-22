@@ -6,7 +6,7 @@
 //     不夠遠就彈回原位；第一頁再往右拉有阻力；頁點跟著滑動的進度變亮
 //   0.72 教學的字全部用手寫字：清松手寫體1（作者 游清松 Jason Yu Ching Sung，SIL Open Font License 1.1），裁成用到的字、改名 DzHand；改了文字、有新的字要重新裁一次（data/README.md）
 import { icon } from './icons.js';
-import { manLines, STAND, heldPose, runPose, jumpAt, JUMP_LEN, MAN_FPS } from './man.js';
+import { manLines, STAND, heldPose, runPose, goPose, jumpAt, JUMP_LEN, MAN_FPS } from './man.js';
 const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand2.woff', import.meta.url).href;
 const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -428,7 +428,7 @@ function buildPages() {
             SetFg(f1, a1, fa1, d1); SetFg(f2, a2, fa2, true);
         };
     }
-    // 3D 圖：幾個立體的房子（第 8、10 頁）
+    // 3D 圖：幾個立體的房子（第 10 頁）
     const houses = s => {
         const d3 = SNode(s);
         for (const [x, y, w, h] of [[-52, -16, 40, 62], [6, -34, 46, 34], [50, 2, 34, 78], [-6, 30, 38, 30]]) {
@@ -459,19 +459,19 @@ function buildPages() {
         };
         return { g, turn };
     };
-    // 8 地圖：左下平面圖、右上 3D 圖；點一下變成可以轉的地球儀
+    // 8 地圖：在左下角（模型畫面＝平面、街景＝立體）；點一下變成可以轉的地球儀，小人在球頂上跟著跑
     {
-        const p = NewPage('地圖', '按「地圖」：左下角是平面圖；\n在街景裡，右上角還有一張 3D 的。\n點一下，地圖會變成一顆地球儀：\n單指轉、兩指縮放，再點一下縮回去。', 6.4);
-        const s = p.stage, d3 = houses(s), ball = globe(s);
-        d3.pos = V(150, 112);                                                          // 右上角留給叉
+        const p = NewPage('地圖', '按「地圖」，地圖就在左下角；點一下，\n會變成一顆地球儀：單指轉、兩指縮放，\n小人會在上面跟著跑。\n再點一下，就縮回去。', 6.4);
+        const s = p.stage, ball = globe(s), pg = SNode(s), man = Dd(pg, 'man', 6.5, W); man.pos = V(0, 60);
         const cS = V(-191, -145), sm = SNode(s); sm.pos = cS; SBox(sm, V(0, 0), V(170, 102), 26, Al(W, 0.9)); const view = SNode(sm); view.clip = true; view.w = 164; view.h = 96;
         const rnd = Rng(21); for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) SBox(view, V((-120 + i * 60 + rnd.next() * 8) * 0.57, (-82 + j * 55 + rnd.next() * 6) * 0.57), V((36 + rnd.next() * 12) * 0.57, (30 + rnd.next() * 12) * 0.57), 4, Al(W, 0.8));
-        const r1 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s), O = V(0, -6);
+        const r1 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s), O = V(0, -58);
         p.tick = t => {
             const big = Ez(Ph(t, 0.8, 1.35)) * (1 - Ez(Ph(t, 5.0, 5.5)));
-            d3.alpha = sm.alpha = 1 - Ph(big, 0, 0.4);
+            sm.alpha = 1 - Ph(big, 0, 0.4);
             const e = Ez(Ph(t, 1.7, 3.0)), z = Ez(Ph(t, 3.4, 4.2)), yaw = 14 - 95 * e, pit = 24 - 22 * Math.sin(Math.PI * e) + 10 * e;
-            ball.g.pos = vl(cS, O, big); ball.g.scale = lerp(0.3, 1 + 0.3 * z, big); ball.g.alpha = Ph(big, 0.15, 0.7); ball.turn(yaw, pit);
+            ball.g.pos = vl(cS, O, big); ball.g.scale = lerp(0.3, 0.8 + 0.14 * z, big); ball.g.alpha = Ph(big, 0.15, 0.7); ball.turn(yaw, pit);
+            const ra = Ph(t, 1.72, 1.9) * (1 - Ph(t, 2.8, 2.98)); pg.pos = V(0, O[1] + 150 * (0.8 + 0.14 * z) + 6); pg.scale = 0.86; man.col = Al(W, Ph(big, 0.5, 0.95)); man.pose = ra > 0 ? goPose(Math.floor((t - 1.72) * MAN_FPS), 90, ra) : null;      // 手指往左轉、球面往左跑，他往右跑
             let p1 = cS, p2 = V(0, 0), a1 = 0, a2 = 0, dn = false;
             if (t < 1.4) { p1 = Mv(t, 0.2, 0.6, V(-40, -60), cS); a1 = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.0, 1.2)); dn = t > 0.65 && t < 0.78; }
             else if (t < 3.25) { p1 = va(O, V(110 - 215 * e, -20 + 46 * Math.sin(Math.PI * e))); a1 = Ph(t, 1.4, 1.6) * (1 - Ph(t, 3.05, 3.25)); dn = t > 1.62; }
@@ -511,31 +511,31 @@ function buildPages() {
             const tk = Ph(t, T1 + 0.9, T1 + 1.1) * (1 - Ph(t, T2 - 0.3, T2)); SetA(toastB, tk); SetA(toastT, tk);
         };
     }
-    // 10 收起：四邊都一樣，往那一邊滑
+    // 10 收起：上、下、左三邊，往那一邊滑
     {
-        const p = NewPage('收起成一條線', '四邊都能收：往那一邊滑，就滑出去，\n只剩一條線；同一邊的東西一起收。\n下面的按鈕列展開時，要滑兩次。\n點那條線（或往回滑），就拉出來。', 6.4);
+        const p = NewPage('收起成一條線', '上面、下面、左邊都能收：往那一邊滑，\n只剩一條線；同一邊的東西一起收。\n下面的按鈕列展開時，要滑兩次。\n點那條線（或往回滑），就拉出來。', 6.4);
         const s = p.stage, dk = SNode(s);
         SBox(dk, V(0, 0), V(330, 80), 30, Al(W, 0.5));
         for (let i = 0; i < 4; i++) SRing(dk, V(-117 + i * 78, 0), 52, Al(W, 0.55));
         const tp = SNode(s); SRing(tp, V(-250, 0), 42, Al(W, 0.7)); SText(tp, '?', 22, W, V(-250, 0)); SetSeg(SLine(tp, 3, Al(W, 0.8)), V(-150, 0), V(110, 0));
         for (let i = 0; i < 9; i++) SetSeg(SLine(tp, 3, Al(W, 0.8)), V(-140 + i * 30, 0), V(-140 + i * 30, i % 4 ? 10 : 18));
         const rt = houses(s);
-        const bl = SLine(s, 6, W), tl = SLine(s, 6, W), rl = SLine(s, 6, W); SetSeg(bl, V(-60, -190), V(60, -190)); SetSeg(tl, V(-60, 190), V(60, 190)); SetSeg(rl, V(284, -48), V(284, 48));
+        const bl = SLine(s, 6, W), tl = SLine(s, 6, W), rl = SLine(s, 6, W); SetSeg(bl, V(-60, -190), V(60, -190)); SetSeg(tl, V(-60, 190), V(60, 190)); SetSeg(rl, V(-284, -48), V(-284, 48));
         const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
         p.tick = t => {
             const k1 = Ez(Ph(t, 0.8, 1.2)) * (1 - Ez(Ph(t, 4.3, 4.7))), k2 = Ez(Ph(t, 2.0, 2.4)) * (1 - Ez(Ph(t, 5.0, 5.4))), k3 = Ez(Ph(t, 3.1, 3.5)) * (1 - Ez(Ph(t, 5.7, 6.1)));
             dk.pos = V(0, -152 - k1 * 110); dk.alpha = 1 - k1; SetA(bl, 0.9 * k1);
             tp.pos = V(0, 158 + k2 * 90); tp.alpha = 1 - k2; SetA(tl, 0.9 * k2);
-            rt.pos = V(200 + k3 * 150, 0); rt.alpha = 1 - k3; SetA(rl, 0.9 * k3);
+            rt.pos = V(-200 - k3 * 150, 0); rt.alpha = 1 - k3; SetA(rl, 0.9 * k3);
             let fp, fa, dn = false;
             if (t < 1.4) { fp = t < 0.65 ? Mv(t, 0.15, 0.55, V(150, -60), V(40, -152)) : Mv(t, 0.65, 1.1, V(40, -152), V(40, -230)); fa = Ph(t, 0.1, 0.25) * (1 - Ph(t, 1.15, 1.35)); dn = t > 0.6 && t < 1.1; }
             else if (t < 2.6) { fp = t < 1.85 ? Mv(t, 1.4, 1.75, V(120, 60), V(20, 150)) : Mv(t, 1.85, 2.3, V(20, 150), V(20, 216)); fa = Ph(t, 1.4, 1.55) * (1 - Ph(t, 2.35, 2.55)); dn = t > 1.8 && t < 2.3; }
-            else if (t < 3.7) { fp = t < 3.0 ? Mv(t, 2.6, 2.9, V(80, -60), V(190, 0)) : Mv(t, 3.0, 3.4, V(190, 0), V(290, 0)); fa = Ph(t, 2.6, 2.75) * (1 - Ph(t, 3.45, 3.65)); dn = t > 2.95 && t < 3.4; }
+            else if (t < 3.7) { fp = t < 3.0 ? Mv(t, 2.6, 2.9, V(-80, -60), V(-190, 0)) : Mv(t, 3.0, 3.4, V(-190, 0), V(-290, 0)); fa = Ph(t, 2.6, 2.75) * (1 - Ph(t, 3.45, 3.65)); dn = t > 2.95 && t < 3.4; }
             else if (t < 4.6) { fp = Mv(t, 3.75, 4.1, V(150, -90), V(0, -190)); fa = Ph(t, 3.75, 3.9) * (1 - Ph(t, 4.35, 4.5)); dn = t > 4.18 && t < 4.3; }
             else if (t < 5.3) { fp = Mv(t, 4.6, 4.85, V(100, 80), V(0, 190)); fa = Ph(t, 4.6, 4.7) * (1 - Ph(t, 5.1, 5.25)); dn = t > 4.9 && t < 5.02; }
-            else { fp = Mv(t, 5.3, 5.55, V(170, 60), V(280, 0)); fa = Ph(t, 5.3, 5.4) * (1 - Ph(t, 5.85, 6.05)); dn = t > 5.6 && t < 5.72; }
+            else { fp = Mv(t, 5.3, 5.55, V(-170, 60), V(-280, 0)); fa = Ph(t, 5.3, 5.4) * (1 - Ph(t, 5.85, 6.05)); dn = t > 5.6 && t < 5.72; }
             SetFg(f, fp, fa, dn);
-            SetRip(rip, t < 4.8 ? V(0, -190) : t < 5.5 ? V(0, 190) : V(284, 0), t < 4.8 ? Ph(t, 4.22, 4.75) : t < 5.5 ? Ph(t, 4.94, 5.45) : Ph(t, 5.64, 6.2), 70);
+            SetRip(rip, t < 4.8 ? V(0, -190) : t < 5.5 ? V(0, 190) : V(-284, 0), t < 4.8 ? Ph(t, 4.22, 4.75) : t < 5.5 ? Ph(t, 4.94, 5.45) : Ph(t, 5.64, 6.2), 70);
         };
     }
     pages.forEach(setOrder);

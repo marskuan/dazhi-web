@@ -285,11 +285,11 @@ async function startStreetOnly() {
 async function travel(find, { miss, say = () => '走過去…', fail = '進不去', to = win, dir = null, done = null, jump = '', drop = null }) {      // jump＝不用走的：原地散開、到新的地方再聚起來（DEMO 用；內容是等的時候顯示的字）；drop＝做好時已經不用去了
     if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
     st.busy = true; let nw = null; if (!jump) oriStart();                                  // iPhone 要在手指點下去的當下問權限
+    st.dir = st.mode !== 'street' ? null : dir && Math.hypot(dir[0], dir[2]) > 0.01 ? dir : headVec(); st.going = true;      // 小人從現在開始跑，到了（或走不成）才停：下載、生成要等多久都一樣
     try {
         if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或上次沒載成功）就現在載
         const inS = st.mode === 'street' && !!st.place;
         if (to !== win) { toast(jump || (inS ? '走到下一區，載入街景…' : '載入這一區的街景…'), 20000); nw = await openWin(to); }
-        if (inS) { st.going = !jump; st.dir = dir && Math.hypot(dir[0], dir[2]) > 0.01 ? dir : headVec(); }
         const lk = nw ? nw.link : link, pl = await find(lk, to);
         if (!pl) { toast(miss); return; }
         const walk = inS && !nw && !jump;
@@ -328,11 +328,11 @@ function demoTick() {                                                          /
     if (go === 'best') {
         demoBack ??= { src: st.place.src, win, at: st.place, yaw: look.yaw, pitch: look.pitch, az: cam.az, alt: cam.alt, zoom: cam.zoom, s: cam.sensor };
         if (Math.hypot(g[0] - BEST.x, g[2] - BEST.z) < 4) { face(BEST.az, BEST.alt); return; }      // 本來就站在那裡：轉過去就好
-        travel((lk, w) => lk.go(BEST.x - w.ox, BEST.z - w.oz), { to: winAt(BEST.x, BEST.z), jump: 'DEMO 開始，走到最好看的街景…', miss: '', fail: '最好看的街景載不到', drop: () => demoWant === 'back', done: () => face(BEST.az, BEST.alt) });
+        travel((lk, w) => lk.go(BEST.x - w.ox, BEST.z - w.oz), { to: winAt(BEST.x, BEST.z), jump: 'DEMO 開始，走到最好看的街景…', dir: [BEST.x - g[0], 0, BEST.z - g[2]], miss: '', fail: '最好看的街景載不到', drop: () => demoWant === 'back', done: () => face(BEST.az, BEST.alt) });
     } else {
         const b = demoBack, turnBack = () => { if (cam.sensor && b.s) { look.yaw = b.yaw; look.pitch = b.pitch; look.mid = null; } else if (!cam.sensor) { cam.az = b.az; cam.alt = b.alt; } else { look.yaw = wrap180(look.yaw + b.az - heading()); look.pitch = 0; } look.vx = look.vy = look.ease = 0; look.oct = null; cam.zoom = b.zoom; demoBack = null; };
         if (st.place === b.at || Math.hypot(g[0] - gx(b), g[2] - gz(b)) < 1) { turnBack(); return; }      // 還沒走就停了、本來就在這裡
-        travel(async () => b.src, { to: b.win, jump: '恢復原狀，走回剛剛的地方…', miss: '', fail: '回不去剛剛的地方', drop: () => demoWant === 'best', done: turnBack }).then(() => { if (demoBack === b && !demoWant) demoBack = null; });      // 沒走成（斷線）：留在這裡，下次開始再重新記
+        travel(async () => b.src, { to: b.win, jump: '恢復原狀，走回剛剛的地方…', dir: [gx(b) - g[0], 0, gz(b) - g[2]], miss: '', fail: '回不去剛剛的地方', drop: () => demoWant === 'best', done: turnBack }).then(() => { if (demoBack === b && !demoWant) demoBack = null; });      // 沒走成（斷線）：留在這裡，下次開始再重新記
     }
 }
 const gx = b => b.src.stand[0] + b.win.ox, gz = b => b.src.stand[2] + b.win.oz;
@@ -344,14 +344,17 @@ function requestStreet(o, d) {
 // 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z)
 const requestStreetAt = (x, z) => { const p = mapPose(); return travel((lk, w) => lk.enterAt(x - w.ox, z - w.oz), { to: winAt(x, z), miss: '放在模型範圍裡再試一次', dir: p && [x - p.x, 0, z - p.z] }); };
 // 小地圖上「你在這裡」（DzControlUI.ArPose／DzSkyMode.MapPose）：真實公尺＋朝向（北＝0°、順時針）
+//   run＝在走的話，往畫面的哪邊走（0＝往前、90＝往右、180＝朝我們）；gait＝腳步 [一秒跑幾圈（兩步）、步子多大]：等載入的時候小步跑，畫面動多快就跑多快
+const GAIT_WAIT = [1.2, 0.7];
 function mapPose() {
     if (st.mode === 'street' && st.place) {
+        const wk = st.walkT < 1 && !!st.old, ws = p => s01(s01(clamp01(p))), v = wk ? (ws(st.walkT + 0.02) - ws(st.walkT - 0.02)) / 0.04 : 0;
         const e = st.walkT < 1 && st.old ? lerp3(st.old.eye, st.place.eye, s01(s01(st.walkT))) : st.place.eye;
-        const o = st.place.org; return { x: e[0] + o[0], y: e[1] - 1.6, z: e[2] + o[1], head: heading(), run: (st.going || (st.walkT < 1 && st.old)) && st.dir ? wrap180(Math.atan2(st.dir[0], st.dir[2]) / D2R - heading()) : null };       // y＝腳下的地面（眼睛高 1.6）；run＝在走的話，往畫面的哪邊走（0＝往前、90＝往右、180＝朝我們）
+        const o = st.place.org; return { x: e[0] + o[0], y: e[1] - 1.6, z: e[2] + o[1], head: heading(), run: (st.going || wk) && st.dir ? wrap180(Math.atan2(st.dir[0], st.dir[2]) / D2R - heading()) : null, gait: wk ? [1.1 + 0.6 * v, 0.7 + 0.3 * Math.min(v, 1)] : GAIT_WAIT };       // y＝腳下的地面（眼睛高 1.6）
     }
     const c = st.tcam; if (st.mode !== 'table' || !c) return null;
     const d = add(c.uCamF, c.uCamU);                                         // 跟 App 一樣：前方＋上方（往下看的時候也有方向）
-    return { x: c.uCamPos[0] * 2500, z: c.uCamPos[2] * 2500, head: Math.atan2(d[0], d[2]) / D2R, busy: st.busy };
+    return { x: c.uCamPos[0] * 2500, z: c.uCamPos[2] * 2500, head: Math.atan2(d[0], d[2]) / D2R, run: st.going ? 0 : null, gait: GAIT_WAIT };
 }
 // 規劃圖的標籤：四個點的位置（模型座標）投影到畫面（CSS 像素），看不到是 null；.box＝模型的範圍
 function zoneScreen() {
@@ -918,5 +921,5 @@ window.__go = async (x, z, az, alt) => {   // 測試用：直接站到模型座�
     const p = await goTo(x, z), np = await makePlace(await link.build(p));      // 先換好視窗才問 link
     freePlace(st.place); st.place = np; st.walkT = 1; if (az !== undefined) cam.az = az; if (alt !== undefined) cam.alt = alt; return np.info;
 };
-window.__st = st; window.__cam = cam; window.__prm = prm; window.__ui = () => ui;
+window.__st = st; window.__cam = cam; window.__prm = prm; window.__ui = () => ui; window.__link = () => link; window.__walk = walkForward; window.__drop = pegDrop; window.__head = heading;
 init().catch(e => { console.error(e); status(/WebGL2/.test(e.message) ? '這個瀏覽器不支援 WebGL2' : '啟動失敗，檢查網路後重新整理'); });
