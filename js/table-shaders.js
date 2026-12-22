@@ -51,6 +51,8 @@ uniform vec4 _DzSilkCol;
 // 色彩波紋（ColorWave）
 uniform vec4 _DzCw[24];
 uniform vec4 _DzCw2[24];
+uniform vec4 _DzCw3[24];
+uniform vec4 _DzPaint;
 uniform vec4 _DzCwK;
 
 uniform mat4 uVP, uObjToWorld;
@@ -89,6 +91,15 @@ vec3 SwimField(vec3 q, float t)
     return d;
 }
 
+// 0.76 換顏色：一種光（0 住家、1 店面、2 高樓）換成指定的顏色，亮度照原本的。P＝三種光各自的顏色（彩度 0…100 × 1000 ＋ 色相 0…360）、w＝換到幾成 × 100（整數）＋整片同一個色相幾成（小數）
+vec3 PaintCol(float e) { float s = floor(e / 1000.0), h = (e - s * 1000.0) / 60.0; vec3 k = mix(vec3(1.0, 1.0, 1.0), clamp(abs(mod(h + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0), s * 0.01); return k * k; }
+float PaintI(vec3 c) { c = max(c, 0.0); return 0.35 * max(c.r, max(c.g, c.b)) + 0.4 * dot(c, vec3(0.2126, 0.7152, 0.0722)) + (c.r + c.g + c.b) / 12.0; }
+vec3 PaintP(vec3 c, float kind, vec4 P)
+{
+    float am = floor(P.w) * 0.01; if (am <= 0.0) return c;
+    vec3 q = PaintCol(kind > 1.5 ? P.z : (kind > 0.5 ? P.y : P.x));
+    return mix(c, q * (PaintI(c) / max(PaintI(q), 0.05)), am);
+}
 vec3 GradeP(vec3 c, vec3 p)   // p＝（白平衡、色相、彩度）
 {
     float tw = clamp(p.x, -1.0, 1.0);
@@ -265,14 +276,14 @@ void main()
     msz *= 1.0 + 0.6 * tf + 0.5 * ringSum;
     bm *= 1.0 + 1.2 * tf + 1.8 * ringSum;
     // ---- 色彩波紋：這顆光點現在該用哪一刻的顏色（離模型中央越遠越晚）；正在變色的那一圈亮一下、往外往上推一點 ----
-    vec3 gp = vec3(_DzTemp, _DzHue, _DzSat);
+    vec3 gp = vec3(_DzTemp, _DzHue, _DzSat); vec4 pa = _DzPaint, pb = _DzPaint; float pf = 0.0;
     if (_DzCwK.x > 0.5)
     {
         vec2 cq = pr.xz - (_DzZoneOrg.xy + _DzZoneSize.xy * 0.5);
         float cd = length(cq);
         float cf = clamp(cd * _DzCwK.z * _DzCwK.y, 0.0, 22.99), ci = floor(cf);
         vec4 ch = mix(_DzCw[int(ci)], _DzCw[int(ci) + 1], cf - ci);
-        gp = ch.xyz;
+        gp = ch.xyz; pa = _DzCw3[int(ci)]; pb = _DzCw3[int(ci) + 1]; pf = cf - ci;
         disp += vec3(cq.x / max(cd, 1.0) * 5.0, 7.0, cq.y / max(cd, 1.0) * 5.0) * ch.w;
         // 波經過時光點往上鼓起來一次再回去，同時被亂流攪一下（只往上，不鑽到桌面下），波一過就回到原位
         vec4 ch2 = mix(_DzCw2[int(ci)], _DzCw2[int(ci) + 1], cf - ci);
@@ -310,7 +321,9 @@ void main()
     vec3 lc = _DzColHome.rgb;
     lc = (aUV3.x > 0.5) ? _DzColShop.rgb : lc;
     lc = (aUV3.x > 1.5) ? _DzColTower.rgb : lc;
-    lc = mix(lc, _DzSilkCol.rgb, sat(silkA * 1.6));      // 飄遠的：從亮心的白紫變成深藍
+    float sk = sat(silkA * 1.6);
+    if (pa.w + pb.w > 0.0) lc = mix(mix(PaintP(lc, aUV3.x, pa), PaintP(_DzSilkCol.rgb, 0.0, pa), sk), mix(PaintP(lc, aUV3.x, pb), PaintP(_DzSilkCol.rgb, 0.0, pb), sk), pf);
+    else lc = mix(lc, _DzSilkCol.rgb, sk);               // 飄遠的：從亮心的白紫變成深藍
     lc = GradeP(lc, gp);
     float planK = 1.0;
     if (_DzPlan > 0.001)

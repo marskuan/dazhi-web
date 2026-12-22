@@ -25,6 +25,8 @@ uniform sampler2D _DzLm0, _DzLm1;
 uniform vec4 _DzLmK, _DzLmBin, _DzLmLampCol, _DzLmWinCol;
 uniform vec4 _DzCw[24];
 uniform vec4 _DzCw2[24];
+uniform vec4 _DzCw3[24];
+uniform vec4 _DzPaint;
 uniform vec4 _DzCwK;
 uniform vec4 _DzLmLampCol0, _DzLmWinCol0;
 uniform vec4 _DzFx, _DzFxV;
@@ -36,7 +38,7 @@ uniform vec3 uCamPos, uCamR, uCamU, uObj;
 uniform mat4 uVP;
 uniform float uP11;
 uniform vec2 uScreen;
-vec3 gGp; vec3 gLamp; vec3 gWin; float gPulse; float gRip; float gEnv;
+vec3 gGp; vec3 gLamp; vec3 gWin; float gPulse; float gRip; float gEnv; vec4 gPa; vec4 gPb; float gPf;
 // 0.54「我的設計」（DzPlan）：分區、每區的光色和上限；_DzPlanOrg＝世界座標 − 真實座標（appendStreet 送）
 uniform float _DzPlan; uniform sampler2D _DzZoneTex; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneCol[4]; uniform vec4 _DzZoneLamp; uniform vec4 _DzPlanOrg;
 float gPlanM = 0.0, gPlanW = 1.0, gPlanL = 1.0; vec3 gPlanCol = vec3(1.0);
@@ -67,6 +69,15 @@ vec3 LmLight(vec2 uv, float skyK)
     return a.r * _DzLmK.x * gLamp + win * _DzLmK.y * gWin + b.b * _DzLmK.z * skyK * _DzStreetAmb.rgb;
 }
 const vec3 KEYDIR = vec3(-0.3207, 0.3407, -0.8818);
+// 0.76 換顏色：一種光（0 住家、1 店面、2 高樓）換成指定的顏色，亮度照原本的。P＝三種光各自的顏色（彩度 0…100 × 1000 ＋ 色相 0…360）、w＝換到幾成 × 100（整數）＋整片同一個色相幾成（小數）
+vec3 PaintCol(float e) { float s = floor(e / 1000.0), h = (e - s * 1000.0) / 60.0; vec3 k = mix(vec3(1.0, 1.0, 1.0), clamp(abs(mod(h + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0), s * 0.01); return k * k; }
+float PaintI(vec3 c) { c = max(c, 0.0); return 0.35 * max(c.r, max(c.g, c.b)) + 0.4 * dot(c, vec3(0.2126, 0.7152, 0.0722)) + (c.r + c.g + c.b) / 12.0; }
+vec3 PaintP(vec3 c, float kind, vec4 P)
+{
+    float am = floor(P.w) * 0.01; if (am <= 0.0) return c;
+    vec3 q = PaintCol(kind > 1.5 ? P.z : (kind > 0.5 ? P.y : P.x));
+    return mix(c, q * (PaintI(c) / max(PaintI(q), 0.05)), am);
+}
 vec3 GradeP(vec3 c, vec3 p)
 {
     float tw = clamp(p.x, -1.0, 1.0);
@@ -78,18 +89,20 @@ vec3 GradeP(vec3 c, vec3 p)
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     return max(mix(vec3(l), c, max(p.z, 0.0)), 0.0);
 }
-vec3 Grade(vec3 c) { return GradeP(c, gGp); }
+vec3 Paint(vec3 c, float kind) { return gPa.w + gPb.w > 0.0 ? mix(PaintP(c, kind, gPa), PaintP(c, kind, gPb), gPf) : c; }      // 要在 CwSet 之後
+vec3 Mono(vec3 alb) { float m = mix(floor(gPa.w) * fract(gPa.w), floor(gPb.w) * fract(gPb.w), gPf) * 0.0101; return m > 0.0 ? mix(alb, vec3(dot(alb, vec3(0.2126, 0.7152, 0.0722))), min(m, 1.0)) : alb; }      // 整片同一個顏色：牆面、照片自己的顏色退掉，只留明暗
+vec3 Grade(vec3 c, float kind) { return GradeP(Paint(c, kind), gGp); }
 void CwSet(float dist)
 {
-    gGp = vec3(_DzTemp, _DzHue, _DzSat); gLamp = _DzLmLampCol.rgb; gWin = _DzLmWinCol.rgb; gPulse = 0.0; gRip = 0.0; gEnv = 0.0;
+    gGp = vec3(_DzTemp, _DzHue, _DzSat); gLamp = _DzLmLampCol.rgb; gWin = _DzLmWinCol.rgb; gPulse = 0.0; gRip = 0.0; gEnv = 0.0; gPa = gPb = _DzPaint; gPf = 0.0;
     if (_DzCwK.x > 0.5)
     {
         float f = clamp(_DzCwK.w * (1.0 - exp(-dist / 45.0)) * _DzCwK.y, 0.0, 22.99), i0 = floor(f);
         vec4 h = mix(_DzCw[int(i0)], _DzCw[int(i0) + 1], f - i0);
-        gGp = h.xyz; gPulse = h.w;
+        gGp = h.xyz; gPulse = h.w; gPa = _DzCw3[int(i0)]; gPb = _DzCw3[int(i0) + 1]; gPf = f - i0;
         vec4 h2 = mix(_DzCw2[int(i0)], _DzCw2[int(i0) + 1], f - i0);
         gRip = h2.x; gEnv = h2.y;
-        gLamp = GradeP(_DzLmLampCol0.rgb, gGp); gWin = GradeP(_DzLmWinCol0.rgb, gGp);
+        gLamp = Grade(_DzLmLampCol0.rgb, 1.0); gWin = Grade(_DzLmWinCol0.rgb, 0.0);
     }
 }
 vec3 KindCol(float k) { return k > 1.5 ? _DzStColTower.rgb : (k > 0.5 ? _DzStColShop.rgb : _DzStColHome.rgb); }
@@ -293,7 +306,7 @@ void main()
         vec2 uvP = vec2((atan(ov.x, ov.z) - _DzPanoK.x) / 6.2831853 + 0.5, 0.5 + asin(clamp(ov.y / max(length(ov), 1e-4), -1.0, 1.0)) / 3.1415927);
         if (textureLod(_DzPanoM, uvP, 0.0).r < 0.04) alb = min(textureLod(_DzPano, uvP, 0.0).rgb * _DzPanoK.y, 1.0);
     }
-    PlanAt(wc);
+    PlanAt(wc); alb = Mono(alb);
     float bright = max(_DzBright, 0.0);
     float lampB = bright * max(_DzDensity, 0.0) / 0.8;
     if (isLp > 0.5 && aE.z * aE.z > lampB * gPlanL) return;                  // 越亮，光暈越大
@@ -301,15 +314,15 @@ void main()
     vec3 c; vec3 Ld = nrm;
     if (isGS > 0.5)
     {
-        vec3 L = aE.x * Grade(_DzStColHome.rgb) + aE.y * Grade(_DzStColShop.rgb) + aE.z * Grade(_DzStColTower.rgb);
+        vec3 L = aE.x * Grade(_DzStColHome.rgb, 0.0) + aE.y * Grade(_DzStColShop.rgb, 1.0) + aE.z * Grade(_DzStColTower.rgb, 2.0);
         L *= bright * max(_DzDensity, 0.0) / 0.8 * _DzStreetK.x;
-        c = aC.rgb * (L * _DzStreetGS.x + _DzStreetAmb.rgb * _DzStreetGS.y);
+        c = Mono(aC.rgb) * (L * _DzStreetGS.x + _DzStreetAmb.rgb * _DzStreetGS.y);
     }
-    else if (isLp > 0.5) c = PlanLamp(Grade(KindCol(aE.x))) * (aE.y * lampB * _DzStreetK.y * mix(0.4, 1.0, 1.0 / (1.0 + 16.0 * aE.z * aE.z)));
+    else if (isLp > 0.5) c = PlanLamp(Grade(KindCol(aE.x), aE.x)) * (aE.y * lampB * _DzStreetK.y * mix(0.4, 1.0, 1.0 / (1.0 + 16.0 * aE.z * aE.z)));
     else if (isWin > 0.5)
     {
         float kf = aE.x > 1.5 ? 1.5 : (aE.x > 0.5 ? 2.5 : 1.0);
-        vec3 em = PlanEm(Grade(KindCol(aE.x))) * aC.rgb * (aE.y * kf * _DzStreetWin.x);
+        vec3 em = PlanEm(Grade(KindCol(aE.x), aE.x)) * Mono(aC.rgb) * (aE.y * kf * _DzStreetWin.x);
         c = mix(vec3(0.030, 0.036, 0.048) * (_DzStreetAmb.rgb * (0.6 + aE.z)), em, winOn);
     }
     else
@@ -317,9 +330,10 @@ void main()
         vec3 part, LrU;
         vec3 gpR = vec3(gGp.x, gGp.y, max(gGp.z, 1.0));
         vec3 lampR = _DzLmLampCol0.rgb, winR = _DzLmWinCol0.rgb;
-        if (abs(gpR.x) + abs(gpR.y) * 0.01 + (gpR.z - 1.0) > 1e-3) { lampR = GradeP(lampR, gpR); winR = GradeP(winR, gpR); }
+        float pw = gPa.w + gPb.w;
+        if (abs(gpR.x) + abs(gpR.y) * 0.01 + (gpR.z - 1.0) + pw > 1e-3) { lampR = GradeP(Paint(lampR, 1.0), gpR); winR = GradeP(Paint(winR, 0.0), gpR); }
         vec3 Lrgb = LmParts(aE.xy, 0.7 + 0.6 * ew, lampR, winR, part, LrU);
-        tn = vec4(clamp((LrU + 1e-4) / (Lrgb + 1e-4), 0.0, 3.0), sat(gGp.z));
+        tn = vec4(clamp((LrU + 1e-4) / (Lrgb + 1e-4), 0.0, pw > 0.0 ? 8.0 : 3.0), sat(gGp.z));
         c = alb * Lrgb * ((1.0 + _DzLook2.x * edge) * mix(1.0, 0.6, sat(_DzLook.y)));
         vec3 Ll = OctDir(aE.z);
         Ld = Ll * part.x + nrm * part.y + normalize(nrm + vec3(0.0, 0.8, 0.0)) * part.z + nrm * 1e-5;

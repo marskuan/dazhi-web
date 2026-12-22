@@ -1,6 +1,6 @@
 // 大直光害・網頁版主程式（對應 Unity 版的 DzSkyMode.cs：每幀排繪製順序、街景走動、介面）
 import { fetchBytes, NETLOG, NETBYTES } from './net.js';
-import { U, K, St, prm, applyParams, SkyGlow, ColorWave, updateLight, frame, EnterMix, WalkDur, smooth, Nelm, CountVisible, test, Site, SimTime, EqToWorld, SqmFromLight } from './sky.js';
+import { U, K, St, prm, Paint, applyParams, SkyGlow, ColorWave, updateLight, frame, EnterMix, WalkDur, smooth, Nelm, CountVisible, test, Site, SimTime, EqToWorld, SqmFromLight } from './sky.js';
 import { Plan } from './plan.js';
 import * as G from './glx.js';
 import * as SH from './shaders.js';
@@ -28,7 +28,7 @@ const cam = { az: +(Q.get('az') ?? 20), alt: +(Q.get('alt') ?? 4), zoom: 1, R: [
 const st = {
     ready: false, place: null,            // place＝現在站的地方（粒子、燈量、天空）
     old: null, walkT: 1, walkDur: 1,      // 走路：出發地那一份
-    going: false, face: 1,                // 街景裡正在往別的地方去（從點下去到走到）、往畫面的右邊還是左邊：地圖上面的小人跟著跑
+    going: false, dir: null,              // 街景裡正在往別的地方去（從點下去到走到）、往哪走（世界的水平方向）：小人跟著跑，往前走就是背對我們
     busy: false, fxIn: 99, leave: 0, copyNow: -1, copyAim: -1, copyDt: 1 / 30, copyTick: 0, copyCnt: 0, copyMax: 0, copySlow: 0, copyKeep: 0, stars: null, visible: 0, nextCount: 0,
     fixedCopies: Q.has('copies') ? +Q.get('copies') : 0, fixedTime: Q.has('t') ? +Q.get('t') : -1,
 };
@@ -289,17 +289,18 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或上次沒載成功）就現在載
         const inS = st.mode === 'street' && !!st.place;
         if (to !== win) { toast(jump || (inS ? '走到下一區，載入街景…' : '載入這一區的街景…'), 20000); nw = await openWin(to); }
-        if (inS) { st.going = true; const l = dir ? (dir[0] * cam.R[0] + dir[2] * cam.R[2]) / (Math.hypot(dir[0], dir[2]) || 1) : 0; st.face = l < -0.2 ? -1 : 1; }
+        if (inS) { st.going = !jump; st.dir = dir && Math.hypot(dir[0], dir[2]) > 0.01 ? dir : headVec(); }
         const lk = nw ? nw.link : link, pl = await find(lk, to);
         if (!pl) { toast(miss); return; }
         const walk = inS && !nw && !jump;
         toast(jump || (walk ? say(pl) : inS ? '走到下一區…' : '走進街景…'), jump ? 20000 : 6000);
         const tb = TM.now(), bd = await lk.build(pl), tm = bd.tm, tc = TM.now(), np = await makePlace(bd, to);
         if (jump) { if (!drop?.() && st.mode === 'street') { ui.toastOff(); st.leave = 0.001; for (let i = 0; i < 50 && st.leave < 1; i++) await new Promise(r => setTimeout(r, 30)); } if (drop?.() || st.mode !== 'street') { st.leave = 0; ui.toastOff(); freePlace(np); return; } }
+        for (let i = 0; i < 60 && ui.jumping; i++) await new Promise(r => setTimeout(r, 30));      // 小人從地圖上跳下去：等他落地
         freePlace(st.old); st.old = null; st.leave = 0;
         if (nw) { commitWin(nw); nw = null; }
         if (walk) {
-            st.old = st.place; st.place = np;
+            st.old = st.place; st.place = np; { const d = sub(np.stand, st.old.stand); if (Math.hypot(d[0], d[2]) > 1) st.dir = d; }      // 真的走的方向
             st.walkT = 0; st.walkDur = WalkDur(Math.hypot(...sub(np.eye, st.old.eye))); done?.();
             return;
         }
@@ -346,11 +347,11 @@ const requestStreetAt = (x, z) => { const p = mapPose(); return travel((lk, w) =
 function mapPose() {
     if (st.mode === 'street' && st.place) {
         const e = st.walkT < 1 && st.old ? lerp3(st.old.eye, st.place.eye, s01(s01(st.walkT))) : st.place.eye;
-        const o = st.place.org; return { x: e[0] + o[0], y: e[1] - 1.6, z: e[2] + o[1], head: heading(), run: st.going || (st.walkT < 1 && st.old) ? st.face : 0 };       // y＝腳下的地面（眼睛高 1.6）
+        const o = st.place.org; return { x: e[0] + o[0], y: e[1] - 1.6, z: e[2] + o[1], head: heading(), run: (st.going || (st.walkT < 1 && st.old)) && st.dir ? wrap180(Math.atan2(st.dir[0], st.dir[2]) / D2R - heading()) : null };       // y＝腳下的地面（眼睛高 1.6）；run＝在走的話，往畫面的哪邊走（0＝往前、90＝往右、180＝朝我們）
     }
     const c = st.tcam; if (st.mode !== 'table' || !c) return null;
     const d = add(c.uCamF, c.uCamU);                                         // 跟 App 一樣：前方＋上方（往下看的時候也有方向）
-    return { x: c.uCamPos[0] * 2500, z: c.uCamPos[2] * 2500, head: Math.atan2(d[0], d[2]) / D2R };
+    return { x: c.uCamPos[0] * 2500, z: c.uCamPos[2] * 2500, head: Math.atan2(d[0], d[2]) / D2R, busy: st.busy };
 }
 // 規劃圖的標籤：四個點的位置（模型座標）投影到畫面（CSS 像素），看不到是 null；.box＝模型的範圍
 function zoneScreen() {
@@ -378,12 +379,14 @@ function planStars(cur) {
     return psVal = [CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, b, d, t, 0)), Site), CountVisible(st.stars, M, SqmFromLight(SkyGlow.Zenith(null, S.bright, S.dens, S.temp, 1)), Site)];
 }
 // 小人放下來（DzControlUI.DropPeg）：地圖上＝那個位置；模型上＝跟點兩下一樣；街景裡＝往那裡走
+//   回傳：真的要去了嗎（小人跳下去，不然就回到原來站的地方）
 function pegDrop(r) {
-    if (r.map) { requestStreetAt(r.x, r.z); return; }
-    if (st.mode === 'street') { walkTo(r.px, r.py); return; }
+    if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return false; }
+    if (r.map) { const A = Plan.A; if (r.x < A.x0 || r.x > A.x0 + A.w || r.z < A.z0 || r.z > A.z0 + A.h) { toast('放在模型範圍裡再試一次'); return false; } requestStreetAt(r.x, r.z); return true; }
+    if (st.mode === 'street') { walkTo(r.px, r.py); return true; }
     const h = tableHit(r.px, r.py), onB = h && h[0] > BOX.x0 * 2500 && h[0] < BOX.x1 * 2500 && h[1] > BOX.z0 * 2500 && h[1] < BOX.z1 * 2500;
-    if (!onB) { toast('對準模型再放下小人'); return; }
-    const ry = tableRay(r.px, r.py); if (ry) requestStreet(ry.o, ry.d);
+    const ry = onB && tableRay(r.px, r.py); if (!ry) { toast('對準模型再放下小人'); return false; }
+    requestStreet(ry.o, ry.d); return true;
 }
 function setMode(m) {
     if (m === 'street') { document.body.dataset.from = st.mode === 'table' ? 'table' : 'direct'; ui.enterStreet(st.mode === 'table'); }
@@ -610,7 +613,7 @@ function frameAt(now) {
     demoTick(); oriTick(dt); lookTick(dt); camBasis();
     ui.canGo = st.ready && !st.busy && st.walkT >= 1;
     const pl = st.place;
-    updateLight(pl, cam.F[1], dt, tNow, 1);
+    Paint.tick(dt, st.fixedTime >= 0); updateLight(pl, cam.F[1], dt, tNow, 1);
     if (st.fixedTime < 0) ColorWave.Push(tNow, prm.temp, prm.hue, prm.sat);
     if (SkyGlow.texDirty) { SkyGlow.texDirty = false; gl.bindTexture(gl.TEXTURE_2D, T._DzSkyLocal); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SkyGlow.AZ, SkyGlow.EL, gl.RGBA, gl.FLOAT, SkyGlow.tex); }
 
@@ -717,7 +720,7 @@ function frameTable(tNow, dt) {
     TouchPlay.ghost(g ? { p: at(g.x, g.z), k: dm.k, rip: g.rip, r: at(g.rx, g.rz), c: at(g.tx, g.tz), a: 2.2 * g.twist * g.tw * dm.k, rad: 0.3 * Math.min(A.w, A.h) } : null);        // 0.73 DEMO：自己動的手指
     tablePrm.show = dm ? smooth(0, 1, dm.k) : 0; tablePrm.calm = smooth(0, 1, Plan.M) * (1 - tablePrm.show); tablePrm.cam = ar ? 1 : 0;      // DEMO 用自己的燈光；我的設計：飄出去的光絲收回原地
     Modes.update(dt); if (st.fixedTime >= 0) Modes.t = st.fixedTime * tablePrm.motSpeed;
-    applyParams(); applyTableParams(); TouchPlay.update(dt, tNow);
+    Paint.tick(dt, st.fixedTime >= 0); applyParams(); applyTableParams(); TouchPlay.update(dt, tNow);
     U._DzBright = prm.bright * (1 - Plan.DFade);                // 0.55 規劃圖：光點淡掉，只看分區
     if (st.fixedTime < 0) ColorWave.Push(tNow, prm.temp, prm.hue, prm.sat);
     if (!orb.held && Math.abs(orb.va) + Math.abs(orb.ve) > 0.05) { const k = Math.exp(-dt * 3.6); orb.az = (orb.az + orb.va * dt + 360) % 360; orb.el = Math.min(Math.max(orb.el + orb.ve * dt, 8), 89.5); orb.va *= k; orb.ve *= k; }
@@ -809,6 +812,7 @@ function bindUI() {
         mapLines: () => WIN.length ? fetchBytes('data/M50_maplines.bytes').then(b => { const [a, c, d, e] = new Uint32Array(b, 0, 4), f = 16 + a * 4, g = f + c * 4, h = g + d * 4; return { bp: new Float32Array(b, 16, a), bs: new Uint32Array(b, f, c), ep: new Float32Array(b, g, d), es: new Uint32Array(b, h, e) }; }) : st.streetReady ? link.mapLines() : Promise.resolve(null),   // 新四塊的線先算好（tools/m50_maplines.mjs）
     });
     const over = {}; for (const k of ['bright', 'density', 'temp', 'sat', 'hue']) if (Q.has(k)) over[k] = +Q.get(k);
+    if (Q.has('tint')) { Paint.tint = +Q.get('tint'); Paint.mode = 1; }        // 對照截圖用
     ui.load(over);
     if (Q.has('shot')) document.body.classList.add('shot');
 

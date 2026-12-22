@@ -6,7 +6,8 @@
 //     不夠遠就彈回原位；第一頁再往右拉有阻力；頁點跟著滑動的進度變亮
 //   0.72 教學的字全部用手寫字：清松手寫體1（作者 游清松 Jason Yu Ching Sung，SIL Open Font License 1.1），裁成用到的字、改名 DzHand；改了文字、有新的字要重新裁一次（data/README.md）
 import { icon } from './icons.js';
-const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand.woff', import.meta.url).href;
+import { manLines, STAND, heldPose, runPose, jumpAt, JUMP_LEN, MAN_FPS } from './man.js';
+const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand2.woff', import.meta.url).href;
 const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const lerp = (a, b, t) => a + (b - a) * t;
 const Ph = (t, a, b) => clamp01((t - a) / (b - a));
@@ -115,52 +116,40 @@ function ink(ctx, n, ca, rev) {
         pencil(ctx, n, [[0, 0.46], [0, -0.34]].map(q), 1, 3.8, 0.6, rev);
         pencil(ctx, n, [[-0.62, 0.02], [0, 0.30], [0.62, 0.02]].map(q), 2, 3.8, 0.6, rev);
         pencil(ctx, n, [[-0.42, -0.94], [0, -0.22], [0.42, -0.94]].map(q), 3, 3.8, 0.6, rev);
-    } else if (n.kind === 'man') { if (rev > 0.5) { ctx.globalAlpha = ca; manInk(ctx, n, manPose(n.t || 0), 6.5); } }
+    } else if (n.kind === 'man') { if (rev > 0.5) { ctx.globalAlpha = ca; manInk(ctx, n, manLines(n.pose || STAND), 6.5); } }
     ctx.globalAlpha = 1;
 }
-// ---------------------------------------------------------------- 小人「想跳下去」（0.72，DzDoodle.ManPose 同一套數字）
-//   姿勢表：秒、離地、臀左右、臀上下、身體傾斜、頭再傾、左手、右手、左腳左右、左腳上下、右腳左右、右腳上下
-//   單位＝小人的格子 84×124（中心 0、y 朝上）；角度是度：手 0＝垂下、正＝往右抬，身體正＝往右傾
-//   站著 → 探頭往下看 → 蹲、起來一點、再蹲 → 小跳一下 → 落地沒站穩、兩手亂揮 → 站回來
-const MAN = [
-    [0.00, 0, 0, 0, 0, 0, -56, 56, -17.6, 0, 17.6, 0], [0.42, 0, 0, 0, 0, 0, -56, 56, -17.6, 0, 17.6, 0],
-    [0.72, 0, -5, -4, 26, 24, -98, -30, -17.6, 0, 17.6, 0], [0.95, 0, -5, -5, 31, 34, -104, -38, -17.6, 0, 17.6, 0], [1.12, 0, -5, -4, 27, 26, -96, -30, -17.6, 0, 17.6, 0], [1.28, 0, -5, -5, 32, 36, -104, -38, -17.6, 0, 17.6, 0],
-    [1.52, 0, 1, 0, -5, 0, -62, 62, -17.6, 0, 17.6, 0], [1.72, 0, 0, -17, 6, 6, -28, 28, -17.6, 0, 17.6, 0], [1.88, 0, 0, -7, 2, 4, -78, 78, -17.6, 0, 17.6, 0], [2.05, 0, 0, -20, 7, 10, -24, 24, -17.6, 0, 17.6, 0],
-    [2.18, 18, 0, 2, 0, 0, -138, 138, -12, 1, 12, 1], [2.30, 25, 0, 2, 0, 4, -152, 152, -10, 4, 10, 4], [2.44, 0, 0, -18, 8, 6, -100, 100, -18, 0, 18, 0],
-    [2.60, 0, 5, -4, 23, 8, -150, 58, -27, 14, 16, 0], [2.77, 0, -5, -4, -19, -8, -58, 150, -16, 0, 27, 13], [2.93, 0, 3, -2, 12, 4, -126, 66, -20, 4, 17, 0], [3.10, 0, 0, 0, 0, 0, -56, 56, -17.6, 0, 17.6, 0], [3.50, 0, 0, 0, 0, 0, -56, 56, -17.6, 0, 17.6, 0],
-];
-export const MAN_FPS = FPS, MAN_LEN = 3.5;
-function manPose(t) {
-    t = ((t % MAN_LEN) + MAN_LEN) % MAN_LEN; let i = 0; while (i < MAN.length - 2 && MAN[i + 1][0] <= t) i++;
-    const a = MAN[i], b = MAN[i + 1], k = Ez(Ph(t, a[0], b[0])), q = a.map((v, j) => lerp(v, b[j], k)), rd = Math.PI / 180;
-    const up = (o, deg, l) => [o[0] + Math.sin(deg * rd) * l, o[1] + Math.cos(deg * rd) * l], dn = (o, deg, l) => [o[0] + Math.sin(deg * rd) * l, o[1] - Math.cos(deg * rd) * l];
-    const hip = [q[2], -13.6 + q[3] + q[1]], sh = up(hip, q[4], 32.2), neck = up(hip, q[4], 42.1), head = up(neck, q[4] + q[5], 16.1);
-    // 腿：兩截一樣長，膝蓋往外彎
-    const foot = [[q[8], -58.3 + q[9] + q[1]], [q[10], -58.3 + q[11] + q[1]]], knee = foot.map((f, j) => {
-        const dx = f[0] - hip[0], dy = f[1] - hip[1], d = Math.max(Math.hypot(dx, dy), 1), h = Math.sqrt(Math.max(24.2 * 24.2 - d * d / 4, 0)), sd = j ? 1 : -1;
-        return [hip[0] + dx / 2 - dy / d * h * sd, hip[1] + dy / 2 + dx / d * h * sd];
-    });
-    return { head, body: [neck, hip], arms: [dn(sh, q[6], 31.3), sh, dn(sh, q[7], 31.3)], legs: [foot[0], knee[0], hip, knee[1], foot[1]] };
-}
-// ---------------------------------------------------------------- 小人「跑步」（0.72，街景在移動的時候；DzDoodle.RunPose 同一套數字）：側面、往右跑，往左＝左右反過來
-//   一圈 8 張（每秒 12 張 → 0.67 秒跑兩步）。每張：身體高低、大腿、膝蓋彎幾度、上臂（度；0＝垂下、正＝往前，膝蓋彎＝小腿往後折）；另一邊的手腳差半圈
-const RUN = [[-1.5, 30, 14, -58], [-3, 14, 40, -36], [0, -16, 14, -4], [3, -32, 30, 30], [-1.5, -16, 84, 46], [-3, 16, 104, 30], [0, 50, 92, -6], [3, 58, 46, -44]];
-function runPose(no, dir) {
-    const i = ((no % 8) + 8) % 8, rd = Math.PI / 180, go = (o, deg, l) => [o[0] + Math.sin(deg * rd) * l, o[1] - Math.cos(deg * rd) * l];
-    const hip = [-2, -13.6 + RUN[i][0]], sh = go(hip, 163, 32.2), neck = go(hip, 163, 42.1), head = go(neck, 170, 16.1);
-    const [L, R] = [RUN[(i + 4) % 8], RUN[i]].map(q => { const kn = go(hip, q[1], 24.2), el = go(sh, q[3], 15.6); return { kn, ft: go(kn, q[1] - q[2], 24.2), el, hd: go(el, q[3] + 82, 15.6) }; }), m = v => [v[0] * dir, v[1]];
-    return { head: m(head), body: [neck, hip].map(m), arms: [L.hd, L.el, sh, R.el, R.hd].map(m), legs: [L.ft, L.kn, hip, R.kn, R.ft].map(m) };
+// ---------------------------------------------------------------- 小人（0.76 重做）：骨架和動作在 man.js，這裡只負責用鉛筆把線畫出來
+//   線：關節是圓的、手腳連著身體沒有缺口，只有手尖、腳尖收細一點；歪一點點、慢慢彎
+function limb(ctx, n, P, k, w, tip, amp) {
+    const p = [P[0]];                                                        // 先把關節磨圓，再每 2.5 單位取一點
+    for (let i = 1; i < P.length - 1; i++) { const a = vl(P[i], P[i - 1], 0.3), b = vl(P[i], P[i + 1], 0.3); for (let j = 0; j <= 4; j++) p.push(vl(vl(a, P[i], j / 4), vl(P[i], b, j / 4), j / 4)); }
+    p.push(P[P.length - 1]);
+    const at = [0]; for (let i = 1; i < p.length; i++) at.push(at[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
+    const L = at[at.length - 1]; if (L < 0.5) return; const m = Math.max(4, Math.ceil(L / 2.5)), q = []; let g = 0;
+    for (let i = 0; i <= m; i++) {
+        const d = L * i / m; while (g < p.length - 2 && at[g + 1] < d) g++; const sl = Math.max(at[g + 1] - at[g], 1e-4), c = vl(p[g], p[g + 1], (d - at[g]) / sl), o = k * 37.7, e = Math.min(1, d / 10);
+        const f = amp * e * (1.5 * hand(n, o + d / 34) + 0.35 * hand(n, o + 90 + d / 9)), nx = -(p[g + 1][1] - p[g][1]) / sl, ny = (p[g + 1][0] - p[g][0]) / sl;
+        q.push([c[0] + nx * f, c[1] + ny * f, w * 0.5 * (1 + 0.16 * hand(n, o + 200 + d / 22)) * lerp(1, tip, Ez((d - L * 0.55) / (L * 0.45)))]);
+    }
+    const l = [], r = []; for (let i = 0; i <= m; i++) { const a = q[Math.max(i - 1, 0)], b = q[Math.min(i + 1, m)], dx = b[0] - a[0], dy = b[1] - a[1], z = Math.max(Math.hypot(dx, dy), 1e-4), x = -dy / z * q[i][2], y = dx / z * q[i][2]; l.push([q[i][0] + x, q[i][1] + y]); r.push([q[i][0] - x, q[i][1] - y]); }
+    ctx.beginPath(); l.forEach((v, i) => ctx[i ? 'lineTo' : 'moveTo'](v[0], v[1])); for (let i = m; i >= 0; i--) ctx.lineTo(r[i][0], r[i][1]); ctx.closePath();
+    for (const v of q) { ctx.moveTo(v[0] + v[2], v[1]); ctx.arc(v[0], v[1], v[2], 0, -7, true); }
+    ctx.fill();
 }
 function manInk(ctx, n, P, w) {
-    const one = (src, k, wd, amp) => pencil(ctx, n, src, k, wd, amp, 1);
-    one(circle(n, 10.1, 14.9, 0, Math.PI * 2 * 1.12).map(v => va(v, P.head)), 0, w * 0.9, 0.15); one(P.body, 1, w, 0.6); one(P.arms, 2, w, 0.6); one(P.legs, 3, w, 0.6);
+    const c = Math.cos(-P.tilt * Math.PI / 180), s = Math.sin(-P.tilt * Math.PI / 180), H = [], a0 = 1.9 + 0.3 * hand(n, 301);
+    for (let i = 0; i <= 44; i++) { const u = i / 44, a = a0 + Math.PI * 2 * 1.06 * u, rr = 1 + 0.045 * hand(n, 310 + u * 4) + 0.05 * (u - 0.5), x = Math.cos(a) * 10.4 * P.k * rr, y = Math.sin(a) * 14.6 * P.k * rr; H.push([P.head[0] + x * c - y * s, P.head[1] + x * s + y * c]); }
+    limb(ctx, n, H, 0, w * 0.92, 0.8, 0); limb(ctx, n, [P.body[1], P.body[0]], 1, w, 1, 0.7);
+    P.arms.forEach((q, i) => limb(ctx, n, q, 2 + i, w, 0.72, 0.8)); P.legs.forEach((q, i) => limb(ctx, n, q, 4 + i, w, 0.8, 0.8));
 }
-const manNode = { id: 3, seed: 3 * 7919 };
-// 畫面上的小人：第 no 張（每秒 MAN_FPS 張）。run＝1 往右跑、−1 往左跑、0 站在地圖上緣想往下跳。白線畫一次、再淡淡描第二次（沒有黑邊）
-export function drawMan(ctx, no, white, run = 0) {
-    const keep = frameNo; frameNo = no; const t = run ? runPose(no, run) : manPose(no / FPS); ctx.globalAlpha = 1; ctx.lineJoin = 'round';
-    ctx.fillStyle = white; manInk(ctx, manNode, t, 7.5);
-    ctx.globalAlpha = 0.5; ctx.translate(1.8, 1.2); manInk(ctx, { id: 4, seed: 9 * 7919 }, t, 3); ctx.translate(-1.8, -1.2); ctx.globalAlpha = 1; frameNo = keep;
+const manNode = { id: 3, seed: 3 * 7919 }, manNode2 = { id: 4, seed: 9 * 7919 };
+// 畫面上的小人：P＝manLines() 算好的線、no＝第幾張（線跟著重描；站著的時候一直給同一個數字＝完全不動）。白線畫一次、再淡淡描第二次（沒有黑邊）
+export function drawMan(ctx, P, no, white, dust = 0, s = 1) {      // dust 0…1：落地時腳邊噴出去的幾條短線（s＝人縮到多小，短線不跟著縮）
+    const keep = frameNo; frameNo = no; ctx.globalAlpha = 1; ctx.lineJoin = 'round';
+    ctx.fillStyle = white; manInk(ctx, manNode, P, 5.8);
+    if (dust > 0 && dust < 1) [6, 30, 150, 174, 62, 118].forEach((d, i) => { const a = d * Math.PI / 180, r0 = (13 + 21 * Ez(dust)) / s, r1 = r0 + (i > 3 ? 7 : 11) * (1 - dust) / s; limb(ctx, manNode, [[Math.cos(a) * r0, Math.sin(a) * r0 - 57], [Math.cos(a) * r1, Math.sin(a) * r1 - 57]], 10 + i, 3.4 / s, 0.6, 0.3 / s); });
+    ctx.globalAlpha = 0.45; ctx.translate(2, 1.4); manInk(ctx, manNode2, P, 1.6); ctx.translate(-2, -1.4); ctx.globalAlpha = 1; frameNo = keep;
 }
 // 紙的顆粒：一張 256×256 的「要扣掉多少」
 let grainTile = null;
@@ -261,7 +250,7 @@ function buildPages() {
     }
     // 2 調光
     {
-        const p = NewPage('調整光點', '平常只有一排，按任何一顆就會展開。\n亮度、大小、特效、白平衡、\n彩度、色相、動態，拖曳滑桿就即時改變。\n再按一次，或點空白處就收回去。', 4.6);
+        const p = NewPage('調整光點', '平常只有一排：按一顆、點下面那一帶，\n或從下面往上滑就展開，點畫面就收回。\n「顏色」推到哪，整片就是那個顏色；\n按「隨機」，每按一次換一組顏色。', 4.6);
         const s = p.stage, dy = -144;
         const dock = SBox(s, V(0, dy), V(470, 96), 30, Al(W, 0.5));
         const rings = []; for (let i = 0; i < 10; i++) rings.push(SRing(s, V(-177 + i % 5 * 88.5, dy + (i > 4 ? 84 : 0)), 62, Al(W, 0.55)));   // 後五顆＝展開才有的
@@ -451,65 +440,75 @@ function buildPages() {
     // 放大的地圖沒有框：越靠外圈越散成點。edge＝離中心多遠（1＝碰到邊）；scatter＝外圈撒一圈小點
     const edge = (x, y, w, h) => (Math.abs(x / w * 2) ** 3 + Math.abs(y / h * 2) ** 3) ** (1 / 3), thin = r => 1 - clamp01((r - 0.6) / 0.36);
     const scatter = (g, c, w, h, seed) => { const r = Rng(seed), o = []; while (o.length < 64) { const x = (r.next() - 0.5) * w, y = (r.next() - 0.5) * h, q = edge(x, y, w, h); if (q > 0.7 && q < 1 && r.next() > (q - 0.7) * 2.2) o.push(SDot(g, va(c, V(x, y)), 3 + r.next() * 3, Al(W, 0.75))); } return o; };
-    // 8 地圖：左下平面圖、右上 3D 圖；點一下放大
+    // 地球儀（第 8 頁）：房子站在一顆球上往外長。turn(左右轉幾度, 上下轉幾度)：轉到背面的看不到
+    const globe = s => {
+        const g = SNode(s), R = 150, rnd = Rng(17), hs = [];
+        for (const [la, n] of [[-64, 5], [-42, 9], [-20, 12], [2, 13], [24, 12], [46, 9], [68, 5]]) for (let i = 0; i < n; i++) hs.push({ la: la + (rnd.next() - 0.5) * 6, lo: (i + (rnd.next() - 0.5) * 0.3) * 360 / n, w: 14 + rnd.next() * 7, d: 12 + rnd.next() * 5, h: 12 + rnd.next() * 26, a: SLine(g, 3, W), b: SLine(g, 3, W) });
+        const me = SDot(g, V(0, 0), 14, W);
+        const turn = (yaw, pit) => {
+            const cp = Math.cos(pit * Math.PI / 180), sp = Math.sin(pit * Math.PI / 180);
+            const at = (la, lo, x, y, h) => {                                          // 球上（緯度、經度）那棟房子的（左右 x、上下 y、離地 h）→ 畫面、朝我們幾成
+                const A = la * Math.PI / 180, B = (lo + yaw) * Math.PI / 180, n = [Math.cos(A) * Math.sin(B), Math.sin(A), Math.cos(A) * Math.cos(B)], e = [Math.cos(B), 0, -Math.sin(B)], u = [-Math.sin(A) * Math.sin(B), Math.cos(A), -Math.sin(A) * Math.cos(B)];
+                const q = [0, 1, 2].map(k => n[k] * (R + h) + e[k] * x + u[k] * y); return [q[0], q[1] * cp - q[2] * sp, n[1] * sp + n[2] * cp];
+            };
+            for (const o of hs) {
+                const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [at(o.la, o.lo, x * o.w, y * o.d, 0), at(o.la, o.lo, x * o.w * 0.96, y * o.d * 0.96, o.h)]), al = 0.85 * Ph(c[0][0][2], 0.02, 0.3);
+                o.a.pts = [...c.map(k => k[1]), c[0][1]]; o.b.pts = [c[0][0], c[0][1], c[1][1], c[1][0], c[2][0], c[2][1]]; SetA(o.a, al); SetA(o.b, al * 0.8);
+            }
+            const q = at(10, 0, 0, 0, 0); me.pos = V(q[0], q[1]); SetA(me, Ph(q[2], 0.02, 0.3));
+        };
+        return { g, turn };
+    };
+    // 8 地圖：左下平面圖、右上 3D 圖；點一下變成可以轉的地球儀
     {
-        const p = NewPage('地圖', '按「地圖」：左下角是平面圖；\n在街景裡，右上角還有一張 3D 的。\n點一下放大：單指拖曳、兩指縮放，\n3D 的還能用兩指轉。再點一下縮回去。', 5.8);
-        const s = p.stage, d3 = houses(s);
+        const p = NewPage('地圖', '按「地圖」：左下角是平面圖；\n在街景裡，右上角還有一張 3D 的。\n點一下，地圖會變成一顆地球儀：\n單指轉、兩指縮放，再點一下縮回去。', 6.4);
+        const s = p.stage, d3 = houses(s), ball = globe(s);
         d3.pos = V(150, 112);                                                          // 右上角留給叉
-        const frame = SBox(s, V(0, 0), V(1, 1), 26, Al(W, 0.9)), dust = SNode(s); scatter(dust, V(0, 0), 460, 376, 31); const view = SNode(s); view.clip = true;
-        const rnd = Rng(21), rects = [], rp = [];
-        for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) {
-            rp.push([-120 + i * 60 + rnd.next() * 8, -82 + j * 55 + rnd.next() * 6, 36 + rnd.next() * 12, 30 + rnd.next() * 12]);
-            rects.push(SBox(view, V(0, 0), V(1, 1), 4, Al(W, 0.8)));
-        }
-        const me = SDot(view, V(0, 0), 10, W), ra = SLine(view, 3, W), rb = SLine(view, 3, W);
-        const r1 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s);
+        const cS = V(-191, -145), sm = SNode(s); sm.pos = cS; SBox(sm, V(0, 0), V(170, 102), 26, Al(W, 0.9)); const view = SNode(sm); view.clip = true; view.w = 164; view.h = 96;
+        const rnd = Rng(21); for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) SBox(view, V((-120 + i * 60 + rnd.next() * 8) * 0.57, (-82 + j * 55 + rnd.next() * 6) * 0.57), V((36 + rnd.next() * 12) * 0.57, (30 + rnd.next() * 12) * 0.57), 4, Al(W, 0.8));
+        const r1 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s), O = V(0, -6);
         p.tick = t => {
-            const cS = V(-191, -145), zS = V(170, 102), cB = V(0, 0), zB = V(460, 376);
-            const big = Ez(Ph(t, 0.8, 1.25)) * (1 - Ez(Ph(t, 4.2, 4.6))), fc = vl(cS, cB, big), fz = vl(zS, zB, big);
-            d3.alpha = 1 - Ph(big, 0, 0.4); dust.alpha = Ph(big, 0.5, 1); dust.scale = 0.6 + 0.4 * big;
-            frame.pos = fc; frame.w = fz[0]; frame.h = fz[1]; frame.alpha = 1 - Ph(big, 0, 0.6);
-            view.pos = fc; view.w = fz[0] - 6; view.h = fz[1] - 6;
-            const zoom = 1 + Ez(Ph(t, 1.7, 2.6)) * (1 - Ez(Ph(t, 4.2, 4.6)));
-            const mc = vl(V(0, 0), V(60, -30), Ez(Ph(t, 2.8, 3.7)) * (1 - Ez(Ph(t, 4.2, 4.6))));
-            const k = fz[0] / 300 * zoom;
-            for (let i = 0; i < rects.length; i++) { const v = rp[i]; rects[i].pos = vm(vs(V(v[0], v[1]), mc), k); rects[i].w = v[2] * k; rects[i].h = v[3] * k; SetA(rects[i], 0.8 * lerp(1, thin(edge(rects[i].pos[0], rects[i].pos[1], fz[0], fz[1])), big)); }
-            const mp = vm(vs(V(-30, -20), mc), k); me.pos = mp;
-            SetSeg(ra, mp, va(mp, vm(V(Math.sin(-0.5), Math.cos(-0.5)), 22))); SetSeg(rb, mp, va(mp, vm(V(Math.sin(0.5), Math.cos(0.5)), 22)));
+            const big = Ez(Ph(t, 0.8, 1.35)) * (1 - Ez(Ph(t, 5.0, 5.5)));
+            d3.alpha = sm.alpha = 1 - Ph(big, 0, 0.4);
+            const e = Ez(Ph(t, 1.7, 3.0)), z = Ez(Ph(t, 3.4, 4.2)), yaw = 14 - 95 * e, pit = 24 - 22 * Math.sin(Math.PI * e) + 10 * e;
+            ball.g.pos = vl(cS, O, big); ball.g.scale = lerp(0.3, 1 + 0.3 * z, big); ball.g.alpha = Ph(big, 0.15, 0.7); ball.turn(yaw, pit);
             let p1 = cS, p2 = V(0, 0), a1 = 0, a2 = 0, dn = false;
             if (t < 1.4) { p1 = Mv(t, 0.2, 0.6, V(-40, -60), cS); a1 = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.0, 1.2)); dn = t > 0.65 && t < 0.78; }
-            else if (t < 2.8) { const e = Ez(Ph(t, 1.7, 2.6)); p1 = va(cB, vl(V(-30, -20), V(-130, -90), e)); p2 = vm(p1, -1); a1 = a2 = Ph(t, 1.4, 1.6) * (1 - Ph(t, 2.6, 2.8)); dn = true; }
-            else if (t < 3.9) { p1 = va(cB, vl(V(60, -20), V(-60, 40), Ez(Ph(t, 2.8, 3.7)))); a1 = Ph(t, 2.8, 2.9) * (1 - Ph(t, 3.7, 3.85)); dn = true; }
-            else { p1 = V(40, -40); a1 = Ph(t, 3.85, 3.95) * (1 - Ph(t, 4.35, 4.55)); dn = t > 4.05 && t < 4.18; }
+            else if (t < 3.25) { p1 = va(O, V(110 - 215 * e, -20 + 46 * Math.sin(Math.PI * e))); a1 = Ph(t, 1.4, 1.6) * (1 - Ph(t, 3.05, 3.25)); dn = t > 1.62; }
+            else if (t < 4.5) { p1 = va(O, vl(V(-40, -28), V(-120, -84), z)); p2 = va(O, vl(V(40, 28), V(120, 84), z)); a1 = a2 = Ph(t, 3.25, 3.4) * (1 - Ph(t, 4.25, 4.45)); dn = true; }
+            else { p1 = V(40, -40); a1 = Ph(t, 4.55, 4.7) * (1 - Ph(t, 5.1, 5.3)); dn = t > 4.8 && t < 4.93; }
             SetFg(f1, p1, a1, dn); SetFg(f2, p2, a2, true);
-            SetRip(r1, t < 2 ? V(-191, -145) : V(40, -40), t < 2 ? Ph(t, 0.7, 1.25) : Ph(t, 4.1, 4.65));
+            SetRip(r1, t < 2 ? cS : V(40, -40), t < 2 ? Ph(t, 0.7, 1.25) : Ph(t, 4.85, 5.4));
         };
     }
-    // 9 小人：站在大地圖的上緣想往下跳；拖到地圖上放開
+    // 9 小人：拎起來會亂晃、放到地圖上會跳下去；在街景裡往前走，他背對我們跑
     {
-        const p = NewPage('拖小人', '打開地圖之後，螢幕上方會出現小人。\n把小人拖到地圖或模型上放開，\n就會走進那裡；在街景裡就是走過去。\n走路時他會跑；地圖放大時他想往下跳。', 6.0);
-        const s = p.stage, mc = V(0, -86), mh = 220;
-        scatter(s, mc, 440, mh + 30, 12);
+        const p = NewPage('拖小人', '打開地圖，螢幕上方會出現小人。\n把他拎起來，放到地圖或模型上，\n他就會跳下去，走進那裡的街景。\n在街景裡往前走，他會背對你跑。', 8.6);
+        const s = p.stage, mp = SNode(s), mc = V(0, -86), mh = 220;
+        scatter(mp, mc, 440, mh + 30, 12);
         const rnd = Rng(4);
-        for (let i = 0; i < 5; i++) for (let j = 0; j < 3; j++) { const q = V(-150 + i * 75, -66 + j * 66); SBox(s, va(mc, q), V(44 + rnd.next() * 12, 42), 4, Al(W, 0.75 * lerp(1, thin(edge(q[0], q[1], 440, mh + 30)), 0.7))); }
+        for (let i = 0; i < 5; i++) for (let j = 0; j < 3; j++) { const q = V(-150 + i * 75, -66 + j * 66); SBox(mp, va(mc, q), V(44 + rnd.next() * 12, 42), 4, Al(W, 0.75 * lerp(1, thin(edge(q[0], q[1], 440, mh + 30)), 0.7))); }
+        const rd = SNode(s), vp = V(0, 60); SetSeg(SLine(rd, 3, Al(W, 0.25)), V(-300, 60), V(300, 60)); SetSeg(SLine(rd, 4, Al(W, 0.8)), vp, V(-300, -240)); SetSeg(SLine(rd, 4, Al(W, 0.8)), vp, V(300, -240));
+        const ls = []; for (let i = 0; i < 8; i++) ls.push(SLine(rd, 3, W));
         const pg = SNode(s), man = Dd(pg, 'man', 6.5, W); man.pos = V(0, 60);                 // 腳在 pg 的位置
-        const toastB = SBox(s, V(0, 90), V(230, 56), 28, W), toastT = SText(s, '走進街景…', 24, W, V(0, 90));
+        const toastB = SBox(s, V(0, 130), V(230, 56), 28, W), toastT = SText(s, '走進街景…', 24, W, V(0, 130));
         const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
-        const home = V(0, mc[1] + mh / 2 - 8), drop = va(mc, V(38, 8)), LIFT = 40;
+        const home = V(0, mc[1] + mh / 2 - 8), drop = va(mc, V(38, 8)), LIFT = 40, T1 = 4.3, T2 = 6.3;      // T1＝放開、T2＝已經在街景裡
+        const swing = t => heldPose(Math.floor(t * MAN_FPS), 34 * Math.sin((t - 2.6) * 4.6) * Ph(t, 2.6, 2.9), 16 * Math.sin((t - 2.6) * 4.6 - 0.8), 0.9), back = swing(T1);
         p.tick = t => {
-            let fp, fa, dn = false;
-            if (t < 2.6) { fp = Mv(t, 2.0, 2.45, V(190, 60), va(home, V(0, 40))); fa = Ph(t, 1.95, 2.15); }
-            else if (t < 4.1) {
-                const u = Ez(Ph(t, 2.7, 4.0)), a = va(home, V(0, 40)), b = vs(drop, V(0, LIFT)), c = V(200, 120);
-                fp = va(va(vm(a, (1 - u) * (1 - u)), vm(c, 2 * (1 - u) * u)), vm(b, u * u)); fa = 1; dn = true;
-            } else { fp = vs(drop, V(0, LIFT)); fa = 1 - Ph(t, 4.2, 4.5); }
+            const go = t >= T2, held = t >= 2.6 && t < T1, a = va(home, V(0, 40)), b = vs(drop, V(0, LIFT)), c = V(190, 20); let fp, fa, dn = false;
+            if (t < 2.6) { fp = Mv(t, 2.0, 2.45, V(190, 60), a); fa = Ph(t, 1.95, 2.15); }
+            else if (held) { const u = Ez(Ph(t, 2.7, T1 - 0.1)); fp = va(va(vm(a, (1 - u) * (1 - u)), vm(c, 2 * (1 - u) * u)), vm(b, u * u)); fa = 1; dn = true; }
+            else { fp = b; fa = 1 - Ph(t, T1 + 0.1, T1 + 0.4); }
             SetFg(f, fp, fa, dn);
-            const held = t >= 2.6 && t < 4.1;
-            pg.pos = held ? va(fp, V(0, LIFT * Ph(t, 2.6, 2.8))) : t >= 4.1 && t < 5.2 ? drop : home;
-            pg.scale = held ? 1.12 : 1; man.t = t < 2.6 ? 0.3 + t : 0;
-            man.col = Al(W, t < 4.1 ? 1 : t < 5.2 ? 1 - Ph(t, 4.1, 4.4) : Ph(t, 5.2, 5.5));
-            SetRip(rip, drop, Ph(t, 4.1, 4.8));
-            const tk = Ph(t, 4.2, 4.4) * (1 - Ph(t, 5.0, 5.3)); SetA(toastB, tk); SetA(toastT, tk);
+            if (held) { man.pose = swing(t); pg.pos = va(fp, V(0, LIFT * Ph(t, 2.6, 2.8))); pg.scale = 1.12; man.col = W.slice(); }
+            else if (t >= T1 && !go) { const q = jumpAt(Math.min(t - T1, JUMP_LEN), back); man.pose = q.pose; pg.pos = va(drop, V(0, q.h)); pg.scale = 1.12 * q.s; man.col = Al(W, 1 - Ph(t, T1 + JUMP_LEN + 0.05, T1 + JUMP_LEN + 0.25)); }
+            else if (go) { const u = Ph(t, T2, 8.6); man.pose = runPose(Math.floor((t - T2) * MAN_FPS), 0); pg.pos = V(0, lerp(-170, -96, u)); pg.scale = lerp(1.7, 1.15, u); man.col = Al(W, Ph(t, T2, T2 + 0.2)); }
+            else { man.pose = null; pg.pos = home; pg.scale = 1; man.col = W.slice(); }
+            mp.alpha = 1 - Ph(t, T2 - 0.35, T2); rd.alpha = Ph(t, T2 - 0.15, T2 + 0.15);
+            for (let k = 0; k < 4; k++) { const d = 1 + (((k - (t - T2) * 0.9) % 4) + 4) % 4 * 1.3, x = 290 / d, al = 0.8 * Ph(d, 1, 1.4) * (1 - Ph(d, 4.6, 6.2)); SetSeg(ls[k], V(-x, 60 - 250 / d), V(-x, 60 + 150 / d)); SetSeg(ls[k + 4], V(x, 60 - 250 / d), V(x, 60 + 150 / d)); SetA(ls[k], al); SetA(ls[k + 4], al); }
+            SetRip(rip, drop, Ph(t, T1 + 0.98, T1 + 1.6));
+            const tk = Ph(t, T1 + 0.9, T1 + 1.1) * (1 - Ph(t, T2 - 0.3, T2)); SetA(toastB, tk); SetA(toastT, tk);
         };
     }
     // 10 收起：四邊都一樣，往那一邊滑

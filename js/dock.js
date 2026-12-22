@@ -6,10 +6,11 @@
 //   顏色、位置、字級都照 App 原始碼的數字；只有兩個地方是網頁才有的：
 //     1. 提示（toast）：App 固定 420 寬、1 秒；網頁有比較長的下載提示，所以寬度跟著字、時間照呼叫的人給的
 //     2. 街景說明框多一行「星空：NASA Scientific Visualization Studio」（網頁是公開的，要標出處）
-import { prm } from './sky.js';
+import { prm, Paint, PaintC, PaintCol } from './sky.js';
 import { tablePrm, applyTableParams, applyStyle, Modes, roundToInt } from './table.js';
-import { makeTutorial, U, drawMan, MAN_FPS } from './tutorial.js';
-import { makeMap3D, view3D, toGround } from './map3d.js';
+import { makeTutorial, U, drawMan } from './tutorial.js';
+import { MAN_FPS, manLines, STAND, runPose, heldPose, jumpAt, JUMP_LEN, JUMP_HIT } from './man.js';
+import { makeMap3D, view3D, toGround, BALL_R } from './map3d.js';
 import { Plan } from './plan.js';
 import { UMIN, UMAX } from './tutorial.js';
 import { icon } from './icons.js';
@@ -37,7 +38,7 @@ const RED = 'rgb(255,84,77)', GREEN = 'rgb(115,242,140)';   // 指北（1, 0.33,
 export const H = { tap() { navigator.vibrate?.(10); }, tick() { navigator.vibrate?.(4); }, heavy() { navigator.vibrate?.(22); }, touch() { navigator.vibrate?.(6); }, double() { navigator.vibrate?.([8, 70, 8]); } };
 
 // ---- 滑桿的預覽色（DzControlUI.Grade／Disp／TrackColor）
-const HOME = [1, 0.70, 0.42];
+const LAMP = [1, 0.70, 0.42];
 function grade(c, temp, hue, sat) {
     const tw = clamp(temp, -1, 1);
     const wb = tw >= 0 ? [1 + (1.22 - 1) * tw, 1, 1 + (0.62 - 1) * tw] : [1 + (0.68 - 1) * -tw, 1 + (0.88 - 1) * -tw, 1 + (1.32 - 1) * -tw];
@@ -52,12 +53,12 @@ const toS = v => { v = clamp01(v); return v <= 0.0031308 ? v * 12.92 : 1.055 * M
 const disp = lin => { const m = Math.max(lin[0], lin[1], lin[2], 1e-4); return lin.map(v => toS(v / m)); };
 const css = c => `rgb(${c.map(v => Math.round(clamp01(v) * 255)).join(',')})`;
 function trackColor(p, t) {
-    const v = p.min + (p.max - p.min) * t, tp = prm.temp, hu = prm.hue, sa = prm.sat;
+    const v = p.min + (p.max - p.min) * t, tp = prm.temp, hu = prm.hue, sa = prm.sat, HOME = PaintC(LAMP, 0);      // 換過顏色：從換好的顏色開始算
     switch (p.track) {
         case 1: { const a = [0.35, 0.35, 0.357], b = disp(grade(HOME, tp, hu, sa)), s = Math.sqrt(t); return css(a.map((x, i) => x + (b[i] - x) * s)); }
         case 2: return css(disp(grade(HOME, v, hu, sa)));
         case 3: return css(disp(grade(HOME, tp, hu, v)));
-        case 4: return css(disp(grade(HOME, tp, v, sa)));
+        case 4: return css(disp(grade(PaintCol(100000 + Math.min(v, 359.99)), tp, 0, sa)));      // 色相：推到那裡，整體就是那個顏色
     }
     return ACC;
 }
@@ -74,7 +75,7 @@ const GOH = 40;                                                              // 
 const MW = 235, MH = 141, MR = 44;                                           // 小的平面圖：照 Google 地圖左下角那張縮圖的比例（畫面寬的 21.8%、5：3、大圓角）
 const CELL = 181, RING = 88, ICO = 55, PADY = 42, CH = 180 + PADY;            // 一排＝圓環 88＋名稱＋數值，看得到的高度 180；CH＝兩排之間的距離
 const H_TAB = 116, H_MODE = 92, H_BARE = 118, H_ROW = 144, VPAD = 12, KNOB = 17;   // 滑桿卡：名稱的上緣、圓鈕的下緣、左右都離框 M
-const R1 = ['亮度', '白平衡', '我的設計', '規劃圖', '彩度', '地圖'], R2 = ['大小', '特效', '彩度', '色相', '動態', '說明'];   // 第一排（平常看得到的）、展開才有的
+const R1 = ['亮度', '白平衡', '我的設計', '規劃圖', '顏色', '地圖'], R2 = ['大小', '特效', '顏色', '隨機', '動態', '說明'];   // 第一排（平常看得到的）、展開才有的
 
 // 行高（l1～l5、教學內文 lb）、按鈕裡名稱和數值的位置（nt、vt）
 const LH = f => Object.entries({ l1: 45, l2: 48, l3: 52, l4: 58, l5: 74, lb: 57.5, nt: RING + 8, vt: RING + 56 }).map(([k, v]) => `--${k}: ${f(v)};`).join(' ');
@@ -205,14 +206,13 @@ body[data-mode=street][data-from=table] #dz-exit { display: flex; }
 /* 地圖兩張（0.72）：左下角平面圖（橫的小縮圖，一圈細框）、右上角 3D 位置圖（沒有框）；點一下放大（都沒有框），放大以後才能拖。＋0.61 小人 */
 #dz-map, #dz-m3 { left: 0; top: 0; z-index: 41; opacity: 0; pointer-events: none; touch-action: none; cursor: pointer; }
 #dz-m3 { z-index: 40; }
-#dz-dim { inset: 0; background: #000; z-index: 29; opacity: 0; pointer-events: none; }      /* 模型畫面放大地圖時，後面的模型暗一點：白線和小人沒有黑邊，在很亮的光點前面會看不到 */
+#dz-dim { inset: 0; background: #000; z-index: 29; opacity: 0; pointer-events: none; }      /* 地球儀開著時，後面的畫面暗一點：白線和小人沒有黑邊，在很亮的光點前面會看不到 */
 #dz-map .fr { position: absolute; inset: 0; border: calc(2 * var(--u)) solid ${C.t}; border-radius: calc(${MR} * var(--u)); pointer-events: none; }
 #dz-map .vw { position: absolute; inset: 0; border-radius: calc(${MR} * var(--u)); overflow: hidden; }
 #dz-map canvas, #dz-m3 canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #dz-peg { left: 0; top: 0; width: calc(84 * var(--u)); height: calc(124 * var(--u)); z-index: 44; opacity: 0; pointer-events: none; touch-action: none; transform-origin: 50% 100%; }
 #dz-peg .hit { position: absolute; left: 50%; top: 50%; width: calc(150 * var(--u)); height: calc(180 * var(--u)); margin: calc(-90 * var(--u)) 0 0 calc(-75 * var(--u)); cursor: grab; }
-#dz-peg svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-#dz-peg canvas { position: absolute; left: calc(-28 * var(--u)); top: calc(-72 * var(--u)); width: calc(140 * var(--u)); height: calc(210 * var(--u)); pointer-events: none; display: none; }
+#dz-peg canvas { position: absolute; left: calc(-83 * var(--u)); top: calc(-63 * var(--u)); width: calc(250 * var(--u)); height: calc(250 * var(--u)); pointer-events: none; }
 body.shot .dz { display: none !important; }
 `;
 const hits = (p, q, b) => { let t0 = 0, t1 = 1; for (const a of [0, 1]) { const d = q[a] - p[a], l = b[a] + 1, h = b[a + 2] - 1; if (Math.abs(d) < 1e-6) { if (p[a] < l || p[a] > h) return false; } else { const x = (l - p[a]) / d, y = (h - p[a]) / d; t0 = Math.max(t0, Math.min(x, y)); t1 = Math.min(t1, Math.max(x, y)); } } return t0 < t1; };   // 線段有沒有穿過框
@@ -303,14 +303,15 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     // ---- 數值（DzControlUI.Define）
     const P = (key, name, min, max, def, track, fmt, obj, prop) => ({ key, name, min, max, def, track, fmt, get: () => obj[prop], set: v => { obj[prop] = v; } });
     const fTemp = v => Math.abs(v) < 0.005 ? '中性' : (v > 0 ? '暖 ' : '冷 ') + roundToInt(Math.abs(v) * 100);
-    const fHue = v => (v > 0.5 ? '+' : v < -0.5 ? '−' : '') + Math.abs(roundToInt(v)) + '°';
+    // 色相（0.76）：推到哪裡，整體就固定是那個顏色；「預設」＝原本的顏色。隨機配色的時候寫「隨機」
+    const HUES = ['紅', '橘', '黃', '黃綠', '綠', '青綠', '青', '藍', '靛', '紫', '洋紅', '桃紅'], fHue = v => Paint.mode === 0 ? '原本' : Paint.mode === 2 ? '隨機' : HUES[Math.round(v / 30) % 12];
     const groups = [
         { name: '亮度', icon: 0, ps: [P('bright', '亮度', 0, 4, 1, 1, pct, prm, 'bright')] },
         { name: '大小', icon: 5, ps: [P('size', '光點大小', 0.3, 4, 0.8, 0, mulf, tablePrm, 'size'), P('dens', '密度', 0.1, 1, 0.8, 0, pct, prm, 'density'), P('line', '線條', 0, 2, 0, 0, pct, tablePrm, 'line')] },
         { name: '特效', icon: 6, ps: [P('glow', '柔焦', 0, 3, 2.2, 0, pct, tablePrm, 'glow'), P('glowR', '範圍', 0.3, 3, 1.8, 0, mulf, tablePrm, 'glowSize'), P('streak', '拖影', 0, 3, 1.5, 0, pct, tablePrm, 'streak')] },
         { name: '白平衡', icon: 1, ps: [P('temp', '白平衡', -1, 1, 0, 2, fTemp, prm, 'temp')] },
-        { name: '彩度', icon: 2, ps: [P('sat', '彩度', 0, 2, 1, 3, pct, prm, 'sat')] },
-        { name: '色相', icon: 3, ps: [P('hue', '色相', -180, 180, 0, 4, fHue, prm, 'hue')] },
+        { name: '顏色', icon: 3, ps: [{ key: 'tint', name: '色相', min: 0, max: 360, def: 210, track: 4, fmt: fHue, own: true, get: () => Paint.tint, set: v => { Paint.tint = v; Paint.mode = 1; }, reset: () => { Paint.mode = 0; } }, P('sat', '彩度', 0, 2, 1, 3, pct, prm, 'sat')] },
+        { name: '隨機', icon: 15, rand: true, ps: [] },                     // 0.76 按一次換一組顏色
         { name: '動態', icon: 4, modes: true, ps: [P('motAmp', '強度', 0, 2, 1, 0, pct, tablePrm, 'motAmp'), P('motSpd', '速度', 0, 3, 1, 0, mulf, tablePrm, 'motSpeed')] },
         // 一鍵開關（沒有面板）：0.55 我的設計、0.59 地圖、0.55 規劃圖
         { name: '我的設計', icon: 7, plan: true, ps: [] },
@@ -319,14 +320,15 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         // 0.70 說明（只有街景有）：左邊那條白線拉出來的說明框。街景本來 7 顆，兩排分不平，加上它剛好 4＋4
         { name: '說明', icon: 13, info: true, ps: [] },
     ];
-    for (const g of groups) { g.sel = 0; g.bounce = 0; g.alpha = 0; g.tog = !!(g.plan || g.map || g.diag || g.info); }
-    const all = groups.flatMap(g => g.ps);
-    const tabbed = g => !g.modes && g.ps.length >= 3;
+    for (const g of groups) { g.sel = 0; g.bounce = 0; g.alpha = 0; g.tog = !!(g.plan || g.map || g.diag || g.info || g.rand); }
+    const allP = groups.flatMap(g => g.ps), all = allP.filter(p => !p.own);      // own＝自己記、自己存的（色相）
+    const tabbed = g => !g.modes && g.ps.length >= 2;
     const hideInSky = g => g.name === '特效' || g.name === '動態' || g.diag;
 
     // 我的設計、DEMO 開著時，存的是「按之前」的設定：直接關掉網頁，下次打開也會回到按之前的樣子
     function save() {
         all.forEach((p, i) => store.set('dz_' + p.key, demo ? demo.keep[i] : snap ? snap[i] : p.get()));
+        store.set('dz_paint', [Paint.mode, Paint.tint.toFixed(1), ...Paint.pal.flat().map(v => v.toFixed(1))].join());      // 換的顏色：DEMO、我的設計開著時也是使用者自己的
         store.set('dz_mode', demo ? demo.keepMode : snap && snapMode >= 0 ? snapMode : tablePrm.motionMode);
     }
     // DzControlUI.Load：先套風格，風格的數值＝各滑桿的「預設」，再蓋上存下來的
@@ -338,6 +340,8 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         for (const p of all) p.set(fresh ? p.def : num('dz_' + p.key, p.def));
         tablePrm.motionMode = fresh ? defMode : clamp(Math.round(num('dz_mode', defMode)), 0, 5);
         Modes.snap();
+        const pt = fresh ? [] : (store.get('dz_paint') || '').split(',').map(Number);
+        if (pt.length === 8 && pt.every(Number.isFinite)) { Paint.mode = clamp(Math.round(pt[0]), 0, 2); Paint.tint = clamp(pt[1], 0, 360); Paint.pal = [0, 1, 2].map(i => [((pt[2 + i * 2] % 360) + 360) % 360, clamp(pt[3 + i * 2], 0, 100)]); }
         if (fresh) { store.set('dz_ver', PREF_VER); save(); }
         for (const [k, v] of Object.entries(over)) prm[k] = v;              // 網址上指定的（?bright= 之類，對照截圖用）
         applyTableParams(); refresh(); buildTracks();
@@ -395,7 +399,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         p.thumb = el('div', 'dz-th', s);
         if (!bare) p.out = el('div', 'dz-val', row);
         const rb = el('button', 'dz-def', row); rb.type = 'button'; rb.textContent = '預設';
-        rb.addEventListener('click', () => { H.tap(); if (locked(p)) return; setVal(p, p.def); save(); });
+        rb.addEventListener('click', () => { H.tap(); if (locked(p)) return; if (p.reset) { p.reset(); lastTouch = now(); refresh(); buildTracks(); } else setVal(p, p.def); save(); });
         p.hstep = hstep(p, p.get());
         let drag = false, rc = null;
         const at = e => p.min + (p.max - p.min) * clamp01((e.clientX - rc.left) / Math.max(rc.width, 1));
@@ -415,7 +419,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     }
     // 顏色類滑桿的軌道＝推到那裡會變成的顏色（白平衡、彩度、色相互相影響，所以任何一條動了都重畫）
     function buildTracks() {
-        for (const p of all) if (p.grad) {
+        for (const p of allP) if (p.grad) {
             const st = []; for (let i = 0; i <= 16; i++) st.push(`${trackColor(p, i / 16)} calc(${KNOB} * var(--u) + ${(i / 16).toFixed(4)} * (100% - ${2 * KNOB} * var(--u)))`);
             p.grad.style.background = `linear-gradient(90deg, ${st.join(',')})`;
         }
@@ -425,6 +429,10 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         if (eatClick) { eatClick = false; return; }                          // 剛剛是往下滑收起，放開不算按到按鈕
         lastTouch = now(); g.bounce = 1;
         if ((g.plan || g.diag) && demoLock()) { H.tap(); return; }
+        if (g.rand) {   // 隨機：換一組顏色，按鈕留著，可以一直按
+            if (open) { save(); onClose?.(); open = null; } wide = true; if (locked()) { H.tap(); refresh(); return; }
+            Paint.random(); H.double(); refresh(); buildTracks(); save(); return;
+        }
         if (open && open !== g) { save(); onClose?.(); }
         if (open === g) { H.tap(); close(); return; }                        // 再按一次正在調的：收起來，回到一排
         // 0.69 按任何一顆都會展開其餘的按鈕（一鍵開關也一樣），第一排的位置不動；開關再按一次＝關掉，也收回一排
@@ -443,7 +451,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const isOn = g => !!g.tog && (g.info ? D.target > 0.5 : g.map ? mapOn : g.plan ? Plan.On && !Plan.Diagram : Plan.Diagram);   // 規劃圖開著時看不到我的設計 → 不亮
     // 說明框拉開時，下面放不放得下現在開著的滑桿卡／地圖（都沒有就只看按鈕列）：中間要空 M；直拿開地圖時，小人站在它們中間，也要算
     function roomy() {
-        const u = U(), pt = innerHeight > innerWidth, on = mapOn && !hidOf(IF), big = on && mapBig > 0, low = open ? open.card.offsetHeight / u : big ? mapSize(1)[1] : on && pt ? mapSize(0)[1] : -M;
+        const u = U(), pt = innerHeight > innerWidth, on = mapOn && !hidOf(IF), big = on && mapBig > 0, low = open ? open.card.offsetHeight / u : big ? bigH() : on && pt ? MH : -M;
         return D.baseY + info.offsetHeight / u + M + (on && !open ? (big ? MAN_H : pt ? 124 + M : 0) : 0) <= (innerHeight - saTop - saB) / u - 2 * M - (wide ? L.h1 : L.h0) - low + 1;
     }
     // 收起來：滑桿卡關掉、按鈕列回到一排
@@ -457,13 +465,14 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         for (const g of groups) {
             const on = g.tog ? isOn(g) : g === open;
             g.btn.classList.toggle('on', on); g.btn.setAttribute(g.tog ? 'aria-pressed' : 'aria-expanded', on);
+            if (g.rand) { g.val.textContent = '換一組'; continue; }
             if (g.tog) { g.val.textContent = on ? '開' : '關'; continue; }
             // 圓環：從最上面開始亮，亮多長＝離預設改了多少，往上調往右、往下調往左；沒動過＝沒有弧，一整排都一樣（iPhone 照片的調整鈕也是這樣）
-            const p0 = g.ps[0], v0 = p0.get(), c = RING / 2, fr = g.modes ? 0 : v0 >= p0.def ? inv(p0.def, p0.max, v0) : -inv(p0.def, p0.min, v0);
+            const p0 = g.ps[0].own && Paint.mode === 0 ? g.ps[1] : g.ps[0], v0 = p0.get(), c = RING / 2, fr = g.modes ? 0 : p0.own ? 1 : v0 >= p0.def ? inv(p0.def, p0.max, v0) : -inv(p0.def, p0.min, v0);
             g.lit.style.display = Math.abs(fr) < 0.004 ? 'none' : '';
             g.lit.setAttribute('stroke-dasharray', `${(Math.min(Math.abs(fr), 1) * 1000).toFixed(1)} 1000`);
             g.lit.setAttribute('transform', `${fr < 0 ? `translate(${RING} 0) scale(-1 1) ` : ''}rotate(-90 ${c} ${c})`);
-            g.val.textContent = g.modes ? Modes.names[tablePrm.motionMode] : p0.fmt(p0.get());
+            g.val.textContent = g.modes ? Modes.names[tablePrm.motionMode] : p0 !== g.ps[0] && Math.abs(v0 - p0.def) < 0.005 ? '原本' : p0.fmt(p0.get());
             const tab = tabbed(g);
             g.ps.forEach((p, k) => {
                 const t = inv(p.min, p.max, p.get());
@@ -472,7 +481,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
                 if (tab) { const cur = k === g.sel; p.tabVal.textContent = p.fmt(p.get()); p.tab.classList.toggle('on', cur); p.col.style.display = cur ? '' : 'none'; }
                 p.thumb.style.left = (t * 100) + '%';
                 if (p.fill) p.fill.style.width = `calc(${KNOB} * var(--u) + ${t} * (100% - ${2 * KNOB} * var(--u)))`;
-                p.tick.style.left = (inv(p.min, p.max, p.def) * 100) + '%';
+                p.tick.style.left = (inv(p.min, p.max, p.def) * 100) + '%'; if (p.own) { p.tick.style.display = 'none'; p.thumb.style.opacity = Paint.mode === 1 ? 1 : 0.4; }      // 色相沒有「中間」；還沒固定成一個顏色時圓鈕淡一點
             });
             if (g.chips) g.chips.forEach((c, m) => c.classList.toggle('on', m === tablePrm.motionMode));
         }
@@ -486,7 +495,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         const avail = innerWidth / U() - 2 * M, vis = groups.filter(g => dockSky ? !hideInSky(g) : !g.info), by = n => vis.find(g => g.name === n);
         const each = (k, w = avail) => (w - RING * k) / (k + 1) + RING;        // k 顆放一排，左右每個空都一樣大時，一顆佔多寬
         const stack = each(vis.length) < 150;                                 // 一排放不下全部 → 展開時疊成兩排
-        const main = R1.map(by).filter(g => g && !((stack || dockSky) && g.name === '彩度')), rest = R2.map(by).filter(g => g && !main.includes(g));
+        const main = R1.map(by).filter(g => g && !((stack || dockSky) && g.name === '顏色')), rest = R2.map(by).filter(g => g && !main.includes(g));
         const n = main.length, r = rest.length, cell = stack ? each(n, Math.min(avail, 6 * CELL - RING)) : Math.min(CELL, each(n + r)), half = r >> 1;
         const put = (g, x, row) => { g.btn.style.left = `calc(50% + ${x - cell / 2} * var(--u))`; g.btn.style.width = `calc(${cell} * var(--u))`; g.btn.style.bottom = Math.round(CH * row * U()) - 1 + 'px'; };   // 整數像素：上下兩排的字距才會一樣
         main.forEach((g, k) => put(g, (k - (n - 1) / 2) * cell, 0));
@@ -535,7 +544,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     function tickToast(t, dt) {
         toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA; if (toastA <= 0) { toastY = 0; return; }
         const u = U(), h = toastEl.offsetHeight / 2, mid = innerHeight / 2 - 60 * u;
-        const low = innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapBig ? 2 * M + DH + mapSize(1)[1] + MAN_H : skyHide ? 3 * M + DH + GOH : M + DH) * u;
+        const low = innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapBig ? 2 * M + DH + bigH() + MAN_H : skyHide ? 3 * M + DH + GOH : M + DH) * u;
         const top = saTop + (M + (topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h), to = y - h < top ? mid : y;   // 上面也沒位子（橫拿開大地圖）就留在中間
         toastY = toastY ? toastY + (to - toastY) * Math.min(1, dt * 10) : to; toastEl.style.top = toastY + 'px';
     }
@@ -679,24 +688,32 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     function setDockHidden(h) { if (!h && dockTuck) { if (mapOn && mapBig) mapBig = 0; else D.target = 0; H.heavy(); return; } if (dockHid === h) return; dockHid = h; if (h) { if (open) close(); H.double(); } else H.heavy(); }
     function setTopHidden(h) { if (topHid === h) return; topHid = h; if (h) H.double(); else H.heavy(); }
     const hidOf = it => it.sd === 'L' ? leftHid : rightHid, foldOf = it => sm(it.sd === 'L' ? leftHT : rightHT);      // 這張圖在的那一邊收起來了沒有、收到幾成
-    function setRightHidden(h) { if (rightHid === h) return; rightHid = h; if (h) { if (mapBig && [IF, IS][mapBig - 1].sd === 'R') mapBig = 0; H.double(); } else { H.heavy(); if (D.target > 0.5 && !roomy()) D.target = 0; } }
+    function setRightHidden(h) { if (rightHid === h) return; rightHid = h; if (h) { if (mapBig && bigSide() === 'R') mapBig = 0; H.double(); } else { H.heavy(); if (D.target > 0.5 && !roomy()) D.target = 0; } }
     // 左邊：說明框和放在左邊的圖一起收；拉出來的時候，收之前有的都回來
     function setLeftHidden(h) {
         if (leftHid === h) return; leftHid = h;
-        if (h) { leftBox = D.target > 0.5; D.target = 0; if (mapBig && [IF, IS][mapBig - 1].sd === 'L') mapBig = 0; H.double(); }
+        if (h) { leftBox = D.target > 0.5; D.target = 0; if (mapBig && bigSide() === 'L') mapBig = 0; H.double(); }
         else { if (leftBox) { D.target = 1; if (!roomy()) D.target = 0; } leftBox = false; H.heavy(); }
     }
     const onLeft = () => mapOn && !leftHid && ((mapA > 0.5 && IF.sd === 'L') || (skyHide && m3A > 0.5 && IS.sd === 'L'));      // 左邊現在有沒有圖
     const SW = { id: null, zone: 0, x: 0, y: 0, done: false };
     const swStart = zone => e => {
         if (SW.id !== null || tut.on) return;
-        eatClick = false; Object.assign(SW, { id: e.pointerId, zone, x: e.clientX, y: e.clientY, done: false });
+        eatClick = false; Object.assign(SW, { id: e.pointerId, zone, x: e.clientX, y: e.clientY, t: now(), was: wide || !!open, done: false });
     };
+    // 0.76 下面那一整條（按鈕列旁邊、箭頭那一帶，跟畫面一樣寬）：往上滑、點一下＝展開按鈕；收成一條線的時候＝先拉出來
+    //   街景裡這一條也能轉頭：往上滑才算展開，往別的方向滑照樣轉（跟刻度尺那一排同一種做法）；模型畫面只有按鈕列四周那一圈
+    const footTop = () => innerHeight - saB - (sm(dockHT) > 0.5 ? (skyHide ? M + TCH + 80 : 80) : M + DH + M + (skyHide ? TCH : 0)) * U();
+    const unlock = up => { lastTouch = now(); if (dockHid || dockTuck) setDockHidden(false); else if (!wide) { wide = true; if (up) H.tick(); else H.tap(); } };
     dock.addEventListener('pointerdown', swStart(1)); dline.addEventListener('pointerdown', swStart(3));
     chip.addEventListener('pointerdown', swStart(2)); tline2.addEventListener('pointerdown', swStart(4)); rline.addEventListener('pointerdown', swStart(5)); lline.addEventListener('pointerdown', swStart(7));
     exit.addEventListener('pointerdown', swStart(2));
     addEventListener('pointerdown', e => {                                    // 刻度尺只有線，手指會直接碰到畫面：從那一排往上滑也算收起來
         if (!skyHide || topHid || e.target.closest?.('.dz')) return; const q = tape.getBoundingClientRect(); if (SW.id === null && e.clientX > q.left && e.clientX < q.right && e.clientY < q.bottom + M * U()) { swStart(6)(e); onGrab?.('wait', e.pointerId); }
+    }, true);
+    addEventListener('pointerdown', e => {
+        if (tut.on || SW.id !== null || !e.isPrimary || doc.body.dataset.mode === 'start' || (mapOn && mapBig) || e.clientY < footTop() || e.target.closest?.('.dz')) return;
+        swStart(8)(e); if (skyHide) onGrab?.('wait', e.pointerId); else { e.stopPropagation(); H.touch(); }
     }, true);
     addEventListener('pointermove', e => {
         if (e.pointerId !== SW.id || SW.done) return;
@@ -704,6 +721,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         if (SW.zone === 5) { if (dx < -40 && Math.abs(dx) > Math.abs(dy)) { setRightHidden(false); SW.done = true; } return; }
         if (SW.zone === 7) { if (dx > 40 && Math.abs(dx) > Math.abs(dy)) { setLeftHidden(false); SW.done = true; } return; }
         if (SW.zone === 6 && Math.hypot(dx, dy) > 50 && !(dy > 50 && dy > Math.abs(dx))) { onGrab?.('go'); SW.done = true; return; }       // 不是往上滑＝在轉頭
+        if (SW.zone === 8 && Math.hypot(dx, dy) > 50) { if (dy > 50 && dy > Math.abs(dx) && !SW.was) { if (skyHide) onGrab?.('fold'); unlock(true); } else if (skyHide) onGrab?.('go'); SW.done = true; return; }
         if (Math.abs(dy) <= Math.abs(dx)) return;
         if (SW.zone === 1 && dy < -70) { if (wide || open) { H.tick(); close(); } else setDockHidden(true); SW.done = true; eatClick = true; }   // 展開著：先收成一排；已經一排：收成一條線
         else if (SW.zone === 1 && dy > 50 && !wide) { H.tick(); lastTouch = now(); wide = true; SW.done = true; eatClick = true; }                // 往上滑：展開
@@ -714,7 +732,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const swEnd = (e, cancel) => {
         if (e.pointerId !== SW.id) return;
         const u = U(), d = Math.hypot(e.clientX - SW.x, e.clientY - SW.y) / u;
-        if (!SW.done && !cancel && d < 25) { if (SW.zone === 3) setDockHidden(false); else if (SW.zone === 4) setTopHidden(false); else if (SW.zone === 5) setRightHidden(false); else if (SW.zone === 7) setLeftHidden(false); }   // 點一下那條線：拉出來
+        if (!SW.done && !cancel && d < 25) { if (SW.zone === 3) setDockHidden(false); else if (SW.zone === 8 || (SW.zone === 1 && e.target === dock)) { if (!SW.was && now() - SW.t < 0.4) unlock(false); } else if (SW.zone === 4) setTopHidden(false); else if (SW.zone === 5) setRightHidden(false); else if (SW.zone === 7) setLeftHidden(false); }   // 點一下那條線：拉出來
         setTimeout(() => { eatClick = false; }, 0);                           // 按鈕自己的 click 會先到（被吃掉），之後就恢復
         SW.id = null;
     };
@@ -770,8 +788,9 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     //   開著（和切換途中）所有面板都鎖住：之前調的（線條、特效、大小…）不會混進設計，設計也不會被滑桿帶走
     const designLock = () => { if (!snap) return false; lastTouch = now(); toast('先關掉「我的設計」再調', 2500); return true; };
     const locked = () => demoLock() || designLock();
+    const paintK = () => (demo ? 1 - sm(demo.k) : 1) * (1 - Plan.Mix * Plan.Mix * (3 - 2 * Plan.Mix));      // 換的顏色留幾成：DEMO、我的設計有自己的光色
     function tickDesign() {
-        if (!snap || demo) return;
+        Paint.k = paintK(); if (!snap || demo) return;
         const done = !Plan.On && Plan.Mix <= 0, k = done ? 0 : Plan.Mix * Plan.Mix * (3 - 2 * Plan.Mix);
         let moved = false;
         all.forEach((p, i) => { const v = snap[i] + (Plan.SET[p.key] - snap[i]) * k; if (v !== p.get()) { p.set(v); p.hstep = hstep(p, v); moved = true; } });
@@ -791,13 +810,14 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         letGo?.(); if (!Plan.Ready) needPlan?.().catch(() => { });
         if (snap && !Plan.On) { all.forEach((p, i) => p.set(snap[i])); snap = null; snapMode = -1; }      // 我的設計正在關掉的途中：先換完
         const v = all.map(p => p.get());
-        demo = { t0: now(), v, keep: snap || v, mode: tablePrm.motionMode, keepMode: snap && snapMode >= 0 ? snapMode : tablePrm.motionMode, plan: Plan.On, k: 0, out: false, next: 0, s: null };
+        demo = { t0: now(), v, keep: snap || v, mode: tablePrm.motionMode, keepMode: snap && snapMode >= 0 ? snapMode : tablePrm.motionMode, hue: prm.hue, plan: Plan.On, k: 0, out: false, next: 0, s: null };
         doc.body.classList.add('dz-demo');
     }
     function stopDemo() { H.double(); toast('恢復原狀', 1200); demo.out = true; onDemo?.(false); }
     function tickDemo(t, dt) {
         if (!demo) return; const m = demo, s = m.s = show(t - m.t0, skyHide); m.k = moveTo(m.k, m.out ? 0 : 1, dt / 0.6); const k = sm(m.k);
         all.forEach((p, i) => { if (p.key in s) { const v = m.v[i] + (s[p.key] - m.v[i]) * k; p.set(v); p.hstep = hstep(p, v); } });
+        prm.hue = m.hue + (s.hue - m.hue) * k;
         tablePrm.motionMode = m.out ? m.mode : s.mode; Plan.On = m.out ? m.plan : s.plan && Plan.Ready;
         const done = m.out && m.k <= 0 && Math.abs(Plan.Mix - (m.plan ? 1 : 0)) < 1e-3;                    // 我的設計也切回去了才算停好
         if (done) { demo = null; doc.body.classList.remove('dz-demo'); save(); }
@@ -890,24 +910,23 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     }
 
     // ---------------------------------------------------------------- 地圖兩張（「地圖」按鈕）＋小人
-    //   左下角：平面圖（0.59；0.72 照 Google 地圖那張縮圖的比例和擺法：橫的、大圓角、離左邊和按鈕列都是 M）。北朝上，只用點和線 —— 房子外框、雞南山邊界是線；你＝一個點＋兩條線夾出看的方向
-    //           小的時候一圈細框；放大以後沒有框，線越靠外圈越散成點（跟 3D 圖一樣）
+    //   左下角：平面圖（0.59；0.72 照 Google 地圖那張縮圖的比例和擺法：橫的、大圓角、離左邊和按鈕列都是 M）。北朝上，只用點和線 —— 房子外框、雞南山邊界是線；你＝一個點＋兩條線夾出看的方向；一圈細框
     //   右上角：3D 位置圖（0.72，街景才有）。沒有框，你面對的方向朝上，四周的房子照真的高度立起來（map3d.js）
-    //   點一下：放大（再點一下、或點外面：縮回去）。0.73 放大以後才能拖：兩張都是單指拖著看別的地方、兩指縮放；3D 圖兩指轉＝轉方向、兩指一起上下滑＝換個角度往下看
+    //   0.76 點任何一張＝3D 圖飛到中間、地面捲成一顆地球儀（沒有框）：一指拖＝轉地球儀（甩一下會再轉一段）、兩指縮放、兩指轉＝轉方向、兩指一起上下滑＝換角度；再點一下、或點外面＝縮回去
     //   小的時候位置固定，不能拖走；往旁邊滑＝收成一條線（圖不會跟著手指跑）
-    //   小人（打開地圖時出現在螢幕上方正中間）：地圖放大時站到它的上緣，一直想往下跳（鉛筆畫的）；街景在移動的時候跑步；拖出來放到地圖上或模型上 → 走進那裡的街景；已經在街景就走過去
-    const { x0: X0, z0: Z0, w: NX, h: NY } = Plan.A, SPAN_STREET = 180, SPAN_BIG = 250, SPAN_MIN = 40, SPAN_MAX = NX * 1.5, PEG_LIFT = 110;   // 地圖範圍＝模型範圍
-    const MAN_K = 1.15, MAN_H = Math.round(124 * MAN_K), M3W = 360, M3H = 330, M3R = 85, M3P = 50;                              // 放大時小人站在地圖上緣，要留多高；3D 圖的寬高、看得到幾公尺、往下看幾度
+    //   小人（0.76 重做，man.js）：打開地圖時站在螢幕上方正中間、不動；地圖放大時站在地球儀頂上、不動；街景在移動的時候跑（往前走＝背對我們跑）；
+    //     拖著的時候像被拎著後頸，晃來晃去、手腳亂揮；放到地圖或模型上 → 跳下去 → 走進那裡的街景；已經在街景就走過去
+    const { x0: X0, z0: Z0, w: NX, h: NY } = Plan.A, SPAN_STREET = 180, PEG_LIFT = 110;                                       // 地圖範圍＝模型範圍
+    const MAN_K = 1.15, MAN_H = Math.round(124 * MAN_K), MAN_CV = 250, M3W = 360, M3H = 330, M3R = 85, M3P = 50;               // 放大時小人站在地球儀上，要留多高；小人的畫布多大；3D 圖的寬高、看得到幾公尺、往下看幾度
+    const BALL0 = 120 + 0.16 * Math.min(NX, NY), BALL_MIN = 90, BALL_MAX = BALL0 * 1.35, BALL_P = 65;                             // 地球儀的半徑（公尺，越小＝拉得越近）、往下看幾度
     const dim = el('div', 'dz'); dim.id = 'dz-dim'; let dimA = 0;
     const mapEl = el('div', 'dz'); mapEl.id = 'dz-map';
-    const mapFr = el('div', 'fr', mapEl), mapVw = el('div', 'vw', mapEl), mapCv = el('canvas', '', mapVw), mctx = mapCv.getContext('2d'), meCv = el('canvas', '', mapVw), ectx = meCv.getContext('2d');   // 兩張：地圖的線、你在哪裡（轉頭時只重畫最後這張）
+    el('div', 'fr', mapEl); const mapVw = el('div', 'vw', mapEl), mapCv = el('canvas', '', mapVw), mctx = mapCv.getContext('2d'), meCv = el('canvas', '', mapVw), ectx = meCv.getContext('2d');   // 兩張：地圖的線、你在哪裡（轉頭時只重畫最後這張）
     const m3El = el('div', 'dz'); m3El.id = 'dz-m3'; const m3Cv = el('canvas', '', m3El);
-    const peg = el('div', 'dz'); peg.id = 'dz-peg';
-    const man = '<ellipse cx="0" cy=".72" rx=".24" ry=".24"/><path d="M0 .46 L0 -.22 M-.62 .02 L0 .3 L.62 .02 M-.42 -.94 L0 -.22 L.42 -.94"/>';   // 站著的樣子
-    peg.innerHTML = `<div class="hit"></div><svg viewBox="-1 -1 2 2" preserveAspectRatio="none"><g transform="scale(1,-1)" fill="none" stroke-linecap="round"><g stroke="${C.t}" stroke-width=".15">${man}</g></g></svg><canvas></canvas>`;
-    const pegHit = peg.querySelector('.hit'), pegSvg = peg.querySelector('svg'), manCv = peg.querySelector('canvas'), manCx = manCv.getContext('2d');
-    let mapOn = false, mapBig = 0, mapFree = false, bigT = 0, big3 = 0, mapA = 0, m3A = 0, pegA = 0, mapC = [X0 + NX / 2, Z0 + NY / 2], mapSpan = SPAN_STREET, mapImg = null, mapJob = null, mapKey = '', posKey = '', bigAt = -9;   // mapBig：0＝都是小的、1＝平面圖放大、2＝3D 圖放大
-    let pegId = null, pegXY = [0, 0], pegD0 = [0, 0], pegOver = false, pegMove = false, pegPos = null, pegScale = 1, pegX = 0, pegSlot = M + 124, manT = 0, manNo = -1, manRun = 0;
+    const peg = el('div', 'dz', null, '<div class="hit"></div><canvas></canvas>'); peg.id = 'dz-peg';
+    const pegHit = peg.querySelector('.hit'), manCv = peg.querySelector('canvas'), manCx = manCv.getContext('2d');
+    let mapOn = false, mapBig = 0, big3 = 0, mapA = 0, m3A = 0, pegA = 0, mapC = [X0 + NX / 2, Z0 + NY / 2], mapSpan = SPAN_STREET, mapImg = null, mapJob = null, mapKey = '', posKey = '', bigAt = -9, mapWas = false;   // mapBig：1＝地球儀開著
+    let pegId = null, pegXY = [0, 0], pegD0 = [0, 0], pegOver = false, pegMove = false, pegPos = null, pegScale = 1, pegX = 0, pegSlot = M + 124;
     function ensureMap() {
         if (mapImg || mapJob || !mapLines) return;
         mapJob = mapLines().then(r => {
@@ -916,24 +935,23 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
             mapImg = [[path(r.ep, r.es), C.d], [path(r.bp, r.bs), C.t]];         // 雞南山的邊界：次要的灰；房子外框：白
         }).catch(e => { console.warn('小地圖圖層失敗', e); mapJob = null; });
     }
-    // 3D 圖：第一次要用的時候才下載（14 KB）；這支手機不能多開一個 3D 畫面的話就不出來，平面圖照常
-    let m3 = null, m3Job = null, m3Bad = !map3D, m3Yaw = 0, m3Pitch = M3P, m3R = 150, m3C = [0, 0], m3V = null, m3Key = '', m3At = null, m3E = 0, m3Asp = 1;
+    // 3D 圖：第一次要用的時候才下載；這支手機不能多開一個 3D 畫面的話就不出來，平面圖照常
+    let m3 = null, m3Wait = false, m3Job = null, m3Bad = !map3D, m3Yaw = 0, m3Pitch = BALL_P, ballR = BALL0, ballC = [X0 + NX / 2, Z0 + NY / 2], spin = [0, 0], m3V = null, m3Key = '', m3At = { x: X0 + NX / 2, y: 0, z: Z0 + NY / 2, head: 0 }, m3E = 0, m3Asp = 1, m3From = null;
     function ensure3D() {
         if (m3 || m3Job || m3Bad) return;
         m3Job = map3D().then(b => { const m = makeMap3D(m3Cv); if (!m) { m3Bad = true; return; } m.load(b); m3 = m; }).catch(e => { console.warn('3D 位置圖失敗', e); m3Bad = e.final !== false; }).finally(() => { m3Job = null; });      // 網路斷掉（final＝false）：恢復後會再抓；檔案壞掉才放棄
     }
     const rows = () => topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : (modeA > 0.5) + chip.classList.contains('on');   // 上面中間有幾排（街景：刻度尺、回到模型；模型：標題、狀態）
     const topRows = () => topHid ? 0 : (modeA > 0.5) + chip.classList.contains('on');
-    function mapRoom(t) {                                                    // 大地圖有多高可以用（t＝1：按鈕列收成線時多出來的也算）；上面要留小人站的地方
+    function mapRoom(t) {                                                    // 地球儀有多高可以用（t＝1：按鈕列收成線時多出來的也算）；上面要留小人站的地方
         const b = 2 * M + DH + (t ? (60 - 2 * M - DH) * sm(dockHT) : 0);
         return (innerHeight - saTop - saB) / U() - b - (M + rows() * (HT + M) + MAN_H);
     }
-    function mapSize(k) {                                                    // k＝0 小地圖、1 大地圖：[寬, 高]。大的照模型的比例（直拿跟按鈕列一樣寬）
-        const pt = innerHeight > innerWidth, AR = NX / NY, max = pt ? (Math.min(1080, innerWidth / U()) - 2 * M) / AR : 640 * clamp(innerHeight / U() / 1080, 1, 1.5), h = Math.min(max, Math.max(MH, mapRoom(1)));
-        return [MW + (h * AR - MW) * k, MH + (h - MH) * k];
-    }
+    // 地球儀的畫布：正方形，球佔八成（四周留給往外長的房子，沒有框）；直拿＝跟畫面一樣寬
+    const ballS = () => clamp(mapRoom(1) / 0.9, 300, innerHeight > innerWidth ? Math.min(1080, innerWidth / U()) : 760 * clamp(innerHeight / U() / 1080, 1, 1.5)), bigH = () => 0.9 * ballS();      // bigH＝從按鈕列上緣（空 M）到球頂多高
     // ---- 0.73 介面固定：圖的位置只看畫面方向和按鈕列，手指拖不動；會壓到別的東西的時候先淡掉，那個東西關了就回來
     const item = (e, sd) => ({ e, sd, x: 0, y: 0, w: 0, h: 0, ok: false }), IF = item(mapEl, 'L'), IS = item(m3El, 'R');       // sd＝算哪一邊的
+    const bigSide = () => (m3From || IS).sd;                                    // 地球儀是從哪一邊的圖長出來的：那一邊收起來就一起縮回去
     const rectOf = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
     // 小的時候：點一下＝放大；往自己那一邊滑＝那一邊收起來
     function press(it, can, tap) {
@@ -946,8 +964,13 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         const end = e => { if (!d || e.pointerId !== d.id) return; const q = d; d = null; if (!q.done && q.far < 14 && e.type === 'pointerup' && now() - q.t < 0.4) tap(); };
         it.e.addEventListener('pointerup', end); it.e.addEventListener('pointercancel', end);
     }
-    function setBig(b) { if (b === mapBig) return; const was = mapBig; mapBig = b; if (b) { bigAt = now(); manT = 0; if (b === 1) mapFree = false; else { m3Yaw = 0; m3Pitch = M3P; m3R = 150; m3C = [0, 0]; } if (D.target > 0.5 && !roomy()) D.target = 0; } if (b && !was) H.heavy(); else H.double(); }
-    press(IF, () => mapA > 0.5 && !mapBig, () => setBig(1)); press(IS, () => m3A > 0.5 && !mapBig, () => setBig(2));
+    function setBig(b) {
+        if (b === mapBig) return;
+        if (b && !m3) { ensure3D(); if (m3Bad) { toast('這支手機開不出立體地圖', 2000); return; } toast('立體地圖載入中…', 20000); m3Wait = true; }
+        mapBig = b; spin = [0, 0]; if (!b) { H.double(); return; }
+        bigAt = now(); m3From = skyHide && IS.ok && !rightHid ? IS : IF; m3Yaw = 0; m3Pitch = BALL_P; ballR = BALL0; ballC = [m3At.x, m3At.z]; clampBall(); if (D.target > 0.5 && !roomy()) D.target = 0; H.heavy();
+    }
+    press(IF, () => mapA > 0.5 && !mapBig, () => setBig(1)); press(IS, () => m3A > 0.5 && !mapBig, () => setBig(1));
     // 每幀：兩張圖在哪裡、有沒有被別的東西佔住
     let mapY = 0;
     function layoutItems(dt, street, pegR) {
@@ -964,162 +987,153 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         const s3 = pt ? 1 : 0.9, w3 = M3W * s3 * u, h3 = M3H * s3 * u; if (!open) obs.push([L0, fy, L0 + fw, fy + fh]);               // 3D 圖＝右上角：第二排的高度（上面收起來也不動）
         IS.ok = put(IS, w3, h3, R - w3, T0);
     }
-    const vwRect = () => mapVw.getBoundingClientRect();
-    const inR = (x, y, r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
-    const inMap = (x, y) => mapA > 0.5 && inR(x, y, vwRect()), in3D = (x, y) => m3A > 0.5 && !!m3V && inR(x, y, m3El.getBoundingClientRect());
+    const inR = (x, y, r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom, vwRect = () => mapVw.getBoundingClientRect(), m3Rect = () => m3El.getBoundingClientRect();
+    const inMap = (x, y) => mapA > 0.5 && inR(x, y, vwRect()), in3D = (x, y) => m3A > 0.5 && !!m3V && inR(x, y, m3Rect());
     const toReal = (x, y) => { const r = vwRect(), k = mapSpan / Math.max(r.width, 1); return [mapC[0] + (x - r.left - r.width / 2) * k, mapC[1] - (y - r.top - r.height / 2) * k]; };
-    const toReal3 = (x, y) => { const r = m3El.getBoundingClientRect(); return toGround(m3V, (x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, m3V.y0); };
-    // 3D 圖的鏡頭：你的位置＋拖開多遠（m3C）、面對的方向＋轉了幾度……；縮小的途中（m3E 1→0）慢慢回到原本的樣子
-    const look3 = () => { const e = m3E, p = m3At, v = view3D([p.x + m3C[0] * e, p.y, p.z + m3C[1] * e], p.head + m3Yaw * e, M3P + (m3Pitch - M3P) * e, M3R + (m3R - M3R) * e, m3Asp); v.y0 = p.y; return v; };
-    // 讓地面上的 g 留在畫面的 (x, y) 那一點下面：拖、縮放、轉的時候圖都黏著手指。太斜看到天邊的地方一次最多移一個畫面
-    function stick3(g, x, y) {
-        m3V = look3(); const q = g && toReal3(x, y); if (!q) return; const dx = g[0] - q[0], dz = g[1] - q[1], k = Math.min(1, m3R / Math.max(Math.hypot(dx, dz), 1e-6));
-        m3C = [clamp(m3At.x + m3C[0] + dx * k, X0 - 50, X0 + NX + 50) - m3At.x, clamp(m3At.z + m3C[1] + dz * k, Z0 - 50, Z0 + NY + 50) - m3At.z]; m3V = look3();
+    const toReal3 = (x, y) => { const r = m3Rect(); return m3V && toGround(m3V, (x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2, m3V.y0); };      // 沒點到球：null
+    // 3D 圖的鏡頭：小的時候從你後上方往下看；放大的途中（m3E 0→1）地面慢慢捲成球、鏡頭退到看得到整顆球
+    const look3 = () => { const e = m3E, p = m3At, v = view3D([p.x, p.y, p.z], p.head + m3Yaw * e, M3P + (m3Pitch - M3P) * e, M3R, m3Asp, e > 0 ? { c: ballC, y: 0, R: ballR, e } : null); v.y0 = p.y; return v; };
+    // 轉地球儀。正中間不會轉到模型外面太遠：看得到的那一面一直是滿的
+    function clampBall() { const m = 0.45 * ballR, f = (v, a, n) => n > 2 * m ? clamp(v, a + m, a + n - m) : a + n / 2; ballC = [f(ballC[0], X0, NX), f(ballC[1], Z0, NY)]; }
+    function roll(dx, dy) {                                                      // 手指走幾個畫面像素：球面跟著走一樣遠
+        const k = ballR / Math.max(BALL_R * m3El.clientWidth / 2, 1), a = (m3At.head + m3Yaw) * Math.PI / 180, s = Math.sin(a), c = Math.cos(a), was = ballC;
+        ballC = [ballC[0] + (s * dy - c * dx) * k, ballC[1] + (c * dy + s * dx) * k]; clampBall(); m3V = look3(); return Math.hypot(ballC[0] - was[0], ballC[1] - was[1]) > 1e-3;
     }
-    const clampMap = () => { mapC = [clamp(mapC[0], X0 - 50, X0 + NX + 50), clamp(mapC[1], Z0 - 50, Z0 + NY + 50)]; };
-    // 放大以後的手勢（0.73 兩張一樣）：一指拖移、兩指縮放；3D 圖兩指轉＝轉方向、兩指一起上下滑＝看的角度（電腦：滾輪縮放、按右鍵或 Shift 拖＝轉）
-    //   點一下縮回去（剛放大的 0.45 秒內不算，習慣點兩下的人才不會一放大就縮回去）
-    const MP = new Map(), turnBy = (dx, dy) => { const k = 180 / Math.max(m3El.clientWidth, 1); m3Yaw = (m3Yaw - dx * k) % 360; m3Pitch = clamp(m3Pitch + dy * k * 0.6, 30, 85); m3V = look3(); }; let down = null, pinch = null, hap = 0;
+    function stick3(g, x, y) {                                                   // 讓地面上的 g 轉到畫面的 (x, y) 下面：兩指縮放、轉的時候圖都黏著手指
+        for (let i = 0; i < 3; i++) { m3V = look3(); const q = g && toReal3(x, y); if (!q) break; const dx = g[0] - q[0], dz = g[1] - q[1], k = Math.min(1, ballR / Math.max(Math.hypot(dx, dz), 1e-6)); ballC = [ballC[0] + dx * k, ballC[1] + dz * k]; clampBall(); }
+        m3V = look3();
+    }
+    const onBall = (x, y) => { const r = m3Rect(); return Math.hypot(x - r.left - r.width / 2, y - r.top - r.height / 2) < BALL_R * r.width / 2 * 0.8; };
+    // 地球儀的手勢。點一下縮回去（剛放大的 0.45 秒內不算，習慣點兩下的人才不會一放大就縮回去）；電腦：滾輪縮放、按右鍵或 Shift 拖＝轉
+    const MP = new Map(), turnBy = (dx, dy) => { const k = 180 / Math.max(m3El.clientWidth, 1); m3Yaw = (m3Yaw - dx * k) % 360; m3Pitch = clamp(m3Pitch + dy * k * 0.6, 35, 88); m3V = look3(); }; let down = null, pinch = null, hap = 0;
     const two = () => { const [a, b] = [...MP.values()]; return { d: Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), 1), a: Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI, mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; };
-    const hold = b => { const q = two(); return { ...q, span: b === 1 ? mapSpan : m3R, c: mapC.slice(), yaw: m3Yaw, pitch: m3Pitch, g: b === 2 ? toReal3(...q.mid) : null, act: 0 }; };
-    for (const [e, b] of [[mapEl, 1], [m3El, 2]]) {
-        e.addEventListener('contextmenu', ev => ev.preventDefault());
-        e.addEventListener('pointerdown', ev => {
-            if (mapBig !== b || tut.on) return;
-            e.setPointerCapture(ev.pointerId); MP.set(ev.pointerId, [ev.clientX, ev.clientY]);
-            if (MP.size === 1) { down = { t: now(), moved: 0, turn: b === 2 && ev.pointerType === 'mouse' && (ev.button === 2 || ev.shiftKey) }; H.touch(); }
-            else if (MP.size === 2) { pinch = hold(b); hap = 0; H.touch(); }
-        });
-        e.addEventListener('pointermove', ev => {
-            if (!MP.has(ev.pointerId)) return;
-            const prev = MP.get(ev.pointerId); MP.set(ev.pointerId, [ev.clientX, ev.clientY]); if (mapBig !== b) return;
-            if (pinch && MP.size === 2) {
-                const q = two(), tick = v => { hap += Math.abs(v); if (hap > 0.12) { hap = 0; H.tick(); } }; if (down) down.moved = 99;      // 縮放、轉：每一格喀一下
-                if (b === 2) {
-                    const tw = ((q.a - pinch.a) % 360 + 540) % 360 - 180, my = (q.mid[1] - pinch.mid[1]) / U();
-                    if (!pinch.act) {      // 先看哪個動作先明顯：兩指一起上下＝角度；捏、轉＝縮放和方向。從分出來的那一刻開始算，不會跳一下
-                        const act = Math.abs(Math.log(q.d / pinch.d)) > 0.08 || Math.abs(tw) > 6 ? 1 : Math.abs(my) > 36 ? 2 : 0; if (act) pinch = { ...hold(b), act }; return;
-                    }
-                    if (pinch.act === 2) { const p = clamp(pinch.pitch + my * 0.12, 30, 85); tick((p - m3Pitch) / 60); m3Pitch = p; m3V = look3(); return; }
-                    const R = clamp(pinch.span * pinch.d / q.d, 50, 400), y = pinch.yaw - tw; tick(Math.abs(Math.log(R / m3R)) + Math.abs(y - m3Yaw) / 120); m3R = R; m3Yaw = y; stick3(pinch.g, ...q.mid); return;
-                }
-                const r = vwRect(), w = Math.max(r.width, 1), span = clamp(pinch.span * pinch.d / q.d, SPAN_MIN, SPAN_MAX);
-                const lx = p => [p[0] - r.left - r.width / 2, -(p[1] - r.top - r.height / 2)], m0 = lx(pinch.mid), m1 = lx(q.mid);
-                mapC = [pinch.c[0] + m0[0] * pinch.span / w - m1[0] * span / w, pinch.c[1] + m0[1] * pinch.span / w - m1[1] * span / w];
-                tick(Math.log(span / mapSpan)); mapSpan = span; mapFree = true; clampMap(); return;
+    const hold = () => { const q = two(); return { ...q, R: ballR, yaw: m3Yaw, pitch: m3Pitch, g: toReal3(...q.mid), act: 0 }; };
+    m3El.addEventListener('contextmenu', ev => ev.preventDefault()); mapEl.addEventListener('contextmenu', ev => ev.preventDefault());
+    m3El.addEventListener('pointerdown', ev => {
+        if (!mapBig || tut.on) return;
+        m3El.setPointerCapture(ev.pointerId); MP.set(ev.pointerId, [ev.clientX, ev.clientY]); spin = [0, 0];
+        if (MP.size === 1) { down = { t: now(), moved: 0, turn: ev.pointerType === 'mouse' && (ev.button === 2 || ev.shiftKey), at: ev.timeStamp, v: [0, 0] }; H.touch(); }
+        else if (MP.size === 2) { pinch = hold(); hap = 0; H.touch(); }
+    });
+    m3El.addEventListener('pointermove', ev => {
+        if (!MP.has(ev.pointerId)) return;
+        const prev = MP.get(ev.pointerId); MP.set(ev.pointerId, [ev.clientX, ev.clientY]); if (!mapBig) return;
+        if (pinch && MP.size === 2) {
+            const q = two(), tick = v => { hap += Math.abs(v); if (hap > 0.12) { hap = 0; H.tick(); } }; if (down) down.moved = 99;      // 縮放、轉：每一格喀一下
+            const tw = ((q.a - pinch.a) % 360 + 540) % 360 - 180, my = (q.mid[1] - pinch.mid[1]) / U();
+            if (!pinch.act) {      // 先看哪個動作先明顯：兩指一起上下＝角度；捏、轉＝縮放和方向。從分出來的那一刻開始算，不會跳一下
+                const act = Math.abs(Math.log(q.d / pinch.d)) > 0.08 || Math.abs(tw) > 6 ? 1 : Math.abs(my) > 36 ? 2 : 0; if (act) pinch = { ...hold(), act }; return;
             }
-            if (!down || MP.size !== 1) return;
-            const dx = ev.clientX - prev[0], dy = ev.clientY - prev[1]; down.moved += Math.hypot(dx, dy) / U(); if (down.moved < 14) return;
-            if (b === 1) { const k = mapSpan / Math.max(vwRect().width, 1); mapC = [mapC[0] - dx * k, mapC[1] + dy * k]; mapFree = true; clampMap(); }
-            else if (down.turn) turnBy(dx, dy); else stick3(toReal3(...prev), ev.clientX, ev.clientY);
-            hap += Math.hypot(dx, dy) / U(); if (hap > 140) { hap = 0; H.tick(); }   // 拖移：每一段喀一下
-        });
-        const up = ev => {
-            if (!MP.has(ev.pointerId)) return;
-            MP.delete(ev.pointerId); if (MP.size < 2) pinch = null;
-            if (MP.size > 0 || !down) return;
-            const t = now(); if (ev.type === 'pointerup' && down.moved < 14 && t - down.t < 0.4 && t - bigAt > 0.45) setBig(0);
-            down = null;
-        };
-        e.addEventListener('pointerup', up); e.addEventListener('pointercancel', up);
-        e.addEventListener('wheel', ev => {                                    // 網頁：滑鼠滾輪縮放（大地圖）
-            ev.preventDefault(); if (mapBig !== b) return;
-            if (b === 2) { const g = toReal3(ev.clientX, ev.clientY); m3R = clamp(m3R * Math.exp(ev.deltaY * 0.0015), 50, 400); stick3(g, ev.clientX, ev.clientY); return; }
-            const span = clamp(mapSpan * Math.exp(ev.deltaY * 0.0015), SPAN_MIN, SPAN_MAX), r = vwRect(), w = Math.max(r.width, 1), m = [ev.clientX - r.left - r.width / 2, -(ev.clientY - r.top - r.height / 2)];
-            mapC = [mapC[0] + m[0] * (mapSpan - span) / w, mapC[1] + m[1] * (mapSpan - span) / w]; mapSpan = span; mapFree = true; clampMap();
-        }, { passive: false });
-    }
-    // 點大地圖外面的畫面：縮回去
+            if (pinch.act === 2) { const p = clamp(pinch.pitch + my * 0.12, 35, 88); tick((p - m3Pitch) / 60); m3Pitch = p; m3V = look3(); return; }
+            const R = clamp(pinch.R * pinch.d / q.d, BALL_MIN, BALL_MAX), y = pinch.yaw - tw; tick(Math.abs(Math.log(R / ballR)) + Math.abs(y - m3Yaw) / 120); ballR = R; m3Yaw = y; clampBall(); stick3(pinch.g, ...q.mid); return;
+        }
+        if (!down || MP.size !== 1) return;
+        const dx = ev.clientX - prev[0], dy = ev.clientY - prev[1], s = Math.max((ev.timeStamp - down.at) / 1000, 0.004), q = 1 - Math.exp(-s / 0.05); down.at = ev.timeStamp; down.v = [down.v[0] + (dx / s - down.v[0]) * q, down.v[1] + (dy / s - down.v[1]) * q];
+        down.moved += Math.hypot(dx, dy) / U(); if (down.moved < 14) return;
+        if (down.turn) turnBy(dx, dy); else if (onBall(...prev) && onBall(ev.clientX, ev.clientY)) stick3(toReal3(...prev), ev.clientX, ev.clientY); else roll(dx, dy);
+        hap += Math.hypot(dx, dy) / U(); if (hap > 140) { hap = 0; H.tick(); }   // 每轉一段喀一下
+    });
+    const mUp = ev => {
+        if (!MP.has(ev.pointerId)) return;
+        MP.delete(ev.pointerId); if (MP.size < 2) pinch = null;
+        if (MP.size > 0 || !down) return;
+        const t = now(); if (ev.type === 'pointerup' && down.moved < 14 && t - down.t < 0.4 && t - bigAt > 0.45) setBig(0);
+        else if (ev.type === 'pointerup' && down.moved < 99 * 99 && !down.turn && ev.timeStamp - down.at < 80 && down.moved >= 14) spin = down.v;      // 甩一下：再轉一段慢慢停
+        down = null;
+    };
+    m3El.addEventListener('pointerup', mUp); m3El.addEventListener('pointercancel', mUp);
+    m3El.addEventListener('wheel', ev => { ev.preventDefault(); if (!mapBig) return; const g = toReal3(ev.clientX, ev.clientY); ballR = clamp(ballR * Math.exp(ev.deltaY * 0.0015), BALL_MIN, BALL_MAX); clampBall(); stick3(g, ev.clientX, ev.clientY); }, { passive: false });
+    // 點地球儀外面的畫面：縮回去
     let outT = 0, outXY = null; addEventListener('pointerdown', e => { outXY = mapOn && mapBig && !tut.on && e.isPrimary && !e.target.closest?.('.dz') ? [e.clientX, e.clientY] : null; outT = now(); }, true);
     addEventListener('pointerup', e => { if (outXY && mapBig && now() - outT < 0.4 && now() - bigAt > 0.45 && Math.hypot(e.clientX - outXY[0], e.clientY - outXY[1]) < 25 * U()) setBig(0); outXY = null; }, true);
-    // 小人：抓起來、拖著走（腳在手指上方一點）、放下
+    // 小人：抓起來、拖著走（腳在手指上方一點）、放下。只碰一下不動他
     pegHit.addEventListener('pointerdown', e => {
-        if (pegA < 0.5 || tut.on || pegId !== null) return;
+        if (pegA < 0.5 || tut.on || pegId !== null || MAN.jump) return;
         pegHit.setPointerCapture(e.pointerId); pegId = e.pointerId; pegXY = pegD0 = [e.clientX, e.clientY]; pegOver = true; pegMove = false; H.touch();
     });
     pegHit.addEventListener('pointermove', e => {
         if (e.pointerId !== pegId) return;
-        pegXY = [e.clientX, e.clientY]; if (Math.hypot(e.clientX - pegD0[0], e.clientY - pegD0[1]) > 40 * U()) pegMove = true;
-        const fy = e.clientY - PEG_LIFT * U(), over = inMap(e.clientX, fy) || in3D(e.clientX, fy);
+        pegXY = [e.clientX, e.clientY]; if (!pegMove) { if (Math.hypot(e.clientX - pegD0[0], e.clientY - pegD0[1]) <= 20 * U()) return; pegMove = true; H.heavy(); Object.assign(MAN, { th: 0, om: 0, lg: 0, lo: 0, vx: 0, x: null }); }
+        const fy = e.clientY - PEG_LIFT * U(), over = inMap(e.clientX, fy) || (in3D(e.clientX, fy) && !!toReal3(e.clientX, fy));
         if (over !== pegOver) { pegOver = over; H.tick(); }                    // 拖進／拖出地圖：喀一下
     });
     const pegUp = (e, ok) => {
         if (e.pointerId !== pegId) return;
-        pegId = null; if (!ok || !pegMove) return;                             // 只點一下小人：哪裡都不去
-        const fx = e.clientX, fy = e.clientY - PEG_LIFT * U(), g = in3D(fx, fy) ? toReal3(fx, fy) : inMap(fx, fy) ? toReal(fx, fy) : null;
-        if (g) onPegDrop?.({ map: true, x: g[0], z: g[1] }); else onPegDrop?.({ map: false, px: fx, py: fy });
+        pegId = null; if (!pegMove) return;                                    // 只點一下小人：哪裡都不去
+        const fx = e.clientX, fy = e.clientY - PEG_LIFT * U(), on3 = in3D(fx, fy), g = on3 ? toReal3(fx, fy) : inMap(fx, fy) ? toReal(fx, fy) : null;
+        const went = ok && (g ? onPegDrop?.({ map: true, x: g[0], z: g[1] }) : on3 && mapBig ? (toast('放在地球儀上再放開', 1500), false) : onPegDrop?.({ map: false, px: fx, py: fy }));
+        if (went) MAN.jump = { t: 0, x: fx, y: fy, from: MAN.pose, up: false, hit: false }; else H.double();      // 放對地方：跳下去；不對：回到原來站的地方
     };
     pegHit.addEventListener('pointerup', e => pegUp(e, true)); pegHit.addEventListener('pointercancel', e => pegUp(e, false));
-    for (const c of [mapCv, meCv]) c.addEventListener('contextrestored', () => { mapKey = posKey = DM.key = ''; });      // 手機把畫布收回再還回來：全部重畫
-    // 放大的平面圖沒有框：越靠外圈，線就一段一段散成點（跟 3D 圖同一種算法：畫面切成 4.5u 的小格，越外面留下來的格子越少，每格只露出一個圓點）
-    //   先做一張「要挖掉哪裡」的圖，大小沒變就不用重做；放大、縮小的途中拿舊的拉伸著用
-    const DM = { cv: doc.createElement('canvas'), key: '', last: '' };
-    const h21 = (x, y) => { const f = v => v - Math.floor(v); return f(52.9829189 * f(x * 0.06711056 + y * 0.00583715)); };
-    function dissolve(cx, W, H, s, k) {
-        const key = W + 'x' + H; if (key !== DM.key && (key === DM.last || !DM.key)) {
-            DM.key = key; const c = 4.5 * s, cv = DM.cv, g = cv.getContext('2d'), A = W / 2, B = H / 2, P = 2.6, R0 = 0.62, rr = (x, y) => (Math.abs(x / A) ** P + Math.abs(y / B) ** P) ** (1 / P);      // 圓角方形的「離中心多遠」：1＝碰到邊
-            cv.width = W; cv.height = H; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'destination-out'; g.beginPath();
-            for (let a = 0; a <= 96; a++) { const t = a / 96 * Math.PI * 2, C1 = Math.cos(t), S1 = Math.sin(t), q = R0 / (Math.abs(C1) ** P + Math.abs(S1) ** P) ** (1 / P); g[a ? 'lineTo' : 'moveTo'](A + C1 * q * A, B + S1 * q * B); } g.fill(); g.beginPath();
-            for (let j = 0; j * c < H; j++) for (let i = 0; i * c < W; i++) { const x = (i + 0.5) * c, y = (j + 0.5) * c, t = (rr(x - A, y - B) - R0) / (1 - R0); if (t <= -0.03 || t >= 1 || h21(i, j) < t) continue; const r = (0.72 - 0.32 * Math.min(Math.max(t, 0) * 3, 1)) * c; g.moveTo(x + r, y); g.arc(x, y, r, 0, 7); }
-            g.fill(); g.globalCompositeOperation = 'source-over';
+    for (const c of [mapCv, meCv, manCv]) c.addEventListener('contextrestored', () => { mapKey = posKey = MAN.key = ''; });      // 手機把畫布收回再還回來：全部重畫
+    // 小人現在在做什麼。th＝身體被甩到哪（度，正＝腳往右）、lg＝腿；都是會晃的彈簧：手指往右拉，腳先落在左邊，停下來再晃幾下
+    const MAN = { t: 0, th: 0, om: 0, lg: 0, lo: 0, vx: 0, x: null, pose: STAND, jump: null, away: false, was: '', key: '' };
+    function tickMan(dt, u, run, tx, ty, on, sk, homeK) {                       // tx、ty＝不拖的時候站哪裡（腳）
+        const J = MAN.jump, held = pegId !== null && pegMove; let P, no = 0, mode, s = 1, h = 0, dust = 0, a = pegA;
+        if (held) {
+            mode = 'held'; const k = Math.min(1, dt * 30), gx = pegXY[0], gy = pegXY[1] - PEG_LIFT * u, x0 = pegX; pegX += (gx - pegX) * k; pegSlot += (gy - pegSlot) * k; pegScale += (MAN_K - pegScale) * Math.min(1, dt * 12); a = 1;
+            const v = dt > 0 ? (pegX - x0) / u / dt : 0; MAN.vx += (v - MAN.vx) * Math.min(1, dt * 14); const aim = -clamp(MAN.vx * 0.034, -68, 68);
+            for (let i = 0, d = Math.min(dt, 0.05) / 4; i < 4; i++) { MAN.om += ((aim - MAN.th) * 75 - MAN.om * 4.2) * d; MAN.th += MAN.om * d; MAN.lo += ((MAN.th - MAN.lg) * 60 - MAN.lo * 6) * d; MAN.lg += MAN.lo * d; }
+            no = Math.floor((MAN.t += dt) * MAN_FPS); P = heldPose(no, clamp(MAN.th, -80, 80), clamp(MAN.lg - MAN.th, -38, 38), clamp(0.6 + Math.abs(MAN.vx) / 2500, 0, 1));
+        } else if (J) {
+            mode = 'jump'; J.t += dt; const q = jumpAt(Math.min(J.t, JUMP_LEN), J.from); P = q.pose; s = q.s; h = q.h * 0.9 * MAN_K; dust = q.dust; no = Math.floor(J.t * 24); pegX = J.x; pegSlot = J.y; pegScale = MAN_K; a = 1 - clamp01((J.t - JUMP_LEN - 0.12) / 0.16);
+            if (!J.up && J.t > 0.33) { J.up = true; H.tap(); } if (!J.hit && J.t > JUMP_HIT) { J.hit = true; H.heavy(); }      // 蹬出去輕輕一下、落地重的一下
+            if (J.t > JUMP_LEN + 0.28) { MAN.jump = null; pegA = 0; pegX = tx; pegSlot = ty; pegScale = on ? MAN_K : 1; a = 0; if (run !== null) mapBig = 0; MAN.away = true; }      // 跳進去了：地球儀縮回去，看他跑過去；模型畫面還在載入的時候他已經不在了，不會又站回去
+        } else {
+            mode = run !== null ? 'run' : 'stand'; const far = Math.hypot(tx - pegX, ty - pegSlot) / u; pegX += (tx - pegX) * sk; pegSlot += (ty - pegSlot) * homeK; pegScale += ((on ? MAN_K : 1) - pegScale) * Math.min(1, dt * 12);
+            if (run !== null) { MAN.t = MAN.was === 'run' ? MAN.t + dt : 0; no = Math.floor(MAN.t * MAN_FPS); P = runPose(no, run); } else P = STAND;
+            if (far > 60 && MAN.was === 'held') { mode = 'held'; no = Math.floor((MAN.t += dt) * MAN_FPS); P = heldPose(no, MAN.th *= Math.exp(-dt * 8), 0, 0.6); }      // 沒放到地圖上：手腳還在亂揮，飄回去才站好
         }
-        DM.last = key; cx.setTransform(1, 0, 0, 1, 0, 0); cx.globalCompositeOperation = 'destination-out'; cx.globalAlpha = k; cx.drawImage(DM.cv, 0, 0, W, H); cx.globalAlpha = 1; cx.globalCompositeOperation = 'source-over';
+        MAN.pose = P; MAN.was = mode; peg.style.opacity = a; peg.style.pointerEvents = a > 0.5 && !J ? 'auto' : 'none';
+        peg.style.transform = `translate(${pegX - 42 * u}px, ${pegSlot - (124 + h) * u}px) scale(${pegScale * s})`; pegPos = [pegX, pegSlot];
+        if (a <= 0) return;
+        const dpr = Math.min(devicePixelRatio || 1, 3), mk = u * dpr * MAN_K, W = Math.round(MAN_CV * mk), key = [mode, no, W, mode === 'stand' ? '' : JSON.stringify(P), dust.toFixed(3)].join();      // 站著：畫一次就不再動
+        if (key === MAN.key) return;
+        MAN.key = key; if (manCv.width !== W) manCv.width = manCv.height = W; manCx.setTransform(1, 0, 0, 1, 0, 0); manCx.clearRect(0, 0, W, W); manCx.setTransform(mk, 0, 0, -mk, W / 2, W / 2); drawMan(manCx, manLines(P), no, C.t, dust, s);
     }
     function tickMap(dt) {
         const tableMode = !skyHide, pose = mapPose?.() || null, u = U(), pt = innerHeight > innerWidth, vis = mapOn && doc.body.dataset.mode !== 'start', kF = foldOf(IF), kS = foldOf(IS);
-        if (mapBig && (!vis || open || (mapBig === 2 && tableMode))) mapBig = 0;
-        if (vis) { ensureMap(); if (!tableMode) ensure3D(); }
-        // 小人站哪裡：平常在螢幕上方正中間（上面那些框的下面）；地圖放大時站在它的上緣；拖著時跟著手指
+        if (mapBig && (!vis || open || mapWas !== tableMode)) mapBig = 0; mapWas = tableMode;      // 進出街景：地球儀先縮回去
+        if (vis) { ensureMap(); ensure3D(); if (mapBig && m3 && m3Wait) { m3Wait = false; toastUntil = 0; } }
+        // 小人站哪裡：平常在螢幕上方正中間（上面那些框的下面）；地球儀開著時站在它頂上；拖著時跟著手指
         const box = !tableMode && D.target > 0.5, end = box && pt ? D.baseY + info.offsetHeight / u : rows() * (HT + M), slotX = box && !pt ? Math.max(0, 2 * M + info.offsetWidth / u + 42 - innerWidth / u / 2) : 0;
         const sx = innerWidth / 2 + slotX * u, sy = (end + (topHid && !box ? 60 : M) + 124) * u + saTop;
         if (tableMode && demo && pose) dialRot.setAttribute('transform', `rotate(${-pose.head})`);
         layoutItems(dt, !tableMode, vis && !open ? [sx - 42 * u, sy - 124 * u, sx + 42 * u, sy] : null);
-        const e1 = sm(bigT = moveTo(bigT, mapBig === 1 ? 1 : 0, dt / 0.28)), e2 = sm(big3 = moveTo(big3, mapBig === 2 ? 1 : 0, dt / 0.28));
-        mapA = moveTo(mapA, vis && !open && mapBig !== 2 && IF.ok ? 1 : 0, dt * 5); m3A = moveTo(m3A, vis && !tableMode && m3 && mapBig !== 1 && IS.ok ? 1 : 0, dt * 5); pegA = moveTo(pegA, vis && !open && !(hidOf(IF) && (tableMode || hidOf(IS))) ? 1 : 0, dt * 5);
-        const bot = innerHeight - saB - ((2 * M + DH) + (60 - (2 * M + DH)) * sm(dockHT)) * u, [bw, bh] = mapSize(1);              // 放大的地圖：貼在按鈕列正上方，按鈕列收起來就往下
-        const da = tableMode ? 0.55 * e1 : 0; if (da !== dimA) dim.style.opacity = dimA = da;
+        const e2 = sm(big3 = moveTo(big3, mapBig && m3 ? 1 : 0, dt / 0.42)), F = big3 > 0 && m3From || IS;
+        mapA = moveTo(mapA, vis && !open && !mapBig && IF.ok ? 1 : 0, dt * 5); m3A = moveTo(m3A, vis && !open && m3 && (mapBig || (!tableMode && IS.ok && F === IS)) ? 1 : 0, dt * 5); MAN.away = MAN.away && tableMode && !!pose?.busy; pegA = moveTo(pegA, vis && !open && !MAN.away && !(hidOf(IF) && (tableMode || hidOf(IS))) ? 1 : 0, dt * 5);
+        const bot = innerHeight - saB - ((2 * M + DH) + (60 - (2 * M + DH)) * sm(dockHT)) * u, S = ballS() * u;                       // 地球儀：球的下緣在按鈕列正上方，按鈕列收起來就往下
+        const da = 0.55 * e2 * m3A; if (da !== dimA) dim.style.opacity = dimA = da;
         const out = it => foldOf(it) * (it.sd === 'L' ? -(it.x + it.w + 40 * u) : innerWidth - it.x + 40 * u);      // 整張滑到畫面外
         // 平面圖
-        const [w, h] = mapSize(e1), x = IF.x + (innerWidth / 2 - w * u / 2 - IF.x) * e1, y = IF.y + (bot - h * u - IF.y) * e1, st1 = mapEl.style;
-        st1.width = w * u + 'px'; st1.height = h * u + 'px'; st1.transform = `translate(${x + out(IF)}px, ${y}px) scale(${0.96 + 0.04 * mapA})`; mapFr.style.opacity = 1 - e1;                             // 框：放大就淡掉
-        st1.opacity = mapA * (1 - kF); st1.pointerEvents = mapA > 0.5 && kF < 0.5 ? 'auto' : 'none'; st1.zIndex = bigT > 0 ? 42 : '';
-        // 3D 圖
-        const w3 = IS.w + (bw * u - IS.w) * e2, h3 = IS.h + (bh * u - IS.h) * e2, x3 = IS.x + (innerWidth / 2 - bw * u / 2 - IS.x) * e2, y3 = IS.y + (bot - bh * u - IS.y) * e2, st3 = m3El.style;
-        st3.width = w3 + 'px'; st3.height = h3 + 'px'; st3.transform = `translate(${x3 + out(IS)}px, ${y3}px)`; st3.opacity = m3A * (1 - kS); st3.pointerEvents = m3A > 0.5 && kS < 0.5 ? 'auto' : 'none'; st3.zIndex = big3 > 0 ? 42 : '';
-        const cw = w * u, ch = h * u, full = Math.min(NX, NY * w / h) + (Math.max(NX, NY * w / h) / 0.92 - Math.min(NX, NY * w / h)) * e1;      // 模型畫面看得到多寬（公尺）：小的鋪滿縮圖、放大時整塊模型都在裡面
-        if (mapBig !== 1) { mapFree = false; if (tableMode) mapC = [X0 + NX / 2, Z0 + NY / 2]; else if (pose) mapC = [pose.x, pose.z]; }   // 小地圖：街景跟著你、模型畫面看整塊模型
-        if (!tableMode && !mapFree) mapSpan = SPAN_STREET + (SPAN_BIG - SPAN_STREET) * e1;
-        if (tableMode && !mapFree) mapSpan = full;
+        const w = MW, h = MH, st1 = mapEl.style;
+        st1.width = w * u + 'px'; st1.height = h * u + 'px'; st1.transform = `translate(${IF.x + out(IF)}px, ${IF.y}px) scale(${0.96 + 0.04 * mapA})`;
+        st1.opacity = mapA * (1 - kF); st1.pointerEvents = mapA > 0.5 && kF < 0.5 ? 'auto' : 'none';
+        // 3D 圖：從小的那一張長到中間，變成地球儀
+        const mix = (a, b) => a + (b - a) * e2, w3 = mix(F.w, S), h3 = mix(F.h, S), x3 = mix(F.x + (mapBig ? 0 : out(F)), innerWidth / 2 - S / 2), y3 = mix(F.y, bot - 0.9 * S), st3 = m3El.style, a3 = m3A * (1 - (mapBig ? 0 : kS));
+        st3.width = w3 + 'px'; st3.height = h3 + 'px'; st3.transform = `translate(${x3}px, ${y3}px)`; st3.opacity = a3; st3.pointerEvents = a3 > 0.5 ? 'auto' : 'none'; st3.zIndex = big3 > 0 ? 41 : '';
+        if (tableMode) mapC = [X0 + NX / 2, Z0 + NY / 2]; else if (pose) mapC = [pose.x, pose.z];                                      // 小地圖：街景跟著你、模型畫面看整塊模型
+        mapSpan = tableMode ? Math.min(NX, NY * w / h) : SPAN_STREET;
         // 小人
-        const bigE = Math.max(e1, e2), onE = mapBig > 0 && pegId === null, tx = onE ? innerWidth / 2 : sx, ty = onE ? (mapBig === 1 ? y : y3) + 0.08 * bh * u : sy, sk = pegA > 0.05 ? Math.min(1, dt * 12) : 1;
-        if (pegId !== null) { pegPos = [pegXY[0], pegXY[1] - PEG_LIFT * u]; pegScale = MAN_K; pegX = pegPos[0]; pegSlot = pegPos[1]; }
-        else { pegX += (tx - pegX) * sk; pegSlot += (ty - pegSlot) * (onE && bigE >= 1 ? 1 : sk); pegPos = [pegX, pegSlot]; pegScale += ((onE ? MAN_K : 1) - pegScale) * Math.min(1, dt * 12); }
-        peg.style.opacity = pegId !== null ? 1 : pegA;
-        peg.style.transform = `translate(${pegPos[0] - 42 * u}px, ${pegPos[1] - 124 * u}px) scale(${pegScale})`;
-        peg.style.pointerEvents = +peg.style.opacity > 0.5 ? 'auto' : 'none';
-        const dpr = Math.min(devicePixelRatio || 1, 3), run = pegId === null && pose?.run || 0, act = !!run || (onE && bigE > 0.6);   // 鉛筆動畫，每秒 12 張：街景在移動＝跑步（1 往右、−1 往左）、地圖放大＝想跳下去
-        if (act !== (manCv.style.display === 'block')) { manCv.style.display = act ? 'block' : 'none'; pegSvg.style.visibility = act ? 'hidden' : ''; manNo = -1; }
-        if (run !== manRun) { manRun = run; manNo = -1; manT = 0; }
-        if (act) {
-            manT += dt; const no = Math.floor(manT * MAN_FPS), mk = u * dpr * MAN_K, mW = Math.round(140 * mk), mH = Math.round(210 * mk);
-            if (no !== manNo || manCv.width !== mW) { manNo = no; if (manCv.width !== mW) { manCv.width = mW; manCv.height = mH; } manCx.setTransform(1, 0, 0, 1, 0, 0); manCx.clearRect(0, 0, mW, mH); manCx.setTransform(mk, 0, 0, -mk, 70 * mk, 134 * mk); drawMan(manCx, no, C.t, run); }
-        }
+        const onE = mapBig > 0 && big3 > 0, run = typeof pose?.run === 'number' ? pose.run : null, sk = pegA > 0.05 ? Math.min(1, dt * 12) : 1;
+        tickMan(dt, u, run, onE ? innerWidth / 2 : sx, onE ? y3 + (0.1 * S + 3 * u) : sy, onE, sk, onE && e2 >= 1 && MAN.was !== 'held' ? 1 : sk);
         // 3D 圖的畫面：有變才重畫
-        if (m3A > 0 && kS < 1 && pose && pose.y !== undefined) {
-            const s = u * dpr, W3 = Math.max(2, Math.round(w3 * dpr)), H3 = Math.max(2, Math.round(h3 * dpr)), q = [pose.x, pose.y, pose.z], key = [m3.gen, W3, H3, q, pose.head.toFixed(2), m3Yaw * e2, m3Pitch * e2, m3R * e2, m3C[0] * e2, m3C[1] * e2, e2].join();
-            m3At = pose; m3E = e2; m3Asp = w3 / h3; m3V = look3();
-            if (key !== m3Key) { m3Key = key; if (m3Cv.width !== W3 || m3Cv.height !== H3) { m3Cv.width = W3; m3Cv.height = H3; } m3.draw(m3V, s, q, pose.head, COL3); }
+        m3At = !tableMode && pose && pose.y !== undefined ? pose : { x: X0 + NX / 2, y: 0, z: Z0 + NY / 2, head: 0 }; m3E = e2;
+        if (mapBig && (spin[0] || spin[1])) { if (!roll(spin[0] * dt, spin[1] * dt) || Math.hypot(...spin) < 12) spin = [0, 0]; else { const f = Math.exp(-dt * 2.4); spin = [spin[0] * f, spin[1] * f]; } }
+        if (m3 && a3 > 0 && w3 > 0) {
+            const dpr = Math.min(devicePixelRatio || 1, 3), s = u * dpr, W3 = Math.max(2, Math.round(w3 * dpr)), H3 = Math.max(2, Math.round(h3 * dpr)), me = tableMode ? pose && pose.x > X0 && pose.x < X0 + NX && pose.z > Z0 && pose.z < Z0 + NY ? [pose.x, 0, pose.z] : null : [m3At.x, m3At.y, m3At.z], hd = pose ? pose.head : 0;
+            const key = [m3.gen, W3, H3, me, hd.toFixed(2), m3Yaw * e2, m3Pitch * e2, ballR * e2, ballC[0] * e2, ballC[1] * e2, e2].join(); m3Asp = w3 / h3; m3V = look3();
+            if (key !== m3Key) { m3Key = key; if (m3Cv.width !== W3 || m3Cv.height !== H3) { m3Cv.width = W3; m3Cv.height = H3; } m3.draw(m3V, s, me, hd, COL3); }
         }
         if (mapA <= 0 || kF >= 1) return;
-        const W = Math.round(cw * dpr), Hh = Math.round(ch * dpr), px = W / mapSpan, s = u * dpr;
-        const key = [W, Hh, mapC[0], mapC[1], mapSpan, u, mapImg ? 1 : 0, e1 > 0 && DM.key !== W + 'x' + Hh ? DM.last : ''].join('|'), meKey = key + (pose ? pose.x + ',' + pose.z + ',' + pose.head : '');
+        const dpr = Math.min(devicePixelRatio || 1, 3), W = Math.round(w * u * dpr), Hh = Math.round(h * u * dpr), px = W / mapSpan, s = u * dpr;
+        const key = [W, Hh, mapC[0], mapC[1], mapSpan, u, mapImg ? 1 : 0].join('|'), meKey = key + (pose ? pose.x + ',' + pose.z + ',' + pose.head : '');
         const page = (cv, cx) => { if (cv.width !== W || cv.height !== Hh) { cv.width = W; cv.height = Hh; } cx.setTransform(1, 0, 0, 1, 0, 0); cx.clearRect(0, 0, W, Hh); };
         if (key !== mapKey) {                                                  // 位置、大小都沒變就不用重畫
             mapKey = key; page(mapCv, mctx);
             if (mapImg) {   // 公尺 → 畫面；粗細照畫面算：線 1.5
                 mctx.setTransform(px, 0, 0, px, W / 2 - mapC[0] * px, Hh / 2 + mapC[1] * px); mctx.lineJoin = 'round';
                 mctx.lineWidth = 1.5 * s / px; for (const [q, c] of mapImg) { mctx.strokeStyle = c; mctx.stroke(q); }
-                if (e1 > 0) dissolve(mctx, W, Hh, s, e1);
             } else {        // 街景資料還在下載：線還畫不出來
                 mctx.font = `${29 * s}px ${getComputedStyle(mapEl).fontFamily}`; mctx.textAlign = 'center'; mctx.textBaseline = 'middle'; mctx.lineJoin = 'round';
                 mctx.strokeStyle = C.s; mctx.lineWidth = 6 * s; mctx.strokeText('載入中…', W / 2, Hh / 2); mctx.fillStyle = C.t; mctx.fillText('載入中…', W / 2, Hh / 2);
@@ -1128,10 +1142,10 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         if (meKey !== posKey) {
             posKey = meKey; page(meCv, ectx);
             if (pose) {   // 你在這裡：一個點＋兩條線夾出看的方向
-                const x = W / 2 + (pose.x - mapC[0]) * px, y = Hh / 2 - (pose.z - mapC[1]) * px, l = (30 + 10 * e1) * s;
+                const x = W / 2 + (pose.x - mapC[0]) * px, y = Hh / 2 - (pose.z - mapC[1]) * px, l = 30 * s;
                 ectx.strokeStyle = ectx.fillStyle = C.t; ectx.lineWidth = 2 * s; ectx.beginPath();
                 for (const da of [-28, 28]) { const a = (pose.head + da) * Math.PI / 180; ectx.moveTo(x, y); ectx.lineTo(x + Math.sin(a) * l, y - Math.cos(a) * l); }
-                ectx.stroke(); ectx.beginPath(); ectx.arc(x, y, (5 + e1) * s, 0, Math.PI * 2); ectx.fill();
+                ectx.stroke(); ectx.beginPath(); ectx.arc(x, y, 5 * s, 0, Math.PI * 2); ectx.fill();
             }
         }
     }
@@ -1218,6 +1232,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     return {
         setCam(on) { camB.classList.toggle('on', on); camB.setAttribute('aria-pressed', on); },
         load, save, close, toast, toastOff() { toastUntil = 0; }, setStatus, refresh, tut,
+        get jumping() { return !!MAN.jump && MAN.jump.t < JUMP_HIT + 0.2; },      // 小人還在半空中：落地了才換畫面
         learnGo() { setGoKnow(true); },                                          // 點兩下往前走成功了
         get dockFold() { return sm(dockHT); },
         get open() { return !!open; }, get wide() { return wide; },

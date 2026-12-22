@@ -24,6 +24,29 @@ export const prm = {
     // 街景用的是真實燈色（REAL_*）；下面三個是桌上模型光點的顏色
     colHome: [1.0, 0.70, 0.42], colShop: [1.0, 0.55, 0.26], colTower: [0.80, 0.86, 1.0],
 };
+// 0.76 換顏色：三種光（住家、店面、高樓）各自換成一個指定的顏色，亮度照原本的
+//   mode 0＝原本的顏色、1＝整體同一個色相（「色相」滑桿）、2＝隨機配色。cur＝畫面上現在的（慢慢換過去）、k＝DEMO 和「我的設計」開著時退到 0
+//   一個顏色記成一個數：彩度 0…100 × 1000 ＋ 色相 0…360（著色器的 PaintCol 用同一種）
+export const Paint = {
+    mode: 0, tint: 210, pal: [[250, 100], [330, 45], [80, 100]], k: 1, cur: null, amt: 0, mono: 0, v: [0, 0, 0, 0],
+    // 整體一個色相：彩度分三層，亮的地方淡一點，才看得出層次
+    want() { return Paint.mode === 1 ? [[Paint.tint, 100], [Paint.tint, 84], [Paint.tint, 55]] : Paint.pal; },
+    // 隨機：住家（最多的那一種）鮮豔，店面換一個色相、淡一點，高樓跳到對面。跟上一次至少差 50°
+    random(rnd = Math.random) {
+        const was = Paint.want()[0][0], h = (was + 50 + rnd() * 260) % 360, s = rnd() < 0.5 ? 1 : -1, at = d => ((h + s * d) % 360 + 360) % 360, R = (a, b) => a + (b - a) * rnd();
+        Paint.pal = [[h, Math.round(R(88, 100))], [at(R(45, 95)), Math.round(R(35, 70))], [at(R(150, 215)), Math.round(R(85, 100))]]; Paint.mode = 2;
+    },
+    tick(dt, snap = false) {
+        const w = Paint.want(), on = Paint.mode > 0;
+        if (!Paint.cur || snap || Paint.amt <= 0) Paint.cur = w.map(c => [...c]);
+        else if (on) { const q = 1 - Math.exp(-dt / 0.07); Paint.cur.forEach((c, i) => { const d = ((w[i][0] - c[0]) % 360 + 540) % 360 - 180; c[0] = (c[0] + d * q + 360) % 360; c[1] += (w[i][1] - c[1]) * q; }); }
+        const to = (a, b) => snap ? b : a + clamp(b - a, -dt / 0.25, dt / 0.25); Paint.amt = to(Paint.amt, on ? 1 : 0); if (on) Paint.mono = Paint.amt <= dt / 0.25 ? +(Paint.mode === 1) : to(Paint.mono, Paint.mode === 1 ? 1 : 0);
+        const a = Math.round(Paint.amt * clamp01(Paint.k) * 100); Paint.v = a > 0 ? [...Paint.cur.map(c => Math.round(c[1]) * 1000 + Math.min(c[0], 359.99)), a + Paint.mono * 0.99] : [0, 0, 0, 0]; U._DzPaint = Paint.v;
+    },
+};
+export function PaintCol(e) { const s = Math.floor(e / 1000), h = (e - s * 1000) / 60; return [0, 4, 2].map(o => { const k = lerp(1, clamp01(Math.abs((h + o) % 6 - 3) - 1), s * 0.01); return k * k; }); }
+const paintI = c => { c = c.map(v => Math.max(v, 0)); return 0.35 * Math.max(...c) + 0.4 * dot(c, LUMA) + (c[0] + c[1] + c[2]) / 12; };      // 看起來多亮：每種顏色換上去都差不多亮（只看能量的話，綠的會特別亮）
+export function PaintC(c, kind, P = Paint.v) { const am = Math.floor(P[3]) * 0.01; if (am <= 0) return c; const q = PaintCol(P[kind]); return v3lerp(c, v3s(q, paintI(c) / Math.max(paintI(q), 0.05)), am); }
 export function applyParams() {
     U._DzDensity = prm.density; U._DzBright = prm.bright;
     U._DzTemp = prm.temp; U._DzSat = prm.sat; U._DzHue = prm.hue;
@@ -42,7 +65,7 @@ export function Grade(c, temp, hue, sat, clampSat = false) {
     return [Math.max(l + (c[0] - l) * s, 0), Math.max(l + (c[1] - l) * s, 0), Math.max(l + (c[2] - l) * s, 0)];
 }
 // DzSkyMode.GradeC：跟著色器的 Grade 一樣，但彩度用 Vector3.Lerp（夾在 1 以內）
-const GradeC = c => Grade(c, U._DzTemp ?? 0, U._DzHue ?? 0, U._DzSat ?? 1, true);
+const GradeC = (c, kind) => Grade(PaintC(c, kind), U._DzTemp ?? 0, U._DzHue ?? 0, U._DzSat ?? 1, true);
 
 // ------------------------------------------------------------------ DzSky
 export const Site = { lat: 25.080, lon: 121.553, sqm: 17.8, k: 0.30, domeAz: 200, dome: 1.0 };   // 大直・現在
@@ -58,7 +81,7 @@ export const SqmFromLight = f => clamp(22 - 2.5 * log10(L_DARK + L_CITY * Math.m
 export const SrcW = [7239, 10539, 15];
 export function CityTint(home, shop, tower, temp, hue, sat) {
     const mix0 = v3add(v3add(v3s(home, SrcW[0]), v3s(shop, SrcW[1])), v3s(tower, SrcW[2]));
-    const mixG = v3add(v3add(v3s(Grade(home, temp, hue, sat), SrcW[0]), v3s(Grade(shop, temp, hue, sat), SrcW[1])), v3s(Grade(tower, temp, hue, sat), SrcW[2]));
+    const mixG = v3add(v3add(v3s(Grade(PaintC(home, 0), temp, hue, sat), SrcW[0]), v3s(Grade(PaintC(shop, 1), temp, hue, sat), SrcW[1])), v3s(Grade(PaintC(tower, 2), temp, hue, sat), SrcW[2]));
     let r = [mixG[0] / Math.max(mix0[0], 1e-4), mixG[1] / Math.max(mix0[1], 1e-4), mixG[2] / Math.max(mix0[2], 1e-4)];
     const l = dot(r, LUMA);
     if (l < 1e-4) return [1, 1, 1];
@@ -367,7 +390,7 @@ export function LocalLight(lum, lightFactor, bright, density, temp) {
 }
 export function SkyLight(T, bright, density, temp) {
     const cS = REAL_SHOP.slice(0, 3), cH = REAL_HOME.slice(0, 3), cW = v3lerp(cH, cS, 0.3);
-    return SkyGlow.Eval(T, bright, density, temp, cS, cW, GradeC(cS), GradeC(cW));
+    return SkyGlow.Eval(T, bright, density, temp, cS, cW, GradeC(cS, 1), GradeC(cW, 0));
 }
 export function StreetGlobals(sqm, tint, Ladapt) {
     const L = Math.pow(10, -0.4 * (sqm - 22));
@@ -382,7 +405,7 @@ export function StreetGlobals(sqm, tint, Ladapt) {
     U._DzLmK = [St.LM_LAMP_MAX * wb * wd / 0.8 * unit, St.LM_WIN_MAX * Math.max(wx, 1) * unit, St.LM_SKY_MAX * K.LM_SKY, 1];
     U._DzLmBin = Bins(Math.min(wx, 1));
     const cShop = REAL_SHOP.slice(0, 3), cHome = REAL_HOME.slice(0, 3), cWin = v3lerp(cHome, cShop, 0.3);
-    U._DzLmLampCol = [...GradeC(cShop), 0]; U._DzLmWinCol = [...GradeC(cWin), 0];
+    U._DzLmLampCol = [...GradeC(cShop, 1), 0]; U._DzLmWinCol = [...GradeC(cWin, 0), 0];
     U._DzLmLampCol0 = [...cShop, 0]; U._DzLmWinCol0 = [...cWin, 0];
     U._DzStreetWin = [K.WIN_CD / K.NAT * Ex * K.WIN_SHOW * Math.max(wx, 1), K.BODY, K.BLOOM, Math.min(wx, 1)];
     U._DzStreetK2 = [K.DOT_A, K.SPARK, K.LINE, K.LINE_GLOW];
@@ -397,7 +420,7 @@ export const ColorWave = (() => {
     const MIN_PULSE = 0.5;   // 0.53：有在改顏色時，波的強度至少這麼多（0…1）
     const RIPPLE = 1, STIR = 1, TAIL = 8, RIP_P = 0.36, STIR_T = 0.13;
     let hist = [], activeUntil = -1, t0 = -1;
-    const arr = new Float32Array(N * 4), arr2 = new Float32Array(N * 4), ws = new Float32Array(N + TAIL + 1);
+    const arr = new Float32Array(N * 4), arr2 = new Float32Array(N * 4), arr3 = new Float32Array(N * 4), ws = new Float32Array(N + TAIL + 1);
     function At(t) {
         const n = hist.length;
         if (t >= hist[n - 1].t) return hist[n - 1].v;
@@ -405,26 +428,28 @@ export const ColorWave = (() => {
             if (hist[i].t <= t) { const d = hist[i + 1].t - hist[i].t; return d > 1e-6 ? v3lerp(hist[i].v, hist[i + 1].v, (t - hist[i].t) / d) : hist[i + 1].v; }
         return hist[0].v;
     }
+    const paintAt = t => { for (let i = hist.length - 1; i >= 0; i--) if (hist[i].t <= t) return hist[i].p; return hist[0].p; };      // 換的顏色不能內插（一個數裡有兩樣東西）：拿那一刻的；兩格之間由著色器把算好的顏色混在一起
+    const paintD = (a, b) => { const x = Math.floor(a[3]) * 0.01, y = Math.floor(b[3]) * 0.01; let d = Math.abs(x - y); if (x > 0 && y > 0) for (let i = 0; i < 3; i++) { const h = Math.abs(a[i] % 1000 - b[i] % 1000); d = Math.max(d, Math.min(h, 360 - h) / 180, Math.abs(Math.floor(a[i] / 1000) - Math.floor(b[i] / 1000)) / 200); } return d; };
     function Push(now, temp, hue, sat) {
-        const v = [temp, hue, sat];
+        const v = [temp, hue, sat], pn = Paint.v;
         if (hist.length > 0 && now < hist[hist.length - 1].t) hist = [];
-        if (hist.length === 0) { hist.push({ t: now - 10, v }); t0 = now; }
+        if (hist.length === 0) { hist.push({ t: now - 10, v, p: pn }); t0 = now; }
         const p = hist[hist.length - 1].v;
-        const changed = (p[0] - v[0]) ** 2 + (p[1] - v[1]) ** 2 + (p[2] - v[2]) ** 2 > 1e-10;
-        hist.push({ t: now, v });
+        const changed = (p[0] - v[0]) ** 2 + (p[1] - v[1]) ** 2 + (p[2] - v[2]) ** 2 > 1e-10 || paintD(hist[hist.length - 1].p, pn) > 1e-4;
+        hist.push({ t: now, v, p: pn });
         const span = (N + TAIL + 2) / RATE;
         while (hist.length > 2 && hist[1].t < now - span) hist.shift();
         if (changed && now - t0 > 1) activeUntil = now + (N + TAIL) / RATE + 0.2;
         const on = now < activeUntil;
         U._DzCwK = [on ? 1 : 0, RATE, T_MODEL / (Plan.A.r || MODEL_R), T_STREET];
         if (!on) return;
-        let a = At(now);
+        let a = At(now), pa = paintAt(now);
         for (let k = 0; k <= N + TAIL; k++) {
-            const b = At(now - (k + 1) / RATE);
-            const rate = (Math.abs(a[0] - b[0]) / 2 + Math.abs(a[1] - b[1]) / 360 + Math.abs(a[2] - b[2]) / 2) * RATE;
+            const b = At(now - (k + 1) / RATE), pb = paintAt(now - (k + 1) / RATE);
+            const rate = (Math.abs(a[0] - b[0]) / 2 + Math.abs(a[1] - b[1]) / 360 + Math.abs(a[2] - b[2]) / 2 + paintD(pa, pb) / 2) * RATE;
             ws[k] = rate > 0.02 ? Math.max(MIN_PULSE, clamp01(rate * PULSE)) : clamp01(rate * PULSE);   // 0.53 保底：慢慢拉也看得到
-            if (k < N) { arr[k * 4] = a[0]; arr[k * 4 + 1] = a[1]; arr[k * 4 + 2] = a[2]; arr[k * 4 + 3] = ws[k]; }
-            a = b;
+            if (k < N) { arr[k * 4] = a[0]; arr[k * 4 + 1] = a[1]; arr[k * 4 + 2] = a[2]; arr[k * 4 + 3] = ws[k]; arr3.set(pa, k * 4); }
+            a = b; pa = pb;
         }
         // 0.38／0.39：波經過時鼓起來一次（RIP_P 秒）、被亂流攪一下（STIR_T 秒平息），之後不再動
         for (let j = 0; j < N; j++) {
@@ -436,9 +461,9 @@ export const ColorWave = (() => {
             }
             arr2[j * 4] = clamp01(rip) * RIPPLE; arr2[j * 4 + 1] = (1 - keep) * STIR;
         }
-        U._DzCw = arr; U._DzCw2 = arr2;
+        U._DzCw = arr; U._DzCw2 = arr2; U._DzCw3 = arr3;
     }
-    U._DzCwK = [0, RATE, T_MODEL / (Plan.A.r || MODEL_R), T_STREET]; U._DzCw = arr; U._DzCw2 = arr2;
+    U._DzCwK = [0, RATE, T_MODEL / (Plan.A.r || MODEL_R), T_STREET]; U._DzCw = arr; U._DzCw2 = arr2; U._DzCw3 = arr3; U._DzPaint = [0, 0, 0, 0];
     return { Push, N };
 })();
 
