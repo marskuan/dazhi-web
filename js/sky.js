@@ -31,6 +31,8 @@ export const Paint = {
     mode: 0, tint: 210, pal: [[250, 100], [330, 45], [80, 100]], k: 1, cur: null, amt: 0, mono: 0, v: [0, 0, 0, 0],
     // 整體一個色相：彩度分三層，亮的地方淡一點，才看得出層次
     want() { return Paint.mode === 1 ? [[Paint.tint, 100], [Paint.tint, 84], [Paint.tint, 55]] : Paint.pal; },
+    // 正要換過去的顏色（滑桿的漸層用：不用等畫面慢慢換完）
+    aim() { return Paint.mode ? [...Paint.want().map(c => Math.round(c[1]) * 1000 + Math.min(c[0], 359.99)), Math.round(clamp01(Paint.k) * 100)] : [0, 0, 0, 0]; },
     // 隨機：住家（最多的那一種）鮮豔，店面換一個色相、淡一點，高樓跳到對面。跟上一次至少差 50°
     random(rnd = Math.random) {
         const was = Paint.want()[0][0], h = (was + 50 + rnd() * 260) % 360, s = rnd() < 0.5 ? 1 : -1, at = d => ((h + s * d) % 360 + 360) % 360, R = (a, b) => a + (b - a) * rnd();

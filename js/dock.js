@@ -53,7 +53,7 @@ const toS = v => { v = clamp01(v); return v <= 0.0031308 ? v * 12.92 : 1.055 * M
 const disp = lin => { const m = Math.max(lin[0], lin[1], lin[2], 1e-4); return lin.map(v => toS(v / m)); };
 const css = c => `rgb(${c.map(v => Math.round(clamp01(v) * 255)).join(',')})`;
 function trackColor(p, t) {
-    const v = p.min + (p.max - p.min) * t, tp = prm.temp, hu = prm.hue, sa = prm.sat, HOME = PaintC(LAMP, 0);      // 換過顏色：從換好的顏色開始算
+    const v = p.min + (p.max - p.min) * t, tp = prm.temp, hu = prm.hue, sa = prm.sat, HOME = PaintC(LAMP, 0, Paint.aim());      // 換過顏色：從換好的顏色開始算
     switch (p.track) {
         case 1: { const a = [0.35, 0.35, 0.357], b = disp(grade(HOME, tp, hu, sa)), s = Math.sqrt(t); return css(a.map((x, i) => x + (b[i] - x) * s)); }
         case 2: return css(disp(grade(HOME, v, hu, sa)));
@@ -448,7 +448,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         if (!g.info && D.target > 0.5 && !roomy()) D.target = 0;             // 說明框和滑桿（或地圖）放不下的時候，留後來打開的那一個
         refresh();
     }
-    const isOn = g => !!g.tog && (g.info ? D.target > 0.5 : g.map ? mapOn : g.plan ? Plan.On && !Plan.Diagram : Plan.Diagram);   // 規劃圖開著時看不到我的設計 → 不亮
+    const isOn = g => !!g.tog && !g.rand && (g.info ? D.target > 0.5 : g.map ? mapOn : g.plan ? Plan.On && !Plan.Diagram : Plan.Diagram);   // 規劃圖開著時看不到我的設計 → 不亮
     // 說明框拉開時，下面放不放得下現在開著的滑桿卡／地圖（都沒有就只看按鈕列）：中間要空 M；直拿開地圖時，小人站在它們中間，也要算
     function roomy() {
         const u = U(), pt = innerHeight > innerWidth, on = mapOn && !hidOf(IF), big = on && mapBig > 0, low = open ? open.card.offsetHeight / u : big ? bigH() : on && pt ? MH : -M;
@@ -732,7 +732,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const swEnd = (e, cancel) => {
         if (e.pointerId !== SW.id) return;
         const u = U(), d = Math.hypot(e.clientX - SW.x, e.clientY - SW.y) / u;
-        if (!SW.done && !cancel && d < 25) { if (SW.zone === 3) setDockHidden(false); else if (SW.zone === 8 || (SW.zone === 1 && e.target === dock)) { if (!SW.was && now() - SW.t < 0.4) unlock(false); } else if (SW.zone === 4) setTopHidden(false); else if (SW.zone === 5) setRightHidden(false); else if (SW.zone === 7) setLeftHidden(false); }   // 點一下那條線：拉出來
+        if (!SW.done && !cancel && d < 25) { if (SW.zone === 3) setDockHidden(false); else if (SW.zone === 8 || (SW.zone === 1 && e.target === dock)) { if (SW.zone === 8) onGrab?.('tap'); if (!SW.was && now() - SW.t < 0.4) unlock(false); } else if (SW.zone === 4) setTopHidden(false); else if (SW.zone === 5) setRightHidden(false); else if (SW.zone === 7) setLeftHidden(false); }   // 點一下那條線：拉出來
         setTimeout(() => { eatClick = false; }, 0);                           // 按鈕自己的 click 會先到（被吃掉），之後就恢復
         SW.id = null;
     };
@@ -902,7 +902,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
             if (!L.d || k === 1 || (L.hop && L.o <= 0)) { L.d = t; L.hop = false; } else if (turn && Math.hypot(t[0] - L.d[0], t[1] - L.d[1]) > 24 * u) L.hop = true;
             if (!L.hop) L.d = L.d.map((v, n) => v + (t[n] - v) * k);
             const d = [L.d[0] - p[0], L.d[1] - p[1], L.d[2] - p[0], L.d[3] - p[1]], w = b[2] - b[0], h = b[3] - b[1];
-            L.hid = L.hop || (mapOn && mapBig && !pt && !open) || (busy && !(L.o > 0)) || !!at.bad?.[z] || inR(b) || cov.some(inR) || b[1] < safe[1] - 3 || b[3] > safe[3] + 3 || obs.some(q => L.d[0] < q[2] + 2 && L.d[0] + w > q[0] - 2 && L.d[1] < q[3] + 2 && L.d[1] + h > q[1] - 2) || !!man && hits([L.d[2], L.d[3]], p, L.hid ? [man[0] - 4 * u, man[1] - 4 * u, man[2] + 4 * u, man[3] + 4 * u] : man);   // 最後：引線會劃過小人也先淡掉（劃過標題、地圖不管：手拿著看時會太常不見）。橫拿看大地圖時全部先收起來：點都在地圖後面
+            L.hid = L.hop || (mapOn && mapBig && !open) || (busy && !(L.o > 0)) || !!at.bad?.[z] || inR(b) || cov.some(inR) || b[1] < safe[1] - 3 || b[3] > safe[3] + 3 || obs.some(q => L.d[0] < q[2] + 2 && L.d[0] + w > q[0] - 2 && L.d[1] < q[3] + 2 && L.d[1] + h > q[1] - 2) || !!man && hits([L.d[2], L.d[3]], p, L.hid ? [man[0] - 4 * u, man[1] - 4 * u, man[2] + 4 * u, man[3] + 4 * u] : man);   // 最後：引線會劃過小人也先淡掉（劃過標題、地圖不管：手拿著看時會太常不見）。看地球儀時全部先收起來：點都在球後面
             L.o = moveTo(L.o ?? 0, L.hid ? 0 : 1, k === 1 ? 1 : dt * (L.hop ? 10 : 6)); L.r.style.opacity = L.o;
             const x = mid(p[0]), y = mid(p[1]); L.r.style.transform = `translate(${x}px, ${y}px)`; L.pl.style.transform = `translate(${px(p[0] + d[0]) - x}px, ${px(p[1] + d[1]) - y}px)`;
             const q = `M0 0L${d[2].toFixed(2)} ${d[3].toFixed(2)}`; if (q !== L.q) L.ln.setAttribute('d', L.q = q);

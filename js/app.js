@@ -806,8 +806,8 @@ function bindUI() {
         onDemo: demoGo, onCam: toggleCam,
         mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
         onForward: walkForward,
-        // 從刻度尺那一排開始滑：wait＝先不轉頭；go＝是在轉頭（補上剛剛滑過的那一段）；fold＝是在收介面
-        onGrab: (s, id) => { if (s === 'wait') grabId = id; else if (s === 'go') { if (drag) drag.wait = false; } else { drag = null; look.held = false; look.vx = look.vy = 0; } },
+        // 從刻度尺那一排開始滑：wait＝先不轉頭；go＝是在轉頭（補上剛剛滑過的那一段）；fold＝是在收介面；tap＝點的是下面那一帶（展開按鈕），不算點兩下走路的其中一下
+        onGrab: (s, id) => { if (s === 'wait') grabId = id; else if (s === 'go') { if (drag) drag.wait = false; } else if (s === 'tap') lastTap = 0; else { drag = null; look.held = false; look.vx = look.vy = 0; } },
         map3D: () => fetchBytes('data/' + MODEL + '_map3d.bytes'),
         mapLines: () => WIN.length ? fetchBytes('data/M50_maplines.bytes').then(b => { const [a, c, d, e] = new Uint32Array(b, 0, 4), f = 16 + a * 4, g = f + c * 4, h = g + d * 4; return { bp: new Float32Array(b, 16, a), bs: new Uint32Array(b, f, c), ep: new Float32Array(b, g, d), es: new Uint32Array(b, h, e) }; }) : st.streetReady ? link.mapLines() : Promise.resolve(null),   // 新四塊的線先算好（tools/m50_maplines.mjs）
     });
