@@ -266,7 +266,7 @@ async function restoreGPU() {
 // 測試用：直接站到整區座標 (x, z)，需要的話先換視窗
 async function goTo(x, z) { const w = winAt(x, z); if (w !== win) commitWin(await openWin(w)); return link.go(x - win.ox, z - win.oz); }
 async function startStreetOnly() {
-    $('start').classList.remove('on'); $('load').classList.remove('off');
+    $('start').classList.remove('on'); $('load').classList.remove('off'); oriStart();
     try {
         status('載入街景資料…'); st.mode = 'street';
         TM.start();
@@ -285,7 +285,7 @@ async function startStreetOnly() {
 //   dir＝往哪走（水平方向，小人跟著面向那邊）、done＝真的走過去了
 async function travel(find, { miss, say = () => '走過去…', fail = '進不去', to = win, dir = null, done = null }) {
     if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
-    st.busy = true; let nw = null;
+    st.busy = true; let nw = null; oriStart();                                  // iPhone 要在手指點下去的當下問權限
     try {
         if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或上次沒載成功）就現在載
         const inS = st.mode === 'street' && !!st.place;
@@ -369,7 +369,7 @@ function setMode(m) {
     ui.skyHide = m === 'street'; lookReset();
     st.mode = m; document.body.dataset.mode = m;
     TouchPlay.reset();
-    if (m === 'table' && sensorOn) toggleSensor();
+    if (m !== 'street') cam.sensor = false;                                      // 街景每次進去都重新開始跟（oriTick）
 }
 
 function resize() {
@@ -416,13 +416,14 @@ function makeWorld(w) {
 }
 
 // ---------------------------------------------------------------- 看四周（0.72，DzLook.cs 同一套）：手機轉到哪看到哪，手指也可以滑，兩個一起用
-//   手指滑＝把畫面抓著走（1 比 1），放開會慢慢停。跟著手機轉的時候，手指滑出來的角度加在手機方向上面：左右的一直留著；
+//   手指滑＝把畫面抓著走（1 比 1），放開會慢慢停。手指滑出來的角度加在手機方向上面：左右的一直留著；
 //   上下的，手機自己抬起來或放下去超過 6 度就先還回去 → 從桌上拿起手機，手機指哪裡就是看哪裡
-const LOOK_STOP = 0.45, LOOK_PLAY = 6, look = { yaw: 0, pitch: 0, mid: null, vx: 0, vy: 0, t: 0, held: false, oct: null };
-const headVec = () => { const F = cam.F, u = cam.Up, x = F[0] * u[1] - u[0] * F[1], z = F[2] * u[1] - u[2] * F[1], l = Math.hypot(x, z); return l > 1e-4 ? [x / l, 0, z / l] : [0, 0, 1]; };   // 面對的水平方向：正下方、正上方也算得出來
+const LOOK_STOP = 0.45, LOOK_PLAY = 6, look = { yaw: 0, pitch: 0, mid: null, vx: 0, vy: 0, t: 0, held: false, oct: null, ease: 0 };
+const headVec = (F = cam.F, u = cam.Up) => { const x = F[0] * u[1] - u[0] * F[1], z = F[2] * u[1] - u[2] * F[1], l = Math.hypot(x, z); return l > 1e-4 ? [x / l, 0, z / l] : [0, 0, 1]; };   // 面對的水平方向：正下方、正上方也算得出來
 const heading = () => { const h = headVec(); return (Math.atan2(h[0], h[2]) / D2R + 360) % 360; };
 let grabId = null;                                       // 這根手指是從刻度尺那一排開始的
-function lookReset() { Object.assign(look, { yaw: 0, pitch: 0, mid: null, vx: 0, vy: 0, held: false, oct: null }); }
+function lookReset() { Object.assign(look, { yaw: 0, pitch: 0, mid: null, vx: 0, vy: 0, held: false, oct: null, ease: 0 }); }
+const elev = F => Math.asin(Math.min(Math.max(F[1], -1), 1)) / D2R, wrap180 = a => a - 360 * Math.round(a / 360);
 function turn(da, dp) {
     if (cam.sensor) { look.yaw = (look.yaw + da) % 360; look.pitch += dp; }
     else { cam.az = (cam.az + da + 360) % 360; cam.alt = Math.min(Math.max(cam.alt + dp, -89), 89); }
@@ -434,6 +435,7 @@ function lookDrag(dx, dy, dt) {
     const q = Math.min(1, dt / 0.06); look.vx += (da / Math.max(dt, 0.004) - look.vx) * q; look.vy += (dp / Math.max(dt, 0.004) - look.vy) * q;
 }
 function lookTick(dt) {
+    if (look.ease) { const d = Math.abs(look.ease) < 0.05 ? look.ease : look.ease * (1 - Math.exp(-dt / 0.2)); look.ease -= d; look.yaw -= d; }      // 方向感測器晚一點才來：從現在看的方向慢慢轉過去
     const go = !look.held && (look.vx || look.vy);
     if (go) {
         turn(look.vx * dt, look.vy * dt); const e = Math.exp(-dt / LOOK_STOP); look.vx *= e; look.vy *= e;
@@ -449,7 +451,7 @@ function camBasis() {
         cam.F = [Math.sin(a) * Math.cos(p), Math.sin(p), Math.cos(a) * Math.cos(p)];
         cam.R = norm(cross([0, 1, 0], cam.F)); cam.Up = cross(cam.F, cam.R);
     } else {
-        const F = cam.sF, u = cam.sU, e = Math.asin(Math.min(Math.max(F[1], -1), 1)) / D2R;
+        const F = cam.sF, u = cam.sU, e = elev(F);
         if (look.mid === null) look.mid = e;
         const m = Math.min(Math.max(look.mid, e - LOOK_PLAY), e + LOOK_PLAY), d = m - look.mid; look.mid = m;
         if (look.pitch * d > 0) look.pitch -= Math.sign(d) * Math.min(Math.abs(d), Math.abs(look.pitch));
@@ -576,7 +578,7 @@ function frameAt(now) {
     Plan.tick(dt, prm.bright, gl, U, T);                     // 0.54 我的設計／0.55 規劃圖：慢慢切過去
     if (st.mode === 'table') { frameTable(tNow, dt); return; }
     if (st.mode === 'start') return;
-    lookTick(dt); camBasis();
+    oriTick(dt); lookTick(dt); camBasis();
     ui.canGo = st.ready && !st.busy && st.walkT >= 1;
     const pl = st.place;
     updateLight(pl, cam.F[1], dt, tNow, 1);
@@ -764,8 +766,7 @@ function bindUI() {
     document.body.dataset.mode = 'start';
     ui = makeUI({
         store: !Q.has('shot') && !Q.has('nosave'),
-        onExit: () => { if (sensorOn) toggleSensor(); setMode('table'); },
-        onGyro: () => toggleSensor(),
+        onExit: () => setMode('table'),
         mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
         onForward: walkForward,
         // 從刻度尺那一排開始滑：wait＝先不轉頭；go＝是在轉頭（補上剛剛滑過的那一段）；fold＝是在收介面
@@ -838,35 +839,37 @@ function bindUI() {
     }, { passive: false });
 }
 
-// 跟著手機轉：方向感測器（裝置 → 東北上）＋螢幕方向 → 相機朝向（DzSkyMode.DeviceToCamera）
+// 跟著手機轉（0.74：街景一進去就是開的，沒有按鈕；手指照樣可以轉、兩指放大）：方向感測器（裝置 → 東北上）＋螢幕方向 → 相機朝向（DzSkyMode.DeviceToCamera）
+//   電腦、沒有感測器、iPhone 按了不允許：收不到方向，就只用手指
 const DECL = -4.7;   // 台北的磁偏角，大約值（Android 版是用系統的地磁模型算的）
-let sensorOn = false, tgt = null;
-async function toggleSensor() {
-    if (sensorOn) { sensorOn = false; cam.sensor = false; ui.gyroOn = false; cam.az = heading(); cam.alt = Math.asin(Math.min(Math.max(cam.F[1], -1), 1)) / D2R; return; }
-    try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) { const r = await DeviceOrientationEvent.requestPermission(); if (r !== 'granted') { toast('沒有取得方向感測器的權限'); return; } } }
-    catch (e) { toast('方向感測器開不起來'); return; }
-    if (!toggleSensor.bound) {
-        toggleSensor.bound = true;
-        const on = e => {
-            if (!sensorOn || e.beta === null) return;
-            let alpha = e.alpha; if (typeof e.webkitCompassHeading === 'number') alpha = 360 - e.webkitCompassHeading;
-            const a = alpha * D2R, b = e.beta * D2R, g = e.gamma * D2R, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
-            const c0 = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg, -cb * sg], c1 = [-sa * cb, ca * cb, sb], c2 = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
-            const ang = (screen.orientation && screen.orientation.angle) || 0;
-            const upE = ang === 90 ? c0 : ang === 270 ? mul(c0, -1) : ang === 180 ? mul(c1, -1) : c1, fE = mul(c2, -1);
-            const dr = DECL * D2R, cd = Math.cos(dr), sd = Math.sin(dr), rot = v => [v[0] * cd + v[2] * sd, v[1], -v[0] * sd + v[2] * cd];   // 繞著 y 轉（Unity 的 Euler(0, decl, 0)）
-            tgt = { F: rot([fE[0], fE[2], fE[1]]), Up: rot([upE[0], upE[2], upE[1]]) };
-            if (!cam.sensor) { cam.sF = cam.F.slice(); cam.sU = cam.Up.slice(); lookReset(); cam.sensor = true; }      // 從現在看的方向轉過去
-        };
-        addEventListener('ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation', on);
-        const smoothCam = () => {
-            requestAnimationFrame(smoothCam);
-            if (!sensorOn || !tgt) return;
-            const k = 0.3; cam.sF = norm(lerp3(cam.sF, tgt.F, k)); const u = norm(lerp3(cam.sU, tgt.Up, k)); cam.sU = cross(cam.sF, norm(cross(u, cam.sF)));
-        };
-        smoothCam();
+const ori = { on: false, ask: '', F: null, Up: null };                           // F、Up＝手機指的方向；ask＝iPhone 的權限：''＝還沒問、'…'＝正在問、'ok'、'no'
+function onOri(e) {
+    if (e.beta === null) return;
+    let alpha = e.alpha || 0; if (typeof e.webkitCompassHeading === 'number') alpha = 360 - e.webkitCompassHeading;
+    const a = alpha * D2R, b = e.beta * D2R, g = e.gamma * D2R, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+    const c0 = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg, -cb * sg], c1 = [-sa * cb, ca * cb, sb], c2 = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
+    const ang = (screen.orientation && screen.orientation.angle) || 0;
+    const upE = ang === 90 ? c0 : ang === 270 ? mul(c0, -1) : ang === 180 ? mul(c1, -1) : c1, fE = mul(c2, -1);
+    const dr = DECL * D2R, cd = Math.cos(dr), sd = Math.sin(dr), rot = v => [v[0] * cd + v[2] * sd, v[1], -v[0] * sd + v[2] * cd];   // 繞著 y 轉（Unity 的 Euler(0, decl, 0)）
+    ori.F = rot([fE[0], fE[2], fE[1]]); ori.Up = rot([upE[0], upE[2], upE[1]]);
+}
+function oriStart() {
+    if (ori.on || typeof DeviceOrientationEvent === 'undefined') return;
+    if (DeviceOrientationEvent.requestPermission && ori.ask !== 'ok') {          // iPhone：只能在手指點下去的當下問；不是的話會被擋掉，下一次點再問
+        if (ori.ask) return; ori.ask = '…';
+        DeviceOrientationEvent.requestPermission().then(r => { ori.ask = r === 'granted' ? 'ok' : 'no'; if (r === 'granted') oriStart(); }, () => { ori.ask = ''; }); return;
     }
-    sensorOn = true; ui.gyroOn = true; toast('手機往哪裡指就看哪裡，也可以用手指滑', 1800);
+    ori.on = true; const abs = 'ondeviceorientationabsolute' in window; addEventListener(abs ? 'deviceorientationabsolute' : 'deviceorientation', onOri);
+    if (abs) setTimeout(() => { if (!ori.F) addEventListener('deviceorientation', onOri); }, 1500);      // 沒有指南針的手機：左右還是跟著轉，只是不知道哪邊是真的北方
+}
+for (const n of ['touchend', 'click']) addEventListener(n, () => { if (st.mode === 'street' || st.busy) oriStart(); }, true);
+// 街景每幀：鏡頭跟上手機
+function oriTick(dt) {
+    if (!ori.F) return;
+    if (cam.sensor) { const k = 1 - Math.exp(-dt * 18); cam.sF = norm(lerp3(cam.sF, ori.F, k)); cam.sU = cross(cam.sF, norm(cross(norm(lerp3(cam.sU, ori.Up, k)), cam.sF))); return; }
+    // 剛進街景：左右照手機指的方向，上下先是平的（手機拿低的時候不會先看到地板）；手機抬起來就慢慢還回去（camBasis），之後手機指哪裡就是看哪裡
+    const a = cam.az, p = cam.alt; lookReset(); cam.sF = ori.F.slice(); cam.sU = ori.Up.slice(); cam.sensor = true; look.pitch = p - elev(cam.sF);
+    if (st.fxIn > 0.3) { const h = headVec(cam.sF, cam.sU); look.ease = look.yaw = wrap180(a - Math.atan2(h[0], h[2]) / D2R); }
 }
 
 window.__save = name => new Promise(r => canvas.toBlob(async b => { await fetch('/__save?name=' + name, { method: 'POST', body: b }); r(name); }, 'image/png'));

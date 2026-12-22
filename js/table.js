@@ -283,10 +283,6 @@ export const tablePrm = {
     glow: 2.2,                // 柔焦 0…3（0＝關掉、1＝預設、3＝很霧）
     glowSize: 1.8,            // 柔焦範圍 0.3…3（模糊半徑，倍）
     streak: 1.5,              // 拖影 0…3（0＝圓的、越大光越往上下拉長）
-    drip: 0.5,                // 條紋 0…2
-    dripThr: 0.35,            // 條紋門檻 0…2（多亮的光才拉成條紋）
-    dripLen: 0.35,            // 條紋長度 0.05…0.8（畫面高度的比例）
-    dripW: 1,                 // 條紋寬 1…6（1/4 解析度的像素）
     line: 0,                  // 線條 0…2（0＝關）
     glowMix: [0.22, 0.30],    // 柔焦層比例（窄的一層、寬的一層）
     style: 1,                 // 風格 0＝原本、1＝藍紫絲霧（啟動時由調光介面套用一次：applyStyle）
@@ -330,7 +326,6 @@ export function applyTableParams() {
     U._DzCityLight = p.cityLight; U._DzTimeOverride = p.timeOverride;
     U._DzPxK = p.pxK; U._DzBR = p.brightMul; U._DzWL = p.waveLen; U._DzMeter = p.meter;
     U._DzGlow = p.glow; U._DzGlowSize = p.glowSize; U._DzStreak = p.streak; U._DzLine = p.line;
-    U._DzDripAmt = p.drip; U._DzDripThr = p.dripThr; U._DzDripLen = p.dripLen; U._DzDripW = p.dripW;
     U._DzGlowMix = [p.glowMix[0], p.glowMix[1], 0, 0];
     p.motionMode = clamp(Math.round(p.motionMode) || 0, 0, 5);
     if (!Modes.init) Modes.snap(); else Modes.push();
@@ -343,11 +338,11 @@ export function applyTableParams() {
 export const STYLES = [
     { name: '原本', set: {
         colHome: [1.0, 0.70, 0.42], colShop: [1.0, 0.55, 0.26], colTower: [0.80, 0.86, 1.0],
-        size: 1.0, sizeVar: 0.25, glow: 2.2, glowSize: 1.8, streak: 1.5, drip: 0.5, motionMode: 0, motAmp: 1, silk: 0, brightMul: 1.2 } },
-    // 深藍→紫→白的極細粒子，亮的地方偏白紫、散開的地方偏藍，外圍是圓的柔光，沒有硬邊直條
+        size: 1.0, sizeVar: 0.25, glow: 2.2, glowSize: 1.8, streak: 1.5, motionMode: 0, motAmp: 1, silk: 0, brightMul: 1.2 } },
+    // 深藍→紫→白的極細粒子，亮的地方偏白紫、散開的地方偏藍，外圍是圓的柔光
     { name: '藍紫絲霧', set: {
         colHome: [0.20, 0.34, 1.0], colShop: [0.58, 0.34, 1.0], colTower: [0.88, 0.90, 1.0], silkCol: [0.06, 0.14, 0.85],
-        size: 0.6, sizeVar: 0.5, glow: 2.4, glowSize: 2.4, streak: 0, drip: 0, motionMode: 1, motAmp: 1, silk: 1, silkLen: 230, brightMul: 3.2 } },
+        size: 0.6, sizeVar: 0.5, glow: 2.4, glowSize: 2.4, streak: 0, motionMode: 1, motAmp: 1, silk: 1, silkLen: 230, brightMul: 3.2 } },
 ];
 export function applyStyle(name) {                       // 名稱（'原本'、'藍紫絲霧'）或編號（0、1）
     const i = typeof name === 'number' ? clamp(Math.round(name), 0, STYLES.length - 1) : STYLES.findIndex(s => s.name === name);
@@ -507,6 +502,7 @@ export const TouchPlay = (() => {
 applyTableParams();   // 先把預設值送進 U（之後改了 tablePrm 要再呼叫一次；Modes.update 每幀自己會送 _DzModeA/B）
 
 // ================================================================ 畫（DzGlow＋四個材質）
+const LINE_PX = 1.3;      // 連線多粗（像素，短邊 1080 時）
 export class Table {
     // G＝glx.js 模組；U＝sky.js 的全域參數表；T＝貼圖表（T.__black 是 1×1 黑）
     constructor(gl, G, U, T) {
@@ -514,12 +510,11 @@ export class Table {
         this.P = {
             splat: G.program(gl, SH.SPLAT_VS, SH.SPLAT_FS, '桌上光點'),
             glow: G.program(gl, SH.GLOW_VS, SH.GLOW_FS, '桌上光點柔焦層'),
-            lines: G.program(gl, SH.LINES_VS, SH.LINES_FS, '桌上線條'),
+            lines: G.program(gl, SH.LINES_VS, SH.LINES_FS, '桌上線條'), line2: G.program(gl, SH.LINE2_VS, SH.LINE2_FS, '桌上線條（修平）'),
             depth: G.program(gl, SH.DEPTH_VS, SH.DEPTH_FS, '桌上遮擋'),
             blur: G.program(gl, SH.BLIT_VS, SH.BLUR_FS, '柔焦模糊'),
             down: G.program(gl, SH.BLIT_VS, SH.DOWN_FS, '柔焦縮小'),
             comp: G.program(gl, SH.BLIT_VS, SH.COMP_FS, '柔焦疊回'),
-            drip: G.program(gl, SH.BLIT_VS, SH.DRIP_FS, '柔焦直條'),
             zone: G.program(gl, SH.ZONE_VS, SH.ZONE_FS, '規劃圖'),
         };
         this.quad = gl.createVertexArray();
@@ -551,7 +546,10 @@ export class Table {
         gl.bindVertexArray(vao);
         A(0, 3, gl.FLOAT, LINE_STRIDE, 0, 0); A(1, 2, gl.HALF_FLOAT, LINE_STRIDE, 12, 0);
         A(2, 2, gl.HALF_FLOAT, LINE_STRIDE, 16, 0); A(3, 2, gl.HALF_FLOAT, LINE_STRIDE, 20, 0); A(4, 2, gl.HALF_FLOAT, LINE_STRIDE, 24, 0); A(5, 2, gl.HALF_FLOAT, LINE_STRIDE, 28, 0);
-        this.lines = { vao, vb, n: m.segments * 2 };
+        // 同一份資料，一條線段一筆（64 位元組＝兩個端點）：畫成細長方形
+        const vao2 = gl.createVertexArray(), S2 = LINE_STRIDE * 2; gl.bindVertexArray(vao2);
+        for (const [l, o] of [[0, 0], [6, LINE_STRIDE]]) { A(l, 3, gl.FLOAT, S2, o, 1); for (let k = 0; k < 5; k++) A(l + 1 + k, 2, gl.HALF_FLOAT, S2, o + 12 + k * 4, 1); }
+        this.lines = { vao, vao2, vb, n: m.segments * 2 };
 
         // 遮擋（實體模型）
         vao = gl.createVertexArray(); vb = buf(o.pos);
@@ -605,13 +603,13 @@ export class Table {
         this.zoneHull = [...hull].map(v => [P[v], P[v + 1], P[v + 2]]);
         return this.zoneMesh;
     }
-    // 一張小圖。depth＝要不要深度；nearest＝點取樣（直條要一格一格硬邊）
-    _target(w, h, depth, nearest) {
+    // 一張小圖。depth＝要不要深度
+    _target(w, h, depth) {
         const gl = this.gl, fb = gl.createFramebuffer(), tex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, tex);
         // 沒有浮點：用 sRGB 的 8 位元（寫進去自動從線性轉、讀出來自動轉回，暗的地方不會一階一階的；Unity 退回 ARGB32 時也是這樣存）
         gl.texStorage2D(gl.TEXTURE_2D, 1, this.half ? gl.RGBA16F : gl.SRGB8_ALPHA8, w, h);
-        const fl = nearest ? gl.NEAREST : gl.LINEAR;
+        const fl = gl.LINEAR;
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, fl); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, fl);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -630,15 +628,14 @@ export class Table {
         this.rt = null;
     }
 
-    // 主畫面大小變了：重建 1/4、1/8 的小圖（DzGlow 的 A、B、E、F＝1/4；C、D＝1/8；只有 A 有深度；E、F 點取樣）
+    // 主畫面大小變了：重建 1/4、1/8 的小圖（DzGlow 的 A、B＝1/4；C、D＝1/8；只有 A 有深度）
     resize(w, h) {
         const gl = this.gl, keep = gl.getParameter(gl.FRAMEBUFFER_BINDING);
         this._free();
         const w4 = Math.max(1, Math.floor(w / 4)), h4 = Math.max(1, Math.floor(h / 4)), w8 = Math.max(1, Math.floor(w / 8)), h8 = Math.max(1, Math.floor(h / 8));
         const make = () => ({
-            A: this._target(w4, h4, true, false), B: this._target(w4, h4, false, false),
-            C: this._target(w8, h8, false, false), D: this._target(w8, h8, false, false),
-            E: this._target(w4, h4, false, true), F: this._target(w4, h4, false, true), w, h,
+            A: this._target(w4, h4, true), B: this._target(w4, h4, false),
+            C: this._target(w8, h8, false), D: this._target(w8, h8, false), w, h,
         });
         this.rt = make();
         if (this.half && !this.rt.A.ok) { this._free(); this.half = false; this.rt = make(); }   // 浮點小圖畫不進去 → 退回 8 位元
@@ -662,8 +659,9 @@ export class Table {
         G.use(gl, prSplat, U, T, ex);
         gl.bindVertexArray(this.splat.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.splat.n);
         if (lineOn) {
-            G.use(gl, P.lines, U, T, { ...ex, _DzLineK: lineK });
-            gl.bindVertexArray(this.lines.vao); gl.drawArrays(gl.LINES, 0, this.lines.n);
+            if (lineK < 1) { G.use(gl, P.lines, U, T, { ...ex, _DzLineK: lineK }); gl.bindVertexArray(this.lines.vao); gl.drawArrays(gl.LINES, 0, this.lines.n); }
+            // 修平的線比原本粗一點，亮度照粗細減 → 整體跟原本一樣亮
+            else { G.use(gl, P.line2, U, T, { ...ex, _DzLineK: lineK * 0.45 / ex._DzLineW }); gl.bindVertexArray(this.lines.vao2); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.lines.n / 2); }
         }
     }
     // Graphics.Blit：整張 src 用某一道處理畫到 dst
@@ -703,7 +701,7 @@ export class Table {
         const pxAng = 2 / (m11 * Math.max(H, 1));
         U._DzCrispPxK = 0.6 * pxAng;                     // 實心點至少 1.2 像素寬
         U._DzGlowPxK = 0.75 * 4 * pxAng;                 // 柔焦層的點至少 1.5 個（1/4 貼圖的）像素
-        const ex = { uVP: cam.uVP, uCamPos: cam.uCamPos, uCamR: cam.uCamR, uCamU: cam.uCamU, uObjToWorld: objToWorld, uTime: time, _DzLineK: 1 };
+        const ex = { uVP: cam.uVP, uCamPos: cam.uCamPos, uCamR: cam.uCamR, uCamU: cam.uCamU, uObjToWorld: objToWorld, uTime: time, _DzLineK: 1, uScreen: [W, H], _DzLineW: LINE_PX * Math.max(Math.min(W, H) / 1080, 0.7) / 2 };
         if (this.model !== 'T21') {                      // 新四塊大一倍，要站遠看：離超過 0.55 m 就少畫一些點（每顆自己的亂數決定，走近又全部回來），不然整片擠成白的
             const c = cam.uCamPos, d = Math.hypot(c[0] - 0.25, c[1], c[2] - 0.1); ex._DzDensity = U._DzDensity * clamp(0.55 / d, 0.35, 1);
         }
@@ -722,55 +720,25 @@ export class Table {
             gl.disable(gl.POLYGON_OFFSET_FILL);
         }
 
-        // ---- 柔焦（DzGlow）：光點畫到 1/4 小圖 → 直條 → 高斯模糊 → 再縮一半、模糊更寬 → 兩層加起來疊回畫面
-        const amt = U._DzGlow ?? 0, drip = U._DzDripAmt ?? 0;
-        if (!(amt <= 0.001 && drip <= 0.001) && this.rt.A.ok) {
+        // ---- 柔焦（DzGlow）：光點畫到 1/4 小圖 → 高斯模糊 → 再縮一半、模糊更寬 → 兩層加起來疊回畫面
+        const amt = U._DzGlow ?? 0;
+        if (amt > 0.001 && this.rt.A.ok) {
             const size = Math.max(U._DzGlowSize, 0.1), streak = Math.max(U._DzStreak, 0);
             let rx = size / (1 + 0.5 * streak), ry = size * (1 + streak);
             const res = Math.min(W, H) / 1080;           // 解析度不同時模糊範圍看起來一樣：以短邊 1080 為準
             rx *= res; ry *= res;
-            const { A, B, C, D, E, F } = this.rt;
+            const { A, B, C, D } = this.rt;
 
             gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); gl.viewport(0, 0, A.w, A.h);
             this._scene(P.glow, ex, lineOn, 0.12, 2);    // 柔焦層的線條亮度打折（1/4 小圖，一條線等於 4 倍粗）
             gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.BLEND);
 
-            // 垂直條紋（pixel sorting 感）：先短短均勻拉一次補滿，再用每欄不同的長度拉長、淡出
-            let dripTex = T.__black;
-            if (drip > 0) {
-                const len = Math.max(U._DzDripLen, 0.01), colW = Math.max(U._DzDripW, 1), tq = time;
-                // 直條沿模型的「上方」立起來（不是螢幕的上方）：相機座標（x 右、y 上、z 朝後）→ 模型直立座標的轉法、投影參數
-                const R = cam.uCamR, Up = cam.uCamU, Fw = cam.uCamF, vp = cam.uVP, o = objToWorld;
-                const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-                const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-                const nrm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-                const toView = w => [dot(w, R), dot(w, Up), -dot(w, Fw)];
-                const Y = nrm(toView(nrm([o[4], o[5], o[6]])));                    // 模型的上方
-                const Z = nrm(cross(toView(nrm([o[0], o[1], o[2]])), Y));          // 模型的右方 × 上方
-                const X = cross(Y, Z);
-                // 投影矩陣的 m00、m02、m12 從 uVP 拆出來（m11＝uP11）：clip.x＝m00·x＋m02·z、clip.y＝m11·y＋m12·z（z＝−前方）
-                const r0 = [vp[0], vp[4], vp[8]], r1 = [vp[1], vp[5], vp[9]];
-                const m00 = Math.max(Math.abs(dot(r0, R)), 1e-4), m02 = -dot(r0, Fw), m12 = -dot(r1, Fw);
-                const cosEl = Math.sqrt(Math.max(0, 1 - Y[2] * Y[2]));             // 鏡頭中心那條視線的仰角（Y.z＝上方朝鏡頭多少）
-                const fovH = 2 * Math.atan(1 / m00), fovV = 2 * Math.atan(1 / m11);
-                const texel = 4 / Math.max(W, 1);                                  // 柔焦層是 1/4 大小
-                const dx = {
-                    _DzDripU0: [X[0], X[1], X[2], 0], _DzDripU1: [Y[0], Y[1], Y[2], 0], _DzDripU2: [Z[0], Z[1], Z[2], 0],
-                    _DzDripK: [1 / m00, 1 / m11, m02, m12], _DzDripA: [colW * texel * fovH / Math.max(cosEl, 0.25), fovV, 0, 0],
-                };
-                this._blit(A, E, P.drip, { ...dx, _DzDripP: [len / 8, colW, tq, 0] });
-                this._blit(E, F, P.drip, { ...dx, _DzDripP: [len, colW, tq, 1] });
-                dripTex = F.tex;
-            }
-            if (amt > 0) {
-                this._blur(A, B, rx * 0.6, ry * 0.6, 1);     // 第一層（1/4）：窄
-                this._blit(A, C, P.down);                    // 第二層（1/8）：寬
-                this._blur(C, D, rx, ry, 2);
-            }
+            this._blur(A, B, rx * 0.6, ry * 0.6, 1);         // 第一層（1/4）：窄
+            this._blit(A, C, P.down);                        // 第二層（1/8）：寬
+            this._blur(C, D, rx, ry, 2);
             gl.bindFramebuffer(gl.FRAMEBUFFER, mainFb); gl.viewport(0, 0, W, H);
             gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-            // 柔焦強度 0（只剩直條）時那兩層乘出來是 0，就不模糊、直接給黑的
-            this.G.use(gl, P.comp, U, T, { _MainTex: amt > 0 ? A.tex : T.__black, _DzGlow2: amt > 0 ? C.tex : T.__black, _DzDripTex: dripTex });
+            this.G.use(gl, P.comp, U, T, { _MainTex: A.tex, _DzGlow2: C.tex });
             gl.bindVertexArray(this.quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
         }
         gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
@@ -780,7 +748,7 @@ export class Table {
     free() {
         const gl = this.gl;
         this._free();
-        for (const m of [this.splat, this.lines, this.occ]) if (m) { gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); if (m.ib) gl.deleteBuffer(m.ib); }
+        for (const m of [this.splat, this.lines, this.occ]) if (m) { gl.deleteVertexArray(m.vao); if (m.vao2) gl.deleteVertexArray(m.vao2); gl.deleteBuffer(m.vb); if (m.ib) gl.deleteBuffer(m.ib); }
         this.splat = this.lines = this.occ = null; this.ready = false;
     }
 }

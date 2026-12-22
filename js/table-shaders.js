@@ -55,6 +55,13 @@ uniform mat4 uVP, uObjToWorld;
 uniform vec3 uCamPos, uCamR, uCamU;
 uniform float uTime;
 
+#ifdef DZ_LINE2
+// 畫面上的線條（0.74）：一條線段一筆，兩個端點的資料都在（0…5＝這一端、6…11＝另一端）
+layout(location = 0) in vec3 pV; layout(location = 1) in vec2 p0; layout(location = 2) in vec2 p1; layout(location = 3) in vec2 p2; layout(location = 4) in vec2 p3; layout(location = 5) in vec2 p4;
+layout(location = 6) in vec3 qV; layout(location = 7) in vec2 q0; layout(location = 8) in vec2 q1; layout(location = 9) in vec2 q2; layout(location = 10) in vec2 q3; layout(location = 11) in vec2 q4;
+vec3 aV; vec2 aUV0, aUV1, aUV2, aUV3, aUV4;
+uniform vec2 uScreen; uniform float _DzLineW;      // 線的半寬（像素）
+#else
 layout(location = 0) in vec3 aV;
 #ifdef DZ_LINE
 layout(location = 1) in vec2 aUV0;
@@ -63,6 +70,7 @@ layout(location = 2) in vec2 aUV1;
 layout(location = 3) in vec2 aUV2;
 layout(location = 4) in vec2 aUV3;
 layout(location = 5) in vec2 aUV4;
+#endif
 out vec2 vC;
 out vec3 vCol;
 
@@ -88,7 +96,11 @@ vec3 GradeP(vec3 c, vec3 p)   // p＝（白平衡、色相、彩度）
     return c;
 }
 
+#ifdef DZ_LINE2
+void Core()
+#else
 void main()
+#endif
 {
     float tt = (_DzTimeOverride >= 0.0) ? _DzTimeOverride : uTime;
 #ifdef DZ_LINE
@@ -285,6 +297,20 @@ void main()
     vCol = lc * planK * silkB * fade * k * aUV3.y * _DzBR * max(_DzBright, 0.0) * (0.6 + 1.3 * crest) / (0.6 + 0.4 * m0) * max(bm, 0.0) * vis * areaK;
     vC = c;
 }
+#ifdef DZ_LINE2
+void main()
+{
+    bool e = (gl_VertexID & 2) != 0;
+    if (e) { aV = pV; aUV0 = p0; aUV1 = p1; aUV2 = p2; aUV3 = p3; aUV4 = p4; } else { aV = qV; aUV0 = q0; aUV1 = q1; aUV2 = q2; aUV3 = q3; aUV4 = q4; }
+    Core(); vec4 Q = gl_Position;                                                    // 另一端
+    if (e) { aV = qV; aUV0 = q0; aUV1 = q1; aUV2 = q2; aUV3 = q3; aUV4 = q4; } else { aV = pV; aUV0 = p0; aUV1 = p1; aUV2 = p2; aUV3 = p3; aUV4 = p4; }
+    Core(); vec4 P = gl_Position;                                                    // 這一端（顏色也是這一端的）
+    if (min(P.w, Q.w) < 1e-3) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }    // 有一端在鏡頭後面：不畫
+    vec2 d = (Q.xy / Q.w - P.xy / P.w) * uScreen * (e ? -0.5 : 0.5); d /= max(length(d), 1e-4);
+    float s = (float(gl_VertexID & 1) * 2.0 - 1.0) * (_DzLineW + 1.0);
+    gl_Position = vec4(P.xy + vec2(-d.y, d.x) * s * 2.0 / uScreen * P.w, P.zw); vC = vec2(s, 0.0);
+}
+#endif
 `;
 const FRAG_IN = `
 in vec2 vC;
@@ -311,12 +337,20 @@ void main()
     o = vec4(vCol * g, 1.0);
 }`;
 
-// DzLines.shader：線條層（gl.LINES，1 像素細線）
+// DzLines.shader：線條層（柔焦層用 gl.LINES；畫面上看到的用 LINE2：細長方形、邊緣修平）
 export const LINES_VS = HEAD + '#define DZ_LINE 1\n' + CORE;
 export const LINES_FS = HEAD + FRAG_IN + `
 void main()
 {
     o = vec4(vCol, 1.0);
+}`;
+
+export const LINE2_VS = HEAD + '#define DZ_LINE 1\n#define DZ_LINE2 1\n' + CORE;
+export const LINE2_FS = HEAD + FRAG_IN + `
+uniform float _DzLineW;
+void main()
+{
+    o = vec4(vCol * clamp(_DzLineW + 0.5 - abs(vC.x), 0.0, 1.0), 1.0);
 }`;
 
 // DzDepthOnly.shader：實體模型的遮擋網格，只寫深度（畫的時候 colorMask 全關）
@@ -361,70 +395,15 @@ void main()
        + texture(_MainTex, vUV + vec2(d.x, -d.y)) + texture(_MainTex, vUV + vec2(-d.x, -d.y))) * 0.25;
 }`;
 
-// 第 2 道 fragComp：兩層模糊＋垂直條紋加起來疊回畫面（Blend One One）
+// 第 2 道 fragComp：兩層模糊加起來疊回畫面（Blend One One）
 export const COMP_FS = HEAD + BLIT_IN + `
 uniform sampler2D _DzGlow2;
 uniform float _DzGlow;           // 柔焦強度
 uniform vec4 _DzGlowMix;         // x＝近的一層（窄）、y＝遠的一層（寬）
-uniform sampler2D _DzDripTex;    // 垂直條紋（點取樣，一格一格硬邊）
-uniform float _DzDripAmt;        // 條紋強度
 void main()
 {
     vec3 c = (texture(_MainTex, vUV).rgb * _DzGlowMix.x + texture(_DzGlow2, vUV).rgb * _DzGlowMix.y) * max(_DzGlow, 0.0);
-    c += texture(_DzDripTex, vUV).rgb * max(_DzDripAmt, 0.0);
     o = vec4(c, 1.0);
-}`;
-
-// 第 3 道 fragDrip：直條（像 pixel sorting）。直條是立在模型上的光柱，不是畫在螢幕上的直線：
-//   每個像素先換成一條視線，視線用「繞模型上方轉幾度（方位）」和「仰角」表示。
-//   同一根立柱上的每一點方位都一樣 → 用方位分欄；往上拉＝拿同方位、仰角低一點的光。
-//   從正上方看，立柱朝鏡頭來，長度自然縮到 0；斜看、轉手機，直條都跟著模型的上方走。
-export const DRIP_FS = HEAD + BLIT_IN + `
-uniform float _DzDripThr;        // 只有比這亮的光才拉成條紋
-uniform vec4 _DzDripP;           // x＝往上拉多長（畫面高的比例）、y＝欄寬（貼圖像素）、z＝時間、w＝1 長度每欄隨機＋淡出／0 均勻
-uniform vec4 _DzDripU0, _DzDripU1, _DzDripU2;   // 相機座標 → 模型直立座標（Y＝模型上方）的三列
-uniform vec4 _DzDripK;                          // (1/m00, 1/m11, m02, m12)：像素 ↔ 視線
-uniform vec4 _DzDripA;                          // x＝一欄的方位角（弧度）　y＝畫面高對應的角度（弧度）
-float Hash1(float n) { return fract(sin(n * 91.3458) * 47453.5453); }
-void main()
-{
-    vec2 ndc = vUV * 2.0 - 1.0;
-    vec3 rv = normalize(vec3((ndc.x + _DzDripK.z) * _DzDripK.x, (ndc.y + _DzDripK.w) * _DzDripK.y, -1.0));
-    vec3 d = vec3(dot(_DzDripU0.xyz, rv), dot(_DzDripU1.xyz, rv), dot(_DzDripU2.xyz, rv));
-    float el = asin(clamp(d.y, -1.0, 1.0));
-    float col = floor(atan(d.x, d.z) / _DzDripA.x);
-    float sa = sin((col + 0.5) * _DzDripA.x), ca = cos((col + 0.5) * _DzDripA.x);   // 每欄取中間 → 一條一條直條
-    float h = Hash1(col + 3.1);
-    float jump = floor(_DzDripP.z * (0.6 + 1.8 * h));               // 每欄自己的節奏跳一下（故障感）
-    float h2 = Hash1(col * 1.37 + jump * 7.7);
-    float len = _DzDripP.x * mix(1.0, 0.08 + 0.92 * h2 * h2, _DzDripP.w);
-    float on = mix(1.0, step(0.35, Hash1(col * 0.71 + jump * 3.3)), _DzDripP.w);   // 約 1/3 的欄不拉
-    // 立柱看起來多長跟視角有關：斜 45° 看跟以前一樣長，越接近正上方越短
-    float lenA = len * _DzDripA.y * min(cos(el) * 1.41421, 1.41421);
-    float sd = sin(lenA / 19.0), cd = cos(lenA / 19.0);
-    float se = sin(el), ce = cos(el), e = el;
-    vec3 m = vec3(0.0);
-    for (int k = 0; k < 20; k++)
-    {
-        float t = float(k) / 19.0;
-        vec3 dk = vec3(ce * sa, se, ce * ca);
-        vec3 r = _DzDripU0.xyz * dk.x + _DzDripU1.xyz * dk.y + _DzDripU2.xyz * dk.z;      // 轉回相機座標
-        float iz = 1.0 / max(-r.z, 1e-4);
-        vec2 uv = vec2(r.x * iz / _DzDripK.x - _DzDripK.z, r.y * iz / _DzDripK.y - _DzDripK.w) * 0.5 + 0.5;
-        float ok = step(r.z, -1e-3) * step(-1.553, e) * step(0.0, uv.x) * step(uv.x, 1.0) * step(0.0, uv.y) * step(uv.y, 1.0);
-        vec3 c = textureLod(_MainTex, uv, 0.0).rgb * ok;   // 拿下面的光 → 光往上拉
-        float lc = dot(c, vec3(0.2126, 0.7152, 0.0722));
-        c *= mix(1.0, sat((lc - _DzDripThr) / max(_DzDripThr, 1e-3)), _DzDripP.w);
-        float w = mix(1.0, pow(1.0 - t, 1.3), _DzDripP.w);
-        m = max(m, c * w);
-        float ce2 = ce * cd + se * sd; se = se * cd - ce * sd; ce = ce2; e -= lenA / 19.0;   // 仰角降一格
-    }
-    if (_DzDripP.w > 0.5)
-    {
-        float l = dot(m, vec3(0.2126, 0.7152, 0.0722));
-        m = mix(m, vec3(l, l, l), 0.7) * (0.45 + 0.9 * h);        // 掉色：條紋偏灰白，每欄亮度不同
-    }
-    o = vec4(m * on, 1.0);
 }`;
 
 // ---------------------------------------------------------------- 0.56「規劃圖」（DzZone.shader）：畫在實體模型網格上
