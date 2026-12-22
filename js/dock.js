@@ -286,7 +286,7 @@ export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole =
     return win;
 }
 
-export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLines, map3D, onPegDrop, onForward, onGrab, zoneScreen, planStars, needPlan } = {}) {
+export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLines, map3D, onPegDrop, onForward, onGrab, zoneScreen, planStars, needPlan, onDemo } = {}) {
     const doc = document;
     const st = doc.createElement('style'); st.textContent = CSS; doc.head.appendChild(st);
     const el = (tag, cls, parent, html) => { const e = doc.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; (parent || doc.body).appendChild(e); return e; };
@@ -787,14 +787,14 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     let demo = null;
     const demoLock = () => { if (!demo) return false; lastTouch = now(); toast('DEMO 播放中，連按指南針五下就會停', 2500); return true; };
     function startDemo() {
-        H.heavy(); toast('DEMO 開始', 1200); if (demo) { demo.out = false; return; }
+        H.heavy(); toast('DEMO 開始', 1200); if (skyHide) onDemo?.(true); if (demo) { demo.out = false; return; }      // 在街景：走到最好看的那個地方（app.js 的 demoGo）
         letGo?.(); if (!Plan.Ready) needPlan?.().catch(() => { });
         if (snap && !Plan.On) { all.forEach((p, i) => p.set(snap[i])); snap = null; snapMode = -1; }      // 我的設計正在關掉的途中：先換完
         const v = all.map(p => p.get());
         demo = { t0: now(), v, keep: snap || v, mode: tablePrm.motionMode, keepMode: snap && snapMode >= 0 ? snapMode : tablePrm.motionMode, plan: Plan.On, k: 0, out: false, next: 0, s: null };
         doc.body.classList.add('dz-demo');
     }
-    function stopDemo() { H.double(); toast('恢復原狀', 1200); demo.out = true; }
+    function stopDemo() { H.double(); toast('恢復原狀', 1200); demo.out = true; onDemo?.(false); }
     function tickDemo(t, dt) {
         if (!demo) return; const m = demo, s = m.s = show(t - m.t0, skyHide); m.k = moveTo(m.k, m.out ? 0 : 1, dt / 0.6); const k = sm(m.k);
         all.forEach((p, i) => { if (p.key in s) { const v = m.v[i] + (s[p.key] - m.v[i]) * k; p.set(v); p.hstep = hstep(p, v); } });

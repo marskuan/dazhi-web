@@ -194,9 +194,28 @@ void main()
     vec3 hp = ov + gCopy * vec3(17.31, 5.73, 11.17);
     if (gCopy > 0.5)
     {
-        float j1 = fract(sin(dot(hp, vec3(27.619, 57.583, 13.771))) * 35114.2371), j2 = fract(sin(dot(hp, vec3(71.137, 23.917, 49.311))) * 18732.9173);
-        ov += (aA * (j1 * 2.0 - 1.0) + aB * (j2 * 2.0 - 1.0)) * 1.7;
+        vec2 j = vec2(fract(sin(dot(hp, vec3(27.619, 57.583, 13.771))) * 35114.2371), fract(sin(dot(hp, vec3(71.137, 23.917, 49.311))) * 18732.9173));
+        ov += (aA * (j.x * 2.0 - 1.0) + aB * (j.y * 2.0 - 1.0)) * 1.7;
     }
+    vec3 wc = ov + uObj;
+    float d0 = max(length(wc - uCamPos), 0.05);
+    CwSet(d0);
+    float ek = floor(aE.w * 0.5 + 1e-3), ew = aE.w - 2.0 * ek, edge = ek / 15.0;
+    float pxk1 = uScreen.y * 0.5 * abs(uP11);
+    float t = _DzFx.y, tb = _DzLook.w, farK = ss(45.0, 200.0, d0), wsp = length(_DzFxV.xyz), dk = 0.6 + d0 * 0.015;
+    // ---- 看不到的先停（0.74）：大部分的粒子不在畫面裡、現在也沒有在飄，先用最便宜的算式判斷，不用算亂數 ----
+    float ckb = 0.5 + d0 * 0.03, sm = 0.0516 + 0.0312 * d0 + ckb * (0.546 * gPulse + 0.224 * abs(gRip) + 0.483 * gEnv);      // 平常的晃動、波紋推開最多多遠
+    float rad = (_DzP3b.w + 0.5) * 1.2 / pxk1;                               // 一顆最大有多大（離鏡頭 1 公尺時）
+    vec4 e0 = Edges(wc - uCamPos);
+    float gap = min(min(e0.x, e0.y), min(e0.z, e0.w)) + sm + rad * (d0 + sm);          // 小於 0＝不飄的話看不到，差這麼多公尺
+    float gWm = sat((1.0 - _DzWalkFade) * 1.6), LX = (mix(2.5, 11.0, aH.x) * ss(0.0, 0.45, _DzFx.x) + gWm * gWm * mix(3.0, 9.0, aH.x)) * dk;      // 進場、走路時最多再飛多遠（下面的 LE、LW）
+    float lz = _DzP3b.z + 0.4 * farK + 0.25 * wsp + 0.30 * gEnv - _DzLook2.y * edge - aH.y, wk = mix(0.55, 1.1, sat(tb)), LM = mix(1.5, 7.5, aH.x) * dk, fm = (1.42 + 2.2817 * tb) * (1.0 + rad);      // fm＝飄 1 公尺最多移多遠（下面的 far）
+    if (gap < 0.0 && gap + (LM * sat((lz + wk * _DzP3c.w) * 8.0) + LX) * fm < 0.0) return;       // 浪最高的時候也飄不進來
+    float wave = sin(ov.x * 0.160 + ov.z * 0.070 + t * 0.31) + sin(ov.z * 0.210 - ov.y * 0.170 - t * 0.23 + 1.3) + sin(ov.x * 0.060 - ov.z * 0.090 + ov.y * 0.110 + t * 0.17 + 4.1)
+               + 0.45 * (sin(ov.x * 0.83 + ov.y * 0.61 + t * 0.37) + sin(ov.z * 0.74 - ov.x * 0.52 - t * 0.29 + 2.0));
+    float wv = ss(0.5, 1.9, wave) * _DzP3c.w;
+    float loose = sat((lz + wk * wv) * 8.0);
+    if (gap < 0.0 && gap + (LM * loose + LX) * fm < 0.0) return;                                 // 現在的浪飄不進來
     float h1 = fract(sin(dot(hp, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     float h2 = fract(sin(dot(hp, vec3(39.346, 11.135, 83.155))) * 24634.6345);
     float h3 = fract((h1 + h2) * 57.31 + h1 * h2 * 91.7);
@@ -207,13 +226,7 @@ void main()
     float nl = length(nrm);
     nrm = nl > 1e-9 ? nrm / nl : normalize(-ov);
     if (dot(nrm, ov) > 0.0) nrm = -nrm;
-    vec3 wc = ov + uObj;
-    float d0 = max(length(wc - uCamPos), 0.05);
-    CwSet(d0);
-    float ek = floor(aE.w * 0.5 + 1e-3), ew = aE.w - 2.0 * ek, edge = ek / 15.0;
     // ---- 密度 ----
-    float sc = uScreen.y / 1080.0;
-    float pxk1 = uScreen.y * 0.5 * abs(uP11);
     float r0 = _DzP3.x * (0.7 + 0.6 * h3);
     float dLod = _DzP3.x * pxk1 / _DzP3.z;
     float rhoT = _DzP3.y * min(1.0, dLod * dLod / (d0 * d0));
@@ -225,22 +238,13 @@ void main()
     if (gW > 0.995) return;
     float grow = sqrt(clamp(kr, 1.0, _DzP3b.y)), growF = sqrt(clamp(kr, 1.0, max(_DzP3d.x, 1.0)));
     // ---- 位置（消融）----
-    float t = _DzFx.y;
-    float tb = _DzLook.w;
-    float farK = ss(45.0, 200.0, d0);
-    float wsp = length(_DzFxV.xyz);
-    float wave = sin(ov.x * 0.160 + ov.z * 0.070 + t * 0.31) + sin(ov.z * 0.210 - ov.y * 0.170 - t * 0.23 + 1.3) + sin(ov.x * 0.060 - ov.z * 0.090 + ov.y * 0.110 + t * 0.17 + 4.1)
-               + 0.45 * (sin(ov.x * 0.83 + ov.y * 0.61 + t * 0.37) + sin(ov.z * 0.74 - ov.x * 0.52 - t * 0.29 + 2.0));
-    float wv = ss(0.5, 1.9, wave) * _DzP3c.w;
-    float loose = sat((_DzP3b.z + mix(0.55, 1.1, sat(tb)) * wv + 0.4 * farK + 0.25 * wsp + 0.30 * gEnv - _DzLook2.y * edge - aH.y) * 8.0);
     float dl = 0.38 * h1 + 0.17 * sat(d0 / 120.0);
     float Dt = ss(dl, dl + 0.45, _DzFx.x);
     vec3 rnd = vec3(h1, h3, fract(h3 * 13.7 + h1 * 7.1)) * 2.0 - 1.0;
     float ph = fract(t / mix(6.0, 14.0, h2) + h1);
     float life = ss(0.0, 0.08, ph) * (1.0 - ss(0.40, 1.0, ph));
     vec3 wind = vec3(cos(t * 0.045 + 0.8), 0.0, sin(t * 0.045 + 0.8));
-    float dk = 0.6 + d0 * 0.015;
-    float LA = ph * sqrt(ph) * mix(1.5, 7.5, aH.x) * dk * loose;
+    float LA = ph * sqrt(ph) * LM * loose;
     float LE = mix(2.5, 11.0, h3) * Dt * dk;
     float LW = gW * gW * mix(3.0, 9.0, h3) * dk;
     float Lt = LA + LE + LW;
@@ -249,11 +253,9 @@ void main()
     //   每一張畫面只看得到不到一成的粒子。這裡用「這一顆最遠可能飄到哪」跟畫面四個邊比，怎麼飄都進不來才跳過 → 畫面跟全部算完一模一樣
     //   亂流每個方向最多 1.55 × 0.85 × tb、長度最多 2.2817 × tb；走三步，第一步可能被牆面擋回來改方向
     float far = length(drift) + 2.2817 * tb;
-    float ckb = 0.5 + d0 * 0.03, sm = 0.0516 + 0.0312 * d0 + ckb * (0.546 * gPulse + 0.224 * abs(gRip) + 0.483 * gEnv);
-    float rad = (_DzP3b.w + 0.5) * 1.2 / pxk1;                               // 一顆最大有多大（離鏡頭 1 公尺時）
     vec4 l1 = vec4(uPl[0].w, uPl[1].w, uPl[2].w, uPl[3].w);
     vec4 reach = Lt * ((Edges(drift) + 1.3175 * tb * l1) * (2.0 / 3.0) + far / 3.0) + sm + rad * (d0 + Lt * far + sm);
-    if (any(lessThan(Edges(wc - uCamPos) + reach, vec4(0.0)))) return;
+    if (any(lessThan(e0 + reach, vec4(0.0)))) return;
     vec3 P = ov;
     if (Lt > 0.003)
     {
@@ -400,6 +402,11 @@ export const P8_VS = HEAD + ST + `
 layout(location = 0) in vec3 aV;
 out vec3 vWp; out vec3 vOp;
 void main() { vWp = aV + uObj; vOp = aV; gl_Position = uVP * vec4(vWp, 1.0); }`;
+export const SOLID_VS = `#version 300 es
+precision highp float; layout(location = 0) in vec3 aV; uniform vec3 uObj; uniform mat4 uVP;
+void main() { gl_Position = uVP * vec4(aV + uObj, 1.0); }`;
+export const SOLID_FS = `#version 300 es
+precision mediump float; out vec4 oC; void main() { oC = vec4(0.0); }`;
 export const P8_FS = HEAD + ST + `
 in vec3 vWp; in vec3 vOp;
 out vec4 oC;
@@ -419,9 +426,9 @@ out vec2 vUV;
 void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); vUV = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
 
 // ---------------------------------------------------------------- 天空（DzSky.shader 第 0 道，相機式畫法、NASA 銀河原圖＋曝光）
-export const SKY_FS = HEAD + `
-in vec2 vUV; out vec4 oC;
-uniform mat3 _DzSkyM;
+// 天空。0.74 平滑的部分（城市光、天光的漸層）先用 1/8 大小算在一張小圖上（SKY_LOW_FS），原尺寸只算星星、地平線和調色；畫面一樣，手機省一半以上
+//   不能畫半精度小圖的裝置用 SKY_FS：全部照原尺寸算
+const SKY_COM = `uniform mat3 _DzSkyM;
 uniform float _DzSkySqm, _DzSkyK, _DzSkyCity, _DzSkyFade;
 uniform vec4 _DzSkyDome, _DzSkyCityTint;
 uniform sampler2D _DzSkyMW;
@@ -453,57 +460,60 @@ vec3 SkyClear(vec3 w)
     }
     return mix(dark, city, art) * max(L - _DzBlack, 0.25) + loc + _DzGlare.rgb * mix(1.0, 0.4, sat(w.y));
 }
-void main()
-{
-    vec2 ndc = vUV * 2.0 - 1.0;
-    vec3 d = normalize(uCamF + uCamR * (ndc.x * uTan.x) + uCamU * (ndc.y * uTan.y));
+`;
+const SKY_END = `
     float sa = d.y;
     vec3 rad = vec3(0.0);
     if (sa >= -0.004)
     {
-        rad = SkyClear(d);
-        vec3 eqL = transpose(_DzSkyM) * d;
-        vec2 uvL = vec2(fract(atan(eqL.y, eqL.x) / 6.2831853), asin(clamp(eqL.z, -1.0, 1.0)) / 3.1415927 + 0.5);
-        vec4 mwL = textureLod(_DzSkyMW, uvL, 0.0);
-        float extL = pow(sat(sa * 3.0), 1.5);
-        rad += mwL.rgb * (_DzSkyStarsK * extL);                       // NASA 的圖照原樣加進來；全關燈時畫面＝NASA 原圖
+        float x3 = sat(sa * 3.0);
+        rad = S + textureLod(_DzSkyMW, vec2(fract(atan(e.y, e.x) / 6.2831853), asin(clamp(e.z, -1.0, 1.0)) / 3.1415927 + 0.5), 0.0).rgb * (_DzSkyStarsK * x3 * sqrt(x3));   // NASA 的圖照原樣加進來；全關燈時畫面＝NASA 原圖
         rad *= ss(-0.004, 0.006, sa);
     }
     float gL = 1.0 - ss(-0.004, 0.006, sa);
-    if (gL > 0.0) rad += gL * (SkyClear(vec3(d.x, 0.0, d.z)) * 0.32 * exp(min(sa, 0.0) * 22.0) + vec3(0.20, 0.20, 0.24));
+    if (gL > 0.0) rad += gL * (S * 0.32 * exp(min(sa, 0.0) * 22.0) + vec3(0.20, 0.20, 0.24));       // 地平線以下：S 就是地平線的亮度（SkyClear 只看高度大於 0 的部分）
     vec3 col = Tone(rad * _DzExp);
     float dz = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     col = max(col + dz * 0.0025 * (0.3 + 4.0 * sqrt(col)), 0.0);
     oC = vec4(col, _DzSkyFade);
 }`;
-
-// ---------------------------------------------------------------- 鏡頭（DzSky.shader 第 7 道）：畫面＝原本 × a ＋ rgb
-export const LENS_FS = HEAD + `
+const SKY_DIR = `
 in vec2 vUV; out vec4 oC;
-uniform vec4 _DzVeil, _DzLensK; uniform float _DzSkyFade; uniform vec2 uScreen;
-float Hs(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-void main()
-{
-    vec2 q = (vUV - 0.5) * 2.0;
-    float r2 = dot(q, q) * 0.5;
-    float vig = 1.0 - _DzLensK.x * r2 * (0.6 + 0.4 * r2);
-    vec2 sp = floor(vUV * uScreen);
-    float t = floor(_DzLensK.w * 24.0);
-    vec3 n = vec3(Hs(sp + t * 17.13), Hs(sp * 1.37 + t * 7.7 + 31.7), Hs(sp * 0.73 + t * 3.1 + 91.3));
-    float m = (n.x + n.y + n.z) / 3.0;
-    vec3 nc = mix(vec3(m), n, 0.35);
-    vec3 add = _DzVeil.rgb * vig + _DzLensK.y * nc * nc;
-    float a = (1.0 - _DzVeil.a) * vig * (1.0 - _DzLensK.z * (1.0 - m) * 2.0);
-    oC = vec4(add * _DzSkyFade, mix(1.0, sat(a), _DzSkyFade));
-}`;
-
-// ---------------------------------------------------------------- 送上螢幕：線性亮度 → sRGB（Unity 的線性色彩空間是寫進畫面時自動轉，這裡自己轉）
-export const PRESENT_FS = HEAD + `
+vec3 Dir() { vec2 ndc = vUV * 2.0 - 1.0; return normalize(uCamF + uCamR * (ndc.x * uTan.x) + uCamU * (ndc.y * uTan.y)); }
+`;
+export const SKY_LOW_FS = HEAD + SKY_COM + SKY_DIR + `void main() { oC = vec4(SkyClear(Dir()), 1.0); }`;
+export const SKY_FS = HEAD + SKY_COM + SKY_DIR + `void main() { vec3 d = Dir(), e = transpose(_DzSkyM) * d, S = SkyClear(d);` + SKY_END;
+export const SKY_FAST_VS = `#version 300 es
+precision highp float;
+uniform vec3 uCamR, uCamU, uCamF; uniform vec2 uTan; uniform mat3 _DzSkyM;
+out vec2 vUV; out vec3 vD, vE;
+void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)), n = p * 2.0 - 1.0; vUV = p; vD = uCamF + uCamR * (n.x * uTan.x) + uCamU * (n.y * uTan.y); vE = transpose(_DzSkyM) * vD; gl_Position = vec4(n, 0.0, 1.0); }`;
+export const SKY_FAST_FS = HEAD + `
+in vec2 vUV; in vec3 vD, vE; out vec4 oC;
+uniform float _DzSkyFade, _DzExp, _DzSkyStarsK; uniform sampler2D _DzSkyMW, uSkyLow;
+vec3 Tone(vec3 x) { return x * (1.0 + x / 16.0) / (1.0 + x); }
+void main() { float il = inversesqrt(dot(vD, vD)); vec3 d = vD * il, e = vE * il, S = textureLod(uSkyLow, vUV, 0.0).rgb;` + SKY_END;
+// 送上螢幕。LENS＝街景、天空：鏡頭的薄霧、暗角、顆粒一起做（0.74 以前是另外鋪一層；顆粒用一張 256×256 的亂數圖，每 1/24 秒換位置）
+const PRESENT = `
 in vec2 vUV; out vec4 oC;
 uniform sampler2D uTex;
+#ifdef LENS
+uniform sampler2D uNoise;
+uniform vec4 _DzVeil, _DzLensK; uniform float _DzSkyFade; uniform vec2 uGrain;
+#endif
 void main()
 {
     vec3 c = max(texture(uTex, vUV).rgb, 0.0);
+#ifdef LENS
+    vec2 q = (vUV - 0.5) * 2.0;
+    float r2 = dot(q, q) * 0.5, vig = 1.0 - _DzLensK.x * r2 * (0.6 + 0.4 * r2);
+    vec3 n = texelFetch(uNoise, (ivec2(gl_FragCoord.xy) + ivec2(uGrain)) & 255, 0).rgb;
+    float m = (n.x + n.y + n.z) / 3.0;
+    vec3 nc = mix(vec3(m), n, 0.35), ad = _DzVeil.rgb * vig + _DzLensK.y * nc * nc;
+    float a = (1.0 - _DzVeil.a) * vig * (1.0 - _DzLensK.z * (1.0 - m) * 2.0);
+    c = ad * _DzSkyFade + c * mix(1.0, sat(a), _DzSkyFade);
+#endif
     vec3 lo = c * 12.92, hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
     oC = vec4(mix(lo, hi, step(vec3(0.0031308), c)), 1.0);
 }`;
+export const PRESENT_FS = HEAD + PRESENT, LENS_FS = HEAD + '#define LENS\n' + PRESENT;

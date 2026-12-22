@@ -23,6 +23,22 @@ function toInst(b) {
 async function bytes(url, need = true) {
     try { return await fetchBytes(url); } catch (e) { if (need) throw e; return null; }
 }
+// 房子底（看不見，只用來擋住後面的粒子）照「從這裡看」的方向排好（0.74）：第 0 段＝跨很多方向的，再來 32 個方向各一段 → 鏡頭外的方向不用送。off＝每段從第幾個索引開始（34 個）
+let OW = null;
+function occl(eye) {
+    if (!OW) { const w = S.WorldMesh(); OW = { v: w.attrs.POSITION, t: w.index }; }
+    const { v, t } = OW, nv = v.length / 3, nt = t.length / 3, an = new Float32Array(nv), key = new Uint8Array(nt), at = new Int32Array(35);
+    for (let i = 0, j = 0; i < nv; i++, j += 3) an[i] = Math.atan2(v[j] - eye.x, v[j + 2] - eye.z) * 16 / Math.PI;
+    for (let i = 0, j = 0; i < nt; i++, j += 3) {
+        const a = an[t[j]]; let b = an[t[j + 1]] - a, c = an[t[j + 2]] - a, s = 0; b -= 32 * Math.round(b / 32); c -= 32 * Math.round(c / 32);
+        const lo = Math.min(0, b, c); if (Math.max(0, b, c) - lo < 1.98) s = 1 + (((Math.floor(a + lo) % 32) + 32) % 32);              // 最多跨到後面兩個方向
+        key[i] = s; at[s + 1]++;
+    }
+    for (let k = 0; k < 33; k++) at[k + 1] += at[k];
+    const off = new Int32Array(34); for (let s = 0; s <= 33; s++) off[s] = at[s] * 3;
+    const index = new Uint32Array(nt * 3); for (let i = 0, j = 0; i < nt; i++, j += 3) { const o = at[key[i]]++ * 3; index[o] = t[j]; index[o + 1] = t[j + 1]; index[o + 2] = t[j + 2]; }
+    return { index, off };
+}
 let base = 'data/', W = null, skyO = [0, 0];                          // W＝新四塊的哪一個街景視窗（null＝原本大直街那一塊）；skyO＝這個視窗的原點離整區西南角多遠
 async function load() {
     const say = text => postMessage({ type: 'status', text }), f = n => base + (W && W.name ? 'w/' + W.name : 'T21') + '_' + n;
@@ -72,9 +88,9 @@ async function build(pl) {
         } catch (e) { console.warn('實景照片讀不到', e); }
     }
     const t1 = performance.now(), b = S.BuildData(eye, S.BUDGET, pp);
-    const t2 = performance.now(), r = toInst(b), t3 = performance.now();
+    const t2 = performance.now(), r = toInst(b), occ = occl(eye), t3 = performance.now();
     return {
-        ...r, spacing: b.A, eye: V(b.eye), stand: pl.stand, kind: pl.kind, houseAt: pl.houseAt || [0, 0, 0], isDefault: !!pl.isDefault, src: pl, info: b.info, ms: b.stats.ms,
+        ...r, occ, spacing: b.A, eye: V(b.eye), stand: pl.stand, kind: pl.kind, houseAt: pl.houseAt || [0, 0, 0], isDefault: !!pl.isDefault, src: pl, info: b.info, ms: b.stats.ms,
         pano, panoInfo, lumStand: lum(stand), lumEye: lum(eye), lightFactor: S.LightFactor(stand),
         tm: { pano: t1 - t0, build: t2 - t1, inst: t3 - t2 },
     };
@@ -84,7 +100,7 @@ let skyOn = false;
 const skyP = s => [s[0] + skyO[0], s[1], s[2] + skyO[1]];
 const ops = {
     async load(m) { base = m.base || base; W = m.win || null; skyO = W ? W.sky : [0, 0]; const r = await load(); r.dl = NETLOG.splice(0); return r; },
-    world() { const w = S.WorldMesh(); return { pos: w.attrs.POSITION, col: w.attrs.COLOR, uv: w.attrs.TEXCOORD0, index: w.index.slice() }; },
+    world() { return { pos: S.WorldMesh().attrs.POSITION.slice() }; },
     // 測試用（DiyGlow.FxPlaces）：直接指定地面上的一點
     go(m) { const hit = { x: m.x, y: S.Ground(m.x, m.z), z: m.z }, r = S.Place(hit); return { stand: V(r.stand), kind: r.kind, houseAt: V(hit) }; },
     defaultPlace() { return { stand: V(S.DefaultStand()), kind: S.Kind.Street, houseAt: [0, 0, 0], isDefault: true }; },

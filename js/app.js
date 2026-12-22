@@ -23,13 +23,13 @@ const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const s01 = x => smooth(0, 1, x);
 
 const canvas = $('gl');
-let gl, T = {}, P = {}, target = null, quad;
+let gl, T = {}, P = {}, target = null, low = null, quad;       // low＝天空漸層用的 1/8 小圖
 const cam = { az: +(Q.get('az') ?? 20), alt: +(Q.get('alt') ?? 4), zoom: 1, R: [1, 0, 0], Up: [0, 1, 0], F: [0, 0, 1], fov: 55, sensor: false, sF: [0, 0, 1], sU: [0, 1, 0] };   // sF、sU＝手機指的方向（感測器）
 const st = {
     ready: false, place: null,            // place＝現在站的地方（粒子、燈量、天空）
     old: null, walkT: 1, walkDur: 1,      // 走路：出發地那一份
     going: false, face: 1,                // 街景裡正在往別的地方去（從點下去到走到）、往畫面的右邊還是左邊：地圖上面的小人跟著跑
-    busy: false, fxIn: 99, copyNow: -1, copyAim: -1, copyDt: 1 / 30, copyTick: 0, copyCnt: 0, copyMax: 0, copySlow: 0, copyKeep: 0, stars: null, visible: 0, nextCount: 0,
+    busy: false, fxIn: 99, leave: 0, copyNow: -1, copyAim: -1, copyDt: 1 / 30, copyTick: 0, copyCnt: 0, copyMax: 0, copySlow: 0, copyKeep: 0, stars: null, visible: 0, nextCount: 0,
     fixedCopies: Q.has('copies') ? +Q.get('copies') : 0, fixedTime: Q.has('t') ? +Q.get('t') : -1,
 };
 let link = null, table = null, ar = null;
@@ -82,7 +82,8 @@ let QUAD = false; const GUARD = 16;                          // 粒子用「點�
 function makeGPU() {
     QUAD = Q.has('quad') || gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] < 64;      // 很舊的顯示卡畫不了夠大的點 → 用原本的方塊
     P.sky = G.program(gl, SH.FS_VS, SH.SKY_FS, '天空');
-    P.lens = G.program(gl, SH.FS_VS, SH.LENS_FS, '鏡頭');
+    P.skyLow = G.program(gl, SH.FS_VS, SH.SKY_LOW_FS, '天空漸層'); P.skyFast = G.program(gl, SH.SKY_FAST_VS, SH.SKY_FAST_FS, '天空（快）');
+    P.lens = G.program(gl, SH.FS_VS, SH.LENS_FS, '送上螢幕＋鏡頭');
     P.present = G.program(gl, SH.FS_VS, SH.PRESENT_FS, '送上螢幕');
     {   // 除錯用（?dbg=）：把某一類粒子標成顏色或拿掉，找畫面差異用
         let vs = SH.P9_VS, fs = SH.P9_FS; const d = Q.get('dbg') || '';
@@ -98,9 +99,9 @@ function makeGPU() {
         const df = x => QUAD ? x.replace('#version 300 es\n', '#version 300 es\n#define QUAD\n') : x;
         P.p9 = G.program(gl, df(vs), df(fs), '立體粒子');
     }
-    P.p8 = G.program(gl, SH.P8_VS, SH.P8_FS, '房子實體');
+    P.p8 = G.program(gl, SH.P8_VS, SH.P8_FS, '房子實體'); P.solid = G.program(gl, SH.SOLID_VS, SH.SOLID_FS, '房子實體（實心）');
     quad = gl.createVertexArray();
-    T.__black = G.texSolid(gl, [0, 0, 0, 255]);
+    T.__black = G.texSolid(gl, [0, 0, 0, 255]); T.uNoise = G.texNoise(gl, 256);
     T._DzSkyLocal = G.texFloat(gl, SkyGlow.AZ, SkyGlow.EL, SkyGlow.tex, { repeatU: true });
 
     // 天空（銀河圖）、街景的光照圖只有街景用得到（共約 11 MB）→ 不在開頭等，走進街景前才載（loadSky）
@@ -239,7 +240,7 @@ function onLost(e) {
 async function restoreGPU() {
     const g = ++gen.n, old = () => g !== gen.n;                    // 恢復到一半又被收回：放棄這次，等下一次通知
     try {
-        makeGPU(); target = null; resize();
+        makeGPU(); target = low = null; resize();
         Plan.dropGPU(); SkyGlow.texDirty = true;
         table = new Table(gl, G, U, T);
         for (const a of new Set([ar, st.arPending])) a?.initGPU();
@@ -283,20 +284,21 @@ async function startStreetOnly() {
 // 進街景／在街景裡走路共用。find()＝問背景執行緒要站在哪裡（沒有就回傳 null）；在模型畫面＝走進街景、已經在街景＝走過去
 //   to＝目的地在哪個視窗（跟現在的不一樣就先載那一個）；find 收到的 lk、w＝目的地的背景執行緒和視窗
 //   dir＝往哪走（水平方向，小人跟著面向那邊）、done＝真的走過去了
-async function travel(find, { miss, say = () => '走過去…', fail = '進不去', to = win, dir = null, done = null }) {
+async function travel(find, { miss, say = () => '走過去…', fail = '進不去', to = win, dir = null, done = null, jump = '', drop = null }) {      // jump＝不用走的：原地散開、到新的地方再聚起來（DEMO 用；內容是等的時候顯示的字）；drop＝做好時已經不用去了
     if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
-    st.busy = true; let nw = null; oriStart();                                  // iPhone 要在手指點下去的當下問權限
+    st.busy = true; let nw = null; if (!jump) oriStart();                                  // iPhone 要在手指點下去的當下問權限
     try {
         if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或上次沒載成功）就現在載
         const inS = st.mode === 'street' && !!st.place;
-        if (to !== win) { toast(inS ? '走到下一區，載入街景…' : '載入這一區的街景…', 20000); nw = await openWin(to); }
+        if (to !== win) { toast(jump || (inS ? '走到下一區，載入街景…' : '載入這一區的街景…'), 20000); nw = await openWin(to); }
         if (inS) { st.going = true; const l = dir ? (dir[0] * cam.R[0] + dir[2] * cam.R[2]) / (Math.hypot(dir[0], dir[2]) || 1) : 0; st.face = l < -0.2 ? -1 : 1; }
         const lk = nw ? nw.link : link, pl = await find(lk, to);
         if (!pl) { toast(miss); return; }
-        const walk = inS && !nw;
-        toast(walk ? say(pl) : inS ? '走到下一區…' : '走進街景…', 6000);
+        const walk = inS && !nw && !jump;
+        toast(jump || (walk ? say(pl) : inS ? '走到下一區…' : '走進街景…'), jump ? 20000 : 6000);
         const tb = TM.now(), bd = await lk.build(pl), tm = bd.tm, tc = TM.now(), np = await makePlace(bd, to);
-        freePlace(st.old); st.old = null;
+        if (jump) { if (!drop?.() && st.mode === 'street') { ui.toastOff(); st.leave = 0.001; for (let i = 0; i < 50 && st.leave < 1; i++) await new Promise(r => setTimeout(r, 30)); } if (drop?.() || st.mode !== 'street') { st.leave = 0; ui.toastOff(); freePlace(np); return; } }
+        freePlace(st.old); st.old = null; st.leave = 0;
         if (nw) { commitWin(nw); nw = null; }
         if (walk) {
             st.old = st.place; st.place = np;
@@ -305,7 +307,7 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         }
         TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
         freePlace(st.place); st.place = np; st.walkT = 1;
-        ui.toastOff(); st.fxIn = 0; st.ready = true;
+        ui.toastOff(); st.fxIn = jump ? K.FX_ENTER * 0.32 : 0; st.ready = true;      // DEMO 換地方：前面已經散開過了，少等一段
         if (inS) { done?.(); return; }                                           // 走到下一區：方向不變
         const g = gpos(np, np.stand); cam.az = (Math.atan2(Plan.A.x0 + Plan.A.w / 2 - g[0], Plan.A.z0 + Plan.A.h / 2 - g[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         setMode('street');
@@ -314,6 +316,27 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
 }
 // 在桌上模型點兩下（DzSkyMode.RequestStreet）：o、d＝光點座標（實體公尺）裡的視線
 //   新四塊：先看打到模型的哪裡，再決定進哪個視窗
+// 0.74 DEMO：帶到最好看的那個街景，停的時候回到本來站的地方、本來看的方向
+//   站得到的地方（原版 2,337 個、新四塊 17,325 個）每個看 72 個方向，照構圖打分數（中間往遠處延伸、兩側有房子、天空約三成、前後有層次、附近有燈），前幾名用滿的粒子畫出來挑的
+const BEST = MODEL === 'M50' ? { x: 1063.5, z: 10.5, az: 264, alt: 9 } : { x: 551.5, z: 160.5, az: 175, alt: 9 };
+let demoBack = null, demoWant = '';                                          // 本來的地方和方向；等著要去的（best＝最好看的、back＝回去）
+function demoGo(on) { demoWant = on ? 'best' : demoBack ? 'back' : ''; }
+function face(az, alt) { if (cam.sensor) { look.yaw = wrap180(look.yaw + az - heading()); look.pitch = alt - elev(cam.sF); look.mid = null; } else { cam.az = (az + 360) % 360; cam.alt = alt; } look.vx = look.vy = look.ease = 0; look.oct = null; cam.zoom = 1; }
+function demoTick() {                                                          // 每幀：手邊沒有在走路、載入時才出發
+    if (!demoWant || st.busy || st.walkT < 1) return;
+    if (st.mode !== 'street' || !st.place) { demoWant = ''; demoBack = null; return; }      // 已經回到模型了
+    const go = demoWant, g = gpos(st.place, st.place.stand); demoWant = '';
+    if (go === 'best') {
+        demoBack ??= { src: st.place.src, win, at: st.place, yaw: look.yaw, pitch: look.pitch, az: cam.az, alt: cam.alt, zoom: cam.zoom, s: cam.sensor };
+        if (Math.hypot(g[0] - BEST.x, g[2] - BEST.z) < 4) { face(BEST.az, BEST.alt); return; }      // 本來就站在那裡：轉過去就好
+        travel((lk, w) => lk.go(BEST.x - w.ox, BEST.z - w.oz), { to: winAt(BEST.x, BEST.z), jump: 'DEMO 開始，走到最好看的街景…', miss: '', fail: '最好看的街景載不到', drop: () => demoWant === 'back', done: () => face(BEST.az, BEST.alt) });
+    } else {
+        const b = demoBack, turnBack = () => { if (cam.sensor && b.s) { look.yaw = b.yaw; look.pitch = b.pitch; look.mid = null; } else if (!cam.sensor) { cam.az = b.az; cam.alt = b.alt; } else { look.yaw = wrap180(look.yaw + b.az - heading()); look.pitch = 0; } look.vx = look.vy = look.ease = 0; look.oct = null; cam.zoom = b.zoom; demoBack = null; };
+        if (st.place === b.at || Math.hypot(g[0] - gx(b), g[2] - gz(b)) < 1) { turnBack(); return; }      // 還沒走就停了、本來就在這裡
+        travel(async () => b.src, { to: b.win, jump: '恢復原狀，走回剛剛的地方…', miss: '', fail: '回不去剛剛的地方', drop: () => demoWant === 'best', done: turnBack }).then(() => { if (demoBack === b && !demoWant) demoBack = null; });      // 沒走成（斷線）：留在這裡，下次開始再重新記
+    }
+}
+const gx = b => b.src.stand[0] + b.win.ox, gz = b => b.src.stand[2] + b.win.oz;
 function requestStreet(o, d) {
     const miss = '點在模型上再試一次'; if (!WIN.length) return travel(lk => lk.enter(o, d), { miss });
     const h = modelHit(o, d); if (!h) { toast(miss); return; }
@@ -379,7 +402,7 @@ function resize() {
     const dpr = Math.min(devicePixelRatio || 1, maxShort / Math.min(cssW, cssH));
     const w = Q.has('w') ? +Q.get('w') : Math.max(2, Math.round(cssW * dpr)), h = Q.has('h') ? +Q.get('h') : Math.max(2, Math.round(cssH * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    if (!target || target.w !== w || target.h !== h) { target?.free(); target = G.makeTarget(gl, w, h); }
+    if (!target || target.w !== w || target.h !== h) { target?.free(); target = G.makeTarget(gl, w, h); low?.free(); low = G.makeLow(gl, Math.ceil(w / 8), Math.ceil(h / 8)); }
 }
 
 // ---------------------------------------------------------------- 街景的網格 → 顯示卡
@@ -393,7 +416,8 @@ function instVAO(buf, firstByte, div = 1) {                     // div＝1：一
 }
 async function makePlace(b, w = win) {                                // w＝這個位置在哪個街景視窗
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, b.inst, gl.STATIC_DRAW);
-    const pl = { ...b, org: [w.ox, w.oz], buf, vao: instVAO(buf, 0, QUAD ? 1 : 0), pano: null, panoM: null };       // skyT＝站在這裡時模型裡的光照亮天空多少（背景執行緒算好附上來）
+    gl.bindVertexArray(null); const ob = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ob); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, b.occ.index, gl.STATIC_DRAW);      // 房子底：照從這裡看的遠近和方向排好的
+    const pl = { ...b, org: [w.ox, w.oz], buf, vao: instVAO(buf, 0, QUAD ? 1 : 0), occ: { ob, off: b.occ.off }, pano: null, panoM: null };       // skyT＝站在這裡時模型裡的光照亮天空多少（背景執行緒算好附上來）
     delete pl.inst;
     if (b.pano) {
         try {
@@ -403,16 +427,12 @@ async function makePlace(b, w = win) {                                // w＝這
     }
     return pl;
 }
-function freePlace(pl) { if (!pl) return; gl.deleteBuffer(pl.buf); gl.deleteVertexArray(pl.vao); if (pl.pano) gl.deleteTexture(pl.pano); if (pl.panoM) gl.deleteTexture(pl.panoM); }
+function freePlace(pl) { if (!pl) return; gl.deleteBuffer(pl.buf); gl.deleteBuffer(pl.occ.ob); gl.deleteVertexArray(pl.vao); if (pl.pano) gl.deleteTexture(pl.pano); if (pl.panoM) gl.deleteTexture(pl.panoM); }
 function makeWorld(w) {
-    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-    const bufs = [], vb = (data, loc, n, type, nrm) => { const b = gl.createBuffer(); bufs.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, nrm, 0, 0); };
-    vb(w.pos, 0, 3, gl.FLOAT, false);
-    if (w.col instanceof Uint8Array) vb(w.col, 1, 4, gl.UNSIGNED_BYTE, true); else vb(w.col, 1, 4, gl.FLOAT, false);
-    vb(w.uv, 2, 2, gl.FLOAT, false);
-    const ib = gl.createBuffer(); bufs.push(ib); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, w.index, gl.STATIC_DRAW);
+    const vao = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, w.pos, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
-    return { vao, n: w.index.length, bufs };
+    return { vao, bufs: [b] };
 }
 
 // ---------------------------------------------------------------- 看四周（0.72，DzLook.cs 同一套）：手機轉到哪看到哪，手指也可以滑，兩個一起用
@@ -471,15 +491,16 @@ function camBasis() {
     [[cam.R, -1, tx], [cam.R, 1, tx], [cam.Up, -1, ty], [cam.Up, 1, ty]].forEach(([a, s, t], i) => { const n = norm(add(mul(cam.F, t), mul(a, s))); pl.set([...n, Math.abs(n[0]) + Math.abs(n[1]) + Math.abs(n[2])], i * 4); });
     camU.uPl = pl; camU.uGuard = [w / (w + 2 * GUARD), h / (h + 2 * GUARD)];
 }
-// 畫幾份（一份約 26 萬顆，滿的是 13 份）：跑得動就一直是滿的。每秒不到 12 張才少畫，有餘力（超過 13.2 張）就補回來，最少也有 4 份；一點一點增減，看不出跳動
+// 畫幾份（一份約 26 萬顆，滿的是 13 份）：跑得動就一直是滿的。每秒不到 12 張才少畫，有餘力（超過 13.2 張）就補回來，最少也有 8 份（0.74：原本 4 份，手機熱的時候會剩三成、看起來破破的）；一點一點增減，看不出跳動
 //   0.72：粒子優先，畫得比較快省下來的時間拿去畫更多粒子（原本不到 15 張就少畫）。份數停穩了才量快慢，照差多少補多少：邊變邊量會減過頭。每次量的時候，最慢的那一張不算（偶爾卡一下不減粒子）；只慢一點點的，連兩次都慢才減
 //   busy＝剛走進來、走路、調顏色的波紋（那幾秒要算的比較多）：不補，慢到每秒不到 9 張才少畫，結束後馬上回到之前的份數
 //   demo＝0.73 DEMO：一直在波動，等不到結束 → 照忙的時候的標準（9 張），有餘力（超過 10.5 張）就補
 //   這支手機跑得動幾份會記下來，下次一走進街景就從那裡開始
-const COPY_MIN = 4, COPY_KEY = 'dz.copies2', copyStore = !Q.has('nosave') && !Q.has('shot');
-function adaptCopies(dt, busy, demo = false) {
+const COPY_MIN = 8, COPY_KEY = 'dz.copies3', copyStore = !Q.has('nosave') && !Q.has('shot');
+function adaptCopies(dt, busy, demo = false, low = COPY_MIN) {
     if (st.fixedCopies > 0) { st.copyNow = st.fixedCopies; return; }
     if (st.copyNow < 0) { let v = 0; try { v = copyStore ? +localStorage.getItem(COPY_KEY) : 0; } catch (e) { } st.copyNow = st.copyAim = v >= COPY_MIN && v < K.COPIES ? v : K.COPIES; }
+    if (st.copyAim < low) st.copyAim = low;
     const d = Math.min(dt, 0.25); st.copyDt += (d - st.copyDt) * 0.1;
     if (busy) st.copyKeep = Math.max(st.copyKeep, st.copyAim);
     else if (st.copyKeep) { st.copyAim = st.copyKeep; st.copyKeep = st.copySlow = st.copyCnt = 0; st.copyTick = -0.6; }
@@ -490,7 +511,7 @@ function adaptCopies(dt, busy, demo = false) {
         if (st.copyTick >= 0.6 && st.copyCnt >= 5) {
             const fps = (st.copyCnt - 1) / (st.copyTick - st.copyMax), lim = busy ? 9 : 12, n = st.copyNow, a = st.copyAim; st.copyTick = st.copyCnt = st.copyMax = 0;
             st.copySlow = fps < lim ? st.copySlow + 1 : 0;
-            if (fps < lim && (st.copySlow > 1 || fps < lim * 0.85)) st.copyAim = Math.max(COPY_MIN, Math.min(a, n * Math.min(Math.max(fps / lim, 0.8), 0.95)));
+            if (fps < lim && (st.copySlow > 1 || fps < lim * 0.85)) st.copyAim = Math.max(low, Math.min(a, n * Math.min(Math.max(fps / lim, 0.8), 0.95)));
             else if (busy ? demo && fps > 10.5 : fps > 13.2) st.copyAim = Math.min(K.COPIES, n * Math.min(fps / (busy ? 10 : 12.6), 1.35));
             if (copyStore && !busy && st.copyAim !== a) try { localStorage.setItem(COPY_KEY, st.copyAim.toFixed(1)); } catch (e) { }
         }
@@ -499,6 +520,27 @@ function adaptCopies(dt, busy, demo = false) {
 }
 function fsDraw(pr, extra) { G.use(gl, pr, U, T, { ...camU, ...extra }); gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 3); }
 
+// 鏡頭左右看得到哪些方向：中間 a0，往左 lo、往右 hi（弧度）；all＝正上方或正下方在畫面裡，每個方向都看得到
+function viewAz() {
+    const F = cam.F, tx = camU.uTan[0] * 1.03, ty = camU.uTan[1] * 1.03, P = camU.uPl, a0 = Math.atan2(F[0], F[2]); let all = false, lo = 0, hi = 0;
+    for (const s of [1, -1]) all ||= s * P[1] > -0.03 && s * P[5] > -0.03 && s * P[9] > -0.03 && s * P[13] > -0.03;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+        const x = F[0] + cam.R[0] * sx * tx + cam.Up[0] * sy * ty, z = F[2] + cam.R[2] * sx * tx + cam.Up[2] * sy * ty; let d = Math.atan2(x, z) - a0; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+        if (d < lo) lo = d; if (d > hi) hi = d;
+    }
+    return { a0, lo, hi, all, tx, ty };
+}
+// 房子和地面只用來擋住後面的粒子，自己不顯示：只寫深度
+//   0.74 站著不動時畫實心、只送看得到的方向。原本這時候也留一成的小洞，拿掉之後每張圖只有千分之 1 到 4 的像素不一樣，手機上卻省掉這一步三分之二的時間
+//   進場和走路時照舊：洞越來越多、慢慢變透
+function drawBase(pl, walk, mix) {
+    const ex = { ...camU, uObj: [-pl.eye[0] - walk[0], -pl.eye[1] - walk[1], -pl.eye[2] - walk[2]] }, O = pl.occ.off, still = mix <= 0 && !walk[0] && !walk[1] && !walk[2], tri = (a, b) => { if (b > a) gl.drawElements(gl.TRIANGLES, b - a, gl.UNSIGNED_INT, a * 4); };
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(false, false, false, false); gl.disable(gl.BLEND);
+    G.use(gl, still ? P.solid : P.p8, U, T, ex); gl.bindVertexArray(st.world.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, pl.occ.ob);
+    const v = still ? viewAz() : null, W = Math.PI / 16, s0 = v ? Math.floor((v.a0 + v.lo) / W - 2.98) : 0, m = v ? Math.floor((v.a0 + v.hi) / W) - s0 + 1 : 32, s = ((s0 % 32) + 32) % 32;
+    if (!v || v.all || m >= 32) tri(0, O[33]); else { tri(0, O[1]); tri(O[1 + s], O[1 + Math.min(32, s + m)]); if (s + m > 32) tri(O[1], O[1 + s + m - 32]); }
+    gl.bindVertexArray(null); gl.colorMask(true, true, true, true); gl.enable(gl.BLEND);
+}
 // 這一張要送哪幾段粒子（street.js 的 Arrange 排好的）：每一組算「最多會飄出多大的角度」，跟鏡頭左右看得到的方向有重疊的區才送
 //   回傳 [從第幾顆, 幾顆, 從第幾顆, 幾顆, …]。這裡只是粗篩，寧可多送；真的看不看得到由著色器逐顆判斷
 const rangeL = [], RANGE_ALL = Q.has('all') || [...Q.keys()].some(k => k.startsWith('k.'));      // ?all＝全部都送（對照用）
@@ -506,13 +548,7 @@ function cloudRanges(pl, obj) {
     const S = pl.seg, L = rangeL; L.length = 0;
     if (!S || RANGE_ALL || U._DzWalkFade < 0.999 || Math.hypot(U._DzFxV[0], U._DzFxV[1], U._DzFxV[2]) > 1e-4) { L.push(0, pl.nPt); return L; }      // 走路途中：全部送
     const mix = U._DzFx[0], rip = U._DzCwK[0] > 0.5, walk = Math.hypot(obj[0], obj[1], obj[2]), fly = 0.97 + 1.87 * K.TURB, e = clamp01(mix / 0.45), Dt = mix > 0 ? 11 * e * e * (3 - 2 * e) : 0;
-    const F = cam.F, tx = camU.uTan[0] * 1.03, ty = camU.uTan[1] * 1.03, W = Math.PI / 16, P = camU.uPl;
-    let all = false; for (const s of [1, -1]) all ||= s * P[1] > -0.03 && s * P[5] > -0.03 && s * P[9] > -0.03 && s * P[13] > -0.03;      // 正上方或正下方在畫面裡：每個方向都看得到
-    const a0 = Math.atan2(F[0], F[2]); let lo = 0, hi = 0;
-    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
-        const x = F[0] + cam.R[0] * sx * tx + cam.Up[0] * sy * ty, z = F[2] + cam.R[2] * sx * tx + cam.Up[2] * sy * ty; let d = Math.atan2(x, z) - a0; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
-        if (d < lo) lo = d; if (d > hi) hi = d;
-    }
+    const F = cam.F, W = Math.PI / 16, { a0, lo, hi, all, tx, ty } = viewAz();
     // 調顏色的波紋從腳邊往外傳：這一組（離眼睛 d0～d1）現在有沒有碰到波（算法同著色器的 CwSet）
     const cw = U._DzCw, cw2 = U._DzCw2, at = d => Math.min(22.99, Math.max(0, U._DzCwK[3] * (1 - Math.exp(-Math.max(d, 0) / 45)) * U._DzCwK[1]));
     const hit = (d0, d1) => { for (let k = Math.floor(at(d0 * 0.94 - walk - 0.3)), e1 = Math.floor(at(d1 * 1.03 + walk + 0.3)) + 1; k <= e1; k++) if (cw[k * 4 + 3] > 5e-4 || Math.abs(cw2[k * 4]) > 5e-4 || cw2[k * 4 + 1] > 5e-4) return true; return false; };
@@ -559,12 +595,7 @@ function appendStreet(pl, walk, splat, mix, fxT, fxv, withWorld) {
     U._DzPlanOrg = [-pl.eye[0] - walk[0] - pl.org[0] + Plan.A.x0, -pl.eye[1] - walk[1], -pl.eye[2] - walk[2] - pl.org[1] + Plan.A.z0, 0];   // 0.54 我的設計：世界座標 − 真實座標（從模型西南角算起）
     U._DzPt = [1, K.DENS, K.PT_PX, K.DENS_DARK]; U._DzBody = [K.VEIL_C, K.VEIL_A, K.PT_GAIN, K.HARD];
     if (withWorld) {
-        gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
-        if (st.world && mix < 0.7) {
-            gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.colorMask(false, false, false, false);                    // 房子和地面只用來擋住後面的粒子，自己不顯示：只寫深度
-            G.use(gl, P.p8, U, T, { ...camU, uObj: [-pl.eye[0] - walk[0], -pl.eye[1] - walk[1], -pl.eye[2] - walk[2]] });
-            gl.bindVertexArray(st.world.vao); gl.drawElements(gl.TRIANGLES, st.world.n, gl.UNSIGNED_INT, 0); gl.colorMask(true, true, true, true);
-        }
+        if (st.world && mix < 0.7) drawBase(pl, walk, mix);
     }
     U._DzWalkFade = splat;
     drawCloud(pl, [-walk[0], -walk[1], -walk[2]]);
@@ -578,23 +609,26 @@ function frameAt(now) {
     Plan.tick(dt, prm.bright, gl, U, T);                     // 0.54 我的設計／0.55 規劃圖：慢慢切過去
     if (st.mode === 'table') { frameTable(tNow, dt); return; }
     if (st.mode === 'start') return;
-    oriTick(dt); lookTick(dt); camBasis();
+    demoTick(); oriTick(dt); lookTick(dt); camBasis();
     ui.canGo = st.ready && !st.busy && st.walkT >= 1;
     const pl = st.place;
     updateLight(pl, cam.F[1], dt, tNow, 1);
     if (st.fixedTime < 0) ColorWave.Push(tNow, prm.temp, prm.hue, prm.sat);
     if (SkyGlow.texDirty) { SkyGlow.texDirty = false; gl.bindTexture(gl.TEXTURE_2D, T._DzSkyLocal); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SkyGlow.AZ, SkyGlow.EL, gl.RGBA, gl.FLOAT, SkyGlow.tex); }
 
+    // 天空：平滑的漸層先畫在 1/8 的小圖上，再放大鋪到原尺寸加星星（不能畫半精度小圖的裝置照原尺寸算）
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
+    if (low) { gl.bindFramebuffer(gl.FRAMEBUFFER, low.fb); gl.viewport(0, 0, low.w, low.h); fsDraw(P.skyLow); }
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h);
-    gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE);
-    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    fsDraw(P.sky);
+    gl.depthMask(true); gl.clearColor(0, 0, 0, 1); gl.clearDepth(1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);      // 一次清完：手機的顯示卡不用先把上一張讀回來
+    gl.depthMask(false); if (low) fsDraw(P.skyFast, { uSkyLow: low.col }); else fsDraw(P.sky);
 
     if (pl) {
         st.fxIn += dt;
-        const dm = ui.demo, enterMix = Math.max(EnterMix(st.fxIn), dm ? dm.fly : 0), fxT = tNow % 600;
-        adaptCopies(dt, !!dm || (st.walkT < 1 && !!st.old) || enterMix > 0.02 || U._DzCwK[0] > 0.5, !!dm);
+        if (st.leave > 0) st.leave = Math.min(st.leave + dt / 0.5, 1);         // DEMO 換地方：先散開（0.5 秒），到了新的地方再聚起來
+        const dm = ui.demo, enterMix = Math.max(EnterMix(st.fxIn), dm ? dm.fly : 0, st.leave > 0 ? s01(st.leave) : 0), fxT = tNow % 600;
+        const go = (st.walkT < 1 && !!st.old) || enterMix > 0.02;              // 走路、散開的時候每一顆都在飛，最花時間：這幾秒最少 4 份（跟以前一樣），其他時候最少 8 份
+        adaptCopies(dt, !!dm || go || U._DzCwK[0] > 0.5, !!dm, go ? 4 : COPY_MIN);
         if (st.walkT < 1 && st.old) {
             st.walkT = Math.min(st.walkT + dt / st.walkDur, 1);
             // DzSkyMode.AppendWalk（立體粒子）：鏡頭直接從出發地穿過粒子飛到目的地，兩地的粒子在路上一顆一顆換手
@@ -607,11 +641,7 @@ function frameAt(now) {
             if (st.walkT >= 1) { freePlace(st.old); st.old = null; ui.toastOff(); }
         } else appendStreet(pl, [0, 0, 0], 1, enterMix, fxT, [0, 0, 0, 0], true);
     }
-    gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.SRC_ALPHA);
-    fsDraw(P.lens);
-
-    present();
+    present(true);
 
     if (tNow > st.nextCount || tNow < st.nextCount - 1) { st.nextCount = tNow + 0.5; countStars(); refreshUI(); }
     ui.tick(heading(), dt);
@@ -625,9 +655,11 @@ function countStars() {
     const key = [frame.eyeSqm.toFixed(4), frame.site.dome.toFixed(4), Math.floor(frame.sim.ms / 60000)].join();
     if (key !== csKey) { csKey = key; st.visible = CountVisible(st.stars, frame.M, frame.eyeSqm, frame.site); }
 }
-function present() {
+function present(lens) {                                                  // lens＝街景、天空：鏡頭的薄霧、暗角、顆粒也在這一步做
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);            // 深度用完了，不用存回記憶體
+    const g = Math.floor(U._DzLensK ? U._DzLensK[3] * 24 : 0), h = k => (Math.imul(g + 1, k) >>> 13) & 255;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
-    G.use(gl, P.present, U, T, { uTex: target.col }); gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    G.use(gl, lens ? P.lens : P.present, U, T, { uTex: target.col, uGrain: [h(1640531527), h(1974919909)] }); gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 // ---------------------------------------------------------------- 桌上模型的光點
 const FOV = 40;
@@ -766,7 +798,8 @@ function bindUI() {
     document.body.dataset.mode = 'start';
     ui = makeUI({
         store: !Q.has('shot') && !Q.has('nosave'),
-        onExit: () => setMode('table'),
+        onExit: () => { demoWant = ''; demoBack = null; setMode('table'); },
+        onDemo: demoGo,
         mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
         onForward: walkForward,
         // 從刻度尺那一排開始滑：wait＝先不轉頭；go＝是在轉頭（補上剛剛滑過的那一段）；fold＝是在收介面

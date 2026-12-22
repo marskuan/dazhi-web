@@ -1533,7 +1533,7 @@ function Visible(H, ex, ey, ez, px, py, pz, tol) {
 }
 
 // 0.71 把粒子排成一組一組：鏡頭看哪邊就只送那幾段給顯示卡（畫面一樣，只是看不到的不用白算）
-//   一組＝離眼睛多遠 × 平常會不會飄 × 最多飄出多大的角度；組裡照方向分 32 區，區裡由遠到近。燈那幾種排在最後
+//   一組＝離眼睛多遠 × 平常會不會飄 × 最多飄出多大的角度；組裡照方向分 32 區，區裡先照多容易飄分 5 級（0.74：手機的顯示卡一次算 16 顆，一起停得下來才省得到），再由遠到近。燈那幾種排在最後
 //   「容不容易飄」h4、「飄多遠」h3 改在這裡決定（原本是著色器裡的亂數）：同一個方向的粒子照數列平均分配，每一小塊裡飄的比例跟原本一樣
 //   LOOSE_*、0.0516 那些要跟著色器第 9 道（loose、sm、LA）一致
 const SEC_T = [1, 2, 3, 4, 5, 6, 7].map(k => f(Math.tan(k * Math.PI / 16)));
@@ -1552,10 +1552,10 @@ function Arrange(ord, n, LF, LCc, ex, ey, ez) {
         for (let c = 0; c < 65536; c++) at[c + 1] += at[c];
         for (let i = 0; i < n; i++) { const r = at[cell[i]]++, u = 0.5 + r * 0.7548776662466927, v = 0.5 + r * 0.5698402909980532; hh[i * 2] = ((u - Math.floor(u)) * 65536) | 0; hh[i * 2 + 1] = ((v - Math.floor(v)) * 65536) | 0; }
     }
-    const grp = new Uint16Array(n), at = new Int32Array(GRP_N * 32 + 2), par = new Float32Array(GRP_N * GRP_P);
+    const grp = new Uint16Array(n), NE = 5, EZ = [0.16, 0.28, 0.42, 0.58], at = new Int32Array(GRP_N * 32 * NE + 2), par = new Float32Array(GRP_N * GRP_P);
     for (let g = 0; g < GRP_N; g++) { par[g * GRP_P + 6] = 9; par[g * GRP_P + 7] = -9; par[g * GRP_P + 8] = 1e9; }
     for (let i = 0; i < n; i++) {
-        const o = i * 13, t = LCc[i * 4 + 3]; let c = GRP_N * 32;
+        const o = i * 13, t = LCc[i * 4 + 3]; let c = GRP_N * 32 * NE;
         if (t < 4 || t === T_WIN || t === T_LAMP) {
             const dx = f(LF[o] - ex), dy = LF[o + 1] - ey, dz = f(LF[o + 2] - ez), ax = abs(dx), az = abs(dz);
             let k = 0; while (k < 7 && ax > f(SEC_T[k] * az)) k++;                 // 離南北軸幾格（一格 11.25°）
@@ -1566,14 +1566,16 @@ function Arrange(ord, n, LF, LCc, ex, ey, ez) {
             const fk = clamp((d0 - 45) / 155, 0, 1), loose = LOOSE_MAX + LOOSE_FAR * fk * fk * (3 - 2 * fk) - LOOSE_HOLD * edge > h4, rr = la * FLY + sw, el = Math.atan2(dy, dh);
             const b = dh >= GRP_D[0] ? 0 : dh >= GRP_D[1] ? 1 : 2, E = GRP_R[b]; let g = E.length + 2;
             if (!loose && sw < 0.12) g = el < 0.17 ? 0 : 1; else if (loose) { let q = 0; while (q < E.length && rr >= E[q]) q++; g = q + 2; }
-            g += GRP_AT[b]; c = g * 32 + sec;
+            let z = 0; while (z < NE - 1 && h4 + LOOSE_HOLD * edge >= EZ[z]) z++;
+            g += GRP_AT[b]; c = (g * 32 + sec) * NE + z;
             const p = g * GRP_P, M = (j, v) => { if (v > par[p + j]) par[p + j] = v; };
             if (loose) par[p] = 1; M(1, sw); M(2, la); M(3, dk); M(4, (0.5 + 0.03 * d0) * 1.26 * inv); M(5, inv); if (el < par[p + 6]) par[p + 6] = el; if (el > par[p + 7]) par[p + 7] = el; if (d0 < par[p + 8]) par[p + 8] = d0; M(9, d0);
         }
         grp[i] = c; at[c + 1]++;
     }
-    for (let c = 0; c <= GRP_N * 32; c++) at[c + 1] += at[c];
-    const off = at.slice(0, GRP_N * 32 + 1), out = new Int32Array(n), h = new Uint16Array(n * 2);
+    for (let c = 0; c <= GRP_N * 32 * NE; c++) at[c + 1] += at[c];
+    const off = new Int32Array(GRP_N * 32 + 1); for (let c = 0; c <= GRP_N * 32; c++) off[c] = at[c * NE];
+    const out = new Int32Array(n), h = new Uint16Array(n * 2);
     for (let s = 0; s < n; s++) { const i = ord[s], q = at[grp[i]]++; out[q] = i; h[q * 2] = hh[i * 2]; h[q * 2 + 1] = hh[i * 2 + 1]; }
     ord.set(out);
     return { nPt: off[GRP_N * 32], h, seg: { n: GRP_N, off, par } };                // off[組 × 32＋區]＝從第幾顆開始；par＝每組 10 個上限（見 app.js 的 cloudRanges）

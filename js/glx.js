@@ -1,7 +1,7 @@
 import { fetchBlob } from './net.js';
 // WebGL2 的小工具：編譯著色器、照名稱把全域參數（sky.js 的 U）送進去、貼圖、畫面緩衝
 export function makeGL(canvas) {
-    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('這個瀏覽器不支援 WebGL2');
     return gl;
 }
@@ -101,6 +101,22 @@ export function makeTarget(gl, w, h) {
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('畫面緩衝建立失敗');
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return { fb, col, dep, w, h, free() { gl.deleteFramebuffer(fb); gl.deleteTexture(col); gl.deleteRenderbuffer(dep); } };
+}
+
+// 半精度的小圖（天空的漸層用）；這台裝置不能畫進去就回傳 null
+export function makeLow(gl, w, h) {
+    if (!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))) return null;
+    const fb = gl.createFramebuffer(), col = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, col); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, w, h);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, col, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE, free = () => { gl.deleteFramebuffer(fb); gl.deleteTexture(col); }; gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ok) { free(); return null; } return { fb, col, w, h, free };
+}
+// 亂數圖（鏡頭顆粒用）
+export function texNoise(gl, n) {
+    const d = new Uint8Array(n * n * 4); let s = 1234567; for (let i = 0; i < d.length; i++) { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; d[i] = s >>> 24; }
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t;
 }
 
 // ---- 相機：位置永遠在原點（街景的網格都是相對眼睛的座標）；世界座標跟 Unity 一樣 x 東、y 上、z 北（左手系）
