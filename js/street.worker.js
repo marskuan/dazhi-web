@@ -6,9 +6,8 @@ import { SkyGlow } from './sky.js';
 
 const V = v => [v.x, v.y, v.z];
 // Unity 的網格（每片 4 個頂點、每個頂點 40 bytes）→ 網頁版的資料（每顆 40 bytes：中心 3f、軸 a 3h、軸 b 3h、e 4h、顏色＋種類 4 bytes、飄多遠＋容不容易飄 2 個 16 位元）
-//   燈再抄一份接在最後面（Unity 是第二個子網格：粒子畫完才單獨畫燈）
 function toInst(b) {
-    const n = b.n, nLamp = b.nLampIdx / 6, out = new ArrayBuffer((n + nLamp) * 40), oi = new Int32Array(out), ou = new Uint16Array(out);
+    const n = b.n, out = new ArrayBuffer(n * 40), oi = new Int32Array(out), ou = new Uint16Array(out);
     const vi = new Int32Array(b.vbuf), vu = new Uint16Array(b.vbuf);
     const put = (s, q) => {                              // q＝來源第幾片 → s＝寫到第幾顆
         const f = q * 40, u = q * 80, o = s * 10, w = s * 20;
@@ -18,9 +17,7 @@ function toInst(b) {
         oi[o + 8] = vi[f + 3]; ou[w + 18] = b.h[q * 2]; ou[w + 19] = b.h[q * 2 + 1];
     };
     for (let s = 0; s < n; s++) put(s, s);
-    const i0 = b.idx.length - b.nLampIdx;
-    for (let k = 0; k < nLamp; k++) put(n + k, b.idx[i0 + k * 6] >> 2);
-    return { inst: out, n, nPt: b.nPt, seg: b.seg, nLamp, lampAt: n };
+    return { inst: out, n, nPt: b.nPt, seg: b.seg };
 }
 
 async function bytes(url, need = true) {

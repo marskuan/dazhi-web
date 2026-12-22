@@ -20,7 +20,7 @@ uniform float _DzDensity, _DzBright, _DzTemp, _DzHue, _DzSat, _DzSkyFade, _DzWal
 uniform vec4 _DzStColHome, _DzStColShop, _DzStColTower;
 uniform vec4 _DzStreetAmb, _DzStreetK, _DzStreetK2, _DzStreetSolid, _DzStreetGS;
 uniform float _DzLens;
-uniform vec4 _DzStreetFog, _DzStreetLens, _DzStreetWin;
+uniform vec4 _DzStreetFog, _DzStreetWin;
 uniform sampler2D _DzLm0, _DzLm1;
 uniform vec4 _DzLmK, _DzLmBin, _DzLmLampCol, _DzLmWinCol;
 uniform vec4 _DzCw[24];
@@ -108,11 +108,6 @@ void PlanAt(vec3 w)         // 0.54：這一點在哪一區 → 光色、窗的�
 vec3 PlanEm(vec3 c) { return PlanCol(c) * gPlanW; }      // 亮窗、招牌本身
 vec3 PlanLamp(vec3 c) { return PlanCol(c) * gPlanL; }    // 燈芯、光暈
 float H1(float x) { return fract(sin(x * 12.9898) * 43758.5453); }
-float Spike(vec2 q, vec2 d)
-{
-    float al = abs(dot(q, d)), pe = abs(dot(q, vec2(-d.y, d.x)));
-    return exp(-pe * pe * 900.0 / (1.0 + al * 6.0)) * exp(-al * 2.2);
-}
 `;
 // 每顆粒子一筆：位置、顏色＋種類、兩條軸、額外資料（對應 Unity 的 POSITION、COLOR、TEXCOORD0…2）
 const ST_ATTR = `
@@ -192,8 +187,9 @@ void main()
 #endif
     float type = floor(aC.a * 255.0 + 0.5);
     float isWin = step(6.5, type) * step(type, 7.5);
-    if (!(type < 3.5 || isWin > 0.5)) return;
-    float isGS = step(2.5, type) * (1.0 - isWin);
+    float isLp = step(8.5, type) * step(type, 9.5);                          // 0.72 路燈的光暈：aE＝種類、亮度、離燈多遠（1＝光暈的邊）
+    if (!(type < 3.5 || isWin + isLp > 0.5)) return;
+    float isGS = step(2.5, type) * step(type, 3.5);
     vec3 ov = aV;
     vec3 hp = ov + gCopy * vec3(17.31, 5.73, 11.17);
     if (gCopy > 0.5)
@@ -223,7 +219,7 @@ void main()
     float rhoT = _DzP3.y * min(1.0, dLod * dLod / (d0 * d0));
     rhoT *= mix(_DzP3d.y, 1.0, ss(1.5, 12.0, d0));
     float spE = clamp(max(length(aV), 0.35) * _DzP3.w, 0.04, 12.0);
-    float kr = mix(rhoT * spE * spE / _DzP3b.x, 1.0, isGS);
+    float kr = mix(rhoT * spE * spE / _DzP3b.x, 1.0, max(isGS, isLp));
     if (h5 >= min(kr, 1.0) * _DzPt.y * max(_DzPt.w, 1.0) * (gCopy > 0.5 ? gCopyA : 1.0)) return;      // 再亮也不會留的，先不用算
     float gW = sat((1.0 - _DzWalkFade) * 1.6 - 0.6 * h1);
     if (gW > 0.995) return;
@@ -297,7 +293,9 @@ void main()
     }
     PlanAt(wc);
     float bright = max(_DzBright, 0.0);
-    float winOn = isWin * step(aE.w, _DzStreetWin.w) * step(1e-3, bright);
+    float lampB = bright * max(_DzDensity, 0.0) / 0.8;
+    if (isLp > 0.5 && aE.z * aE.z > lampB * gPlanL) return;                  // 越亮，光暈越大
+    float winOn = isLp + isWin * step(aE.w, _DzStreetWin.w) * step(1e-3, bright);
     vec3 c; vec3 Ld = nrm;
     if (isGS > 0.5)
     {
@@ -305,6 +303,7 @@ void main()
         L *= bright * max(_DzDensity, 0.0) / 0.8 * _DzStreetK.x;
         c = aC.rgb * (L * _DzStreetGS.x + _DzStreetAmb.rgb * _DzStreetGS.y);
     }
+    else if (isLp > 0.5) c = PlanLamp(Grade(KindCol(aE.x))) * (aE.y * lampB * _DzStreetK.y * mix(0.4, 1.0, 1.0 / (1.0 + 16.0 * aE.z * aE.z)));
     else if (isWin > 0.5)
     {
         float kf = aE.x > 1.5 ? 1.5 : (aE.x > 0.5 ? 2.5 : 1.0);
@@ -359,6 +358,7 @@ void main()
 #endif
     // 調色在這裡做完：正常、暗面、亮面各調一次（明暗＝P3_AMB＋P3_DIF × 受光，中間剛好是 1）
     float fg = _DzLens > 0.5 ? 1.0 - exp(-dist * _DzStreetFog.a) : 0.0, sh = sat((rp - 1.3) / 2.2), ws = _DzP3c.x * (1.0 - 0.85 * winOn);
+    isWin += isLp;                                                           // 自己發光的，照亮窗的方式調色
     vec3 t1 = Tone(c, isWin, tn);
     vC = vec4(mix(t1, _DzStreetFog.rgb, fg), sh);
     if (sh > 0.0)
@@ -395,104 +395,22 @@ void main()
     oC = vec4(c, _DzSkyFade * cov);
 }`;
 
-// ---------------------------------------------------------------- 第 0 道：燈芯、光暈（粒子畫完之後單獨畫；只加亮）
-export const P0_VS = HEAD + ST + ST_ATTR + `
-out vec2 vQ; out vec4 vCol; out vec4 vX;
-void main()
-{
-    gl_Position = vec4(0.0, 0.0, 0.0, 1.0); vQ = vec2(0.0); vCol = vec4(0.0); vX = vec4(0.0);
-    float type = floor(aC.a * 255.0 + 0.5);
-    if (!(type > 3.5 && type < 5.5)) return;                 // 這裡只畫燈芯（4）和光暈（5）；往上竄的光（6）相機式畫法不畫、亮窗的柔光（8）實心粒子不畫
-    vec2 q = Corner();
-    vec3 wc = aV + uObj;
-    vec3 V = wc - uCamPos;
-    float dist = max(length(V), 0.05);
-    CwSet(dist); PlanAt(wc);
-    // 0.71 色彩波紋：波經過時街燈跟旁邊的粒子一起晃一下、鼓起來、亮一下（原本只有顏色跟著變）
-    if (gPulse + abs(gRip) > 0.001)
-    {
-        vec3 ow = V; ow.y = 0.0; float ck = 0.5 + dist * 0.03;
-        wc += (ow / max(length(ow), 1e-3) * 0.5 + vec3(0.0, 0.3, 0.0)) * (gPulse * 0.27 * ck) + vec3(0.0, 0.8, 0.0) * (gRip * 0.16 * ck);
-        V = wc - uCamPos; dist = max(length(V), 0.05);
-    }
-    vec3 toCam = -V / dist;
-    float pxk = uScreen.y * 0.5 * abs(uP11) / dist;
-    float bright = max(_DzBright, 0.0);
-    float rk = fract(sin(aE.w * 78.233 + 3.1) * 24634.6345);
-    vec4 x = vec4(type, 0.0, 0.0, 0.0);
-    float halo = step(4.5, type);
-    float sig = aA.x * (1.0 + 0.45 * gRip + 0.25 * gPulse);
-    float spx = sig * pxk;
-    float s2 = max(spx, mix(0.9, 2.2, halo)) / max(spx, 1e-4);
-    float vis = _DzLens > 0.5 ? step(1e-3, _DzDensity) : step(rk, _DzDensity);
-    float app = sat(bright * aE.y * 324.0 / (dist * dist));
-    float gpx = _DzStreetLens.z * (uScreen.y / 1080.0) * sqrt(app);
-    float s3 = (_DzLens > 0.5 && halo > 0.5) ? max(spx * s2, gpx) / max(spx, 1e-4) : s2;
-    vec3 w = wc + (uCamR * q.x + uCamU * q.y) * (sig * s3 * 2.0 * vis) + toCam * 0.4;
-    vec3 lc0 = PlanLamp(Grade(KindCol(aE.x))) * aE.y * bright * (_DzLens > 0.5 ? max(_DzDensity, 0.0) / 0.8 : 1.0) * (1.0 + 2.6 * gPulse + 1.0 * max(gRip, 0.0));
-    float fxK = 1.0 - ss(0.0, 0.5, _DzFx.x) * mix(0.6, 1.0, halo);
-    vec3 lc = lc0 * mix(_DzStreetK.y, _DzStreetK.z, halo) / (s2 * s2) * fxK;
-    x.y = halo * sat((spx * s2 - 7.0) / 10.0);
-    x.z = s3 / s2;
-    x.w = (_DzLens > 0.5 && halo > 0.5) ? app * vis * fxK : 0.0;
-    gl_Position = uVP * vec4(w, 1.0);
-    vQ = q * 2.0; vCol = vec4(lc, 0.0); vX = x;
-}`;
-export const P0_FS = HEAD + ST + `
-in vec2 vQ; in vec4 vCol; in vec4 vX;
-out vec4 oC;
-void main()
-{
-    vec2 q0 = vQ * vX.z;
-    float r = length(q0) * 0.5;
-    float g = sat((exp(-0.5 * dot(q0, q0)) - 0.1353) / 0.8647);
-    float bk = ss(1.0, 0.86, r) * (0.55 + 0.45 * ss(0.5, 0.95, r));
-    g = mix(g, bk * 0.45, vX.y);
-    vec3 c = vCol.rgb * g;
-    if (vX.w > 0.0)
-    {
-        float d2 = dot(vQ, vQ), rr = sqrt(d2) * 0.5;
-        float win = ss(1.0, 0.55, rr);
-        float au = 0.06 / (0.06 + d2 * d2 * 0.25 + d2 * 0.5);
-        float sp = Spike(vQ, vec2(0.9659, 0.2588)) + Spike(vQ, vec2(0.2588, 0.9659)) + Spike(vQ, vec2(-0.7071, 0.7071));
-        vec3 kc = vCol.rgb / max(dot(vCol.rgb, vec3(0.333)), 1e-5);
-        c += kc * vX.w * (_DzStreetLens.x * au + _DzStreetLens.y * sp * ss(0.25, 0.8, vX.w)) * win;
-    }
-    oC = vec4(c * _DzSkyFade, 0.0);
-}`;
-
-// ---------------------------------------------------------------- 第 8 道：房子＋地面的實體（寫深度；消融時一粒一粒蝕掉）
+// ---------------------------------------------------------------- 第 8 道：房子＋地面的實體（0.72：只寫深度，不算顏色；一粒一粒的洞跟以前一樣）
 export const P8_VS = HEAD + ST + `
 layout(location = 0) in vec3 aV;
-layout(location = 1) in vec4 aC;
-layout(location = 2) in vec2 aUV;
-out vec3 vWp; out vec4 vCol; out vec2 vUV; out vec3 vOp;
-void main()
-{
-    vWp = aV + uObj;
-    gl_Position = uVP * vec4(vWp, 1.0);
-    vCol = aC; vUV = aUV; vOp = aV;
-}`;
+out vec3 vWp; out vec3 vOp;
+void main() { vWp = aV + uObj; vOp = aV; gl_Position = uVP * vec4(vWp, 1.0); }`;
 export const P8_FS = HEAD + ST + `
-in vec3 vWp; in vec4 vCol; in vec2 vUV; in vec3 vOp;
+in vec3 vWp; in vec3 vOp;
 out vec4 oC;
 void main()
 {
     float ign = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
     vec3 cell = floor(vOp * 5.0);
     float cn = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-    vec3 V = vWp - uCamPos;
-    CwSet(length(V)); PlanAt(vWp);
-    float hole = sat(_DzFx.z) * (0.10 + 0.55 * ss(45.0, 200.0, length(V)));
+    float hole = sat(_DzFx.z) * (0.10 + 0.55 * ss(45.0, 200.0, length(vWp - uCamPos)));
     if (1.0 - max(ss(0.0, 0.7, _DzFx.x), hole) * 1.02 - (ign * 0.70 + cn * 0.29) < 0.0) discard;
-    vec3 n = normalize(cross(dFdx(vWp), dFdy(vWp)));
-    if (dot(n, V) > 0.0) n = -n;
-    float shade = 0.15 + 0.65 * max(dot(n, KEYDIR), 0.0) + 0.30 * max(n.y, 0.0);
-    float roof = mix(1.0, 0.68, step(0.7, n.y) * vCol.a);
-    vec3 c = vCol.rgb * roof * LmLight(vUV, 0.7 + 0.6 * shade) * _DzStreetWin.y;
-    c = 1.0 - exp(-c);
-    c = mix(c, _DzStreetFog.rgb, 1.0 - exp(-length(V) * _DzStreetFog.a));
-    oC = vec4(c * _DzBody.x, _DzSkyFade * _DzBody.y);
+    oC = vec4(0.0);
 }`;
 
 // ---------------------------------------------------------------- 鋪滿畫面的三角形
@@ -552,7 +470,7 @@ void main()
         rad *= ss(-0.004, 0.006, sa);
     }
     float gL = 1.0 - ss(-0.004, 0.006, sa);
-    rad += gL * (SkyClear(vec3(d.x, 0.0, d.z)) * 0.32 * exp(min(sa, 0.0) * 22.0) + vec3(0.20, 0.20, 0.24));
+    if (gL > 0.0) rad += gL * (SkyClear(vec3(d.x, 0.0, d.z)) * 0.32 * exp(min(sa, 0.0) * 22.0) + vec3(0.20, 0.20, 0.24));
     vec3 col = Tone(rad * _DzExp);
     float dz = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     col = max(col + dz * 0.0025 * (0.3 + 4.0 * sqrt(col)), 0.0);

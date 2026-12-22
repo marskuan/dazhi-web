@@ -4,7 +4,9 @@
 //   版面（0.63）：圓角同心（外角 72 − 留白 48 ＝ 內角 24）；字級與間距照黃金比例：頁碼 22 → 內文 36 → 標題 58
 //   換頁動態（0.64）：手指拖著內容走（插圖在框裡滑、文字只走 30% 而且淡得快）；放開後滑出去、下一頁從另一邊滑進來；
 //     不夠遠就彈回原位；第一頁再往右拉有阻力；頁點跟著滑動的進度變亮
+//   0.72 教學的字全部用手寫字：清松手寫體1（作者 游清松 Jason Yu Ching Sung，SIL Open Font License 1.1），裁成用到的字、改名 DzHand；改了文字、有新的字要重新裁一次（data/README.md）
 import { icon } from './icons.js';
+const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand.woff', import.meta.url).href;
 const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const lerp = (a, b, t) => a + (b - a) * t;
 const Ph = (t, a, b) => clamp01((t - a) / (b - a));
@@ -113,8 +115,52 @@ function ink(ctx, n, ca, rev) {
         pencil(ctx, n, [[0, 0.46], [0, -0.34]].map(q), 1, 3.8, 0.6, rev);
         pencil(ctx, n, [[-0.62, 0.02], [0, 0.30], [0.62, 0.02]].map(q), 2, 3.8, 0.6, rev);
         pencil(ctx, n, [[-0.42, -0.94], [0, -0.22], [0.42, -0.94]].map(q), 3, 3.8, 0.6, rev);
-    }
+    } else if (n.kind === 'man') { if (rev > 0.5) { ctx.globalAlpha = ca; manInk(ctx, n, manPose(n.t || 0), 6.5); } }
     ctx.globalAlpha = 1;
+}
+// ---------------------------------------------------------------- 小人「想跳下去」（0.72，DzDoodle.ManPose 同一套數字）
+//   姿勢表：秒、離地、臀左右、臀上下、身體傾斜、頭再傾、左手、右手、左腳左右、左腳上下、右腳左右、右腳上下
+//   單位＝小人的格子 84×124（中心 0、y 朝上）；角度是度：手 0＝垂下、正＝往右抬，身體正＝往右傾
+//   站著 → 探頭往下看 → 蹲、起來一點、再蹲 → 小跳一下 → 落地沒站穩、兩手亂揮 → 站回來
+const MAN = [
+    [0.00, 0, 0, 0, 0, 0, -56, 56, -17.6, 0, 17.6, 0], [0.42, 0, 0, 0, 0, 0, -56, 56, -17.6, 0, 17.6, 0],
+    [0.72, 0, -5, -4, 26, 24, -98, -30, -17.6, 0, 17.6, 0], [0.95, 0, -5, -5, 31, 34, -104, -38, -17.6, 0, 17.6, 0], [1.12, 0, -5, -4, 27, 26, -96, -30, -17.6, 0, 17.6, 0], [1.28, 0, -5, -5, 32, 36, -104, -38, -17.6, 0, 17.6, 0],
+    [1.52, 0, 1, 0, -5, 0, -62, 62, -17.6, 0, 17.6, 0], [1.72, 0, 0, -17, 6, 6, -28, 28, -17.6, 0, 17.6, 0], [1.88, 0, 0, -7, 2, 4, -78, 78, -17.6, 0, 17.6, 0], [2.05, 0, 0, -20, 7, 10, -24, 24, -17.6, 0, 17.6, 0],
+    [2.18, 18, 0, 2, 0, 0, -138, 138, -12, 1, 12, 1], [2.30, 25, 0, 2, 0, 4, -152, 152, -10, 4, 10, 4], [2.44, 0, 0, -18, 8, 6, -100, 100, -18, 0, 18, 0],
+    [2.60, 0, 5, -4, 23, 8, -150, 58, -27, 14, 16, 0], [2.77, 0, -5, -4, -19, -8, -58, 150, -16, 0, 27, 13], [2.93, 0, 3, -2, 12, 4, -126, 66, -20, 4, 17, 0], [3.10, 0, 0, 0, 0, 0, -56, 56, -17.6, 0, 17.6, 0], [3.50, 0, 0, 0, 0, 0, -56, 56, -17.6, 0, 17.6, 0],
+];
+export const MAN_FPS = FPS, MAN_LEN = 3.5;
+function manPose(t) {
+    t = ((t % MAN_LEN) + MAN_LEN) % MAN_LEN; let i = 0; while (i < MAN.length - 2 && MAN[i + 1][0] <= t) i++;
+    const a = MAN[i], b = MAN[i + 1], k = Ez(Ph(t, a[0], b[0])), q = a.map((v, j) => lerp(v, b[j], k)), rd = Math.PI / 180;
+    const up = (o, deg, l) => [o[0] + Math.sin(deg * rd) * l, o[1] + Math.cos(deg * rd) * l], dn = (o, deg, l) => [o[0] + Math.sin(deg * rd) * l, o[1] - Math.cos(deg * rd) * l];
+    const hip = [q[2], -13.6 + q[3] + q[1]], sh = up(hip, q[4], 32.2), neck = up(hip, q[4], 42.1), head = up(neck, q[4] + q[5], 16.1);
+    // 腿：兩截一樣長，膝蓋往外彎
+    const foot = [[q[8], -58.3 + q[9] + q[1]], [q[10], -58.3 + q[11] + q[1]]], knee = foot.map((f, j) => {
+        const dx = f[0] - hip[0], dy = f[1] - hip[1], d = Math.max(Math.hypot(dx, dy), 1), h = Math.sqrt(Math.max(24.2 * 24.2 - d * d / 4, 0)), sd = j ? 1 : -1;
+        return [hip[0] + dx / 2 - dy / d * h * sd, hip[1] + dy / 2 + dx / d * h * sd];
+    });
+    return { head, body: [neck, hip], arms: [dn(sh, q[6], 31.3), sh, dn(sh, q[7], 31.3)], legs: [foot[0], knee[0], hip, knee[1], foot[1]] };
+}
+// ---------------------------------------------------------------- 小人「跑步」（0.72，街景在移動的時候；DzDoodle.RunPose 同一套數字）：側面、往右跑，往左＝左右反過來
+//   一圈 8 張（每秒 12 張 → 0.67 秒跑兩步）。每張：身體高低、大腿、膝蓋彎幾度、上臂（度；0＝垂下、正＝往前，膝蓋彎＝小腿往後折）；另一邊的手腳差半圈
+const RUN = [[-1.5, 30, 14, -58], [-3, 14, 40, -36], [0, -16, 14, -4], [3, -32, 30, 30], [-1.5, -16, 84, 46], [-3, 16, 104, 30], [0, 50, 92, -6], [3, 58, 46, -44]];
+function runPose(no, dir) {
+    const i = ((no % 8) + 8) % 8, rd = Math.PI / 180, go = (o, deg, l) => [o[0] + Math.sin(deg * rd) * l, o[1] - Math.cos(deg * rd) * l];
+    const hip = [-2, -13.6 + RUN[i][0]], sh = go(hip, 163, 32.2), neck = go(hip, 163, 42.1), head = go(neck, 170, 16.1);
+    const [L, R] = [RUN[(i + 4) % 8], RUN[i]].map(q => { const kn = go(hip, q[1], 24.2), el = go(sh, q[3], 15.6); return { kn, ft: go(kn, q[1] - q[2], 24.2), el, hd: go(el, q[3] + 82, 15.6) }; }), m = v => [v[0] * dir, v[1]];
+    return { head: m(head), body: [neck, hip].map(m), arms: [L.hd, L.el, sh, R.el, R.hd].map(m), legs: [L.ft, L.kn, hip, R.kn, R.ft].map(m) };
+}
+function manInk(ctx, n, P, w) {
+    const one = (src, k, wd, amp) => pencil(ctx, n, src, k, wd, amp, 1);
+    one(circle(n, 10.1, 14.9, 0, Math.PI * 2 * 1.12).map(v => va(v, P.head)), 0, w * 0.9, 0.15); one(P.body, 1, w, 0.6); one(P.arms, 2, w, 0.6); one(P.legs, 3, w, 0.6);
+}
+const manNode = { id: 3, seed: 3 * 7919 };
+// 畫面上的小人：第 no 張（每秒 MAN_FPS 張）。run＝1 往右跑、−1 往左跑、0 站在地圖上緣想往下跳。白線畫一次、再淡淡描第二次（沒有黑邊）
+export function drawMan(ctx, no, white, run = 0) {
+    const keep = frameNo; frameNo = no; const t = run ? runPose(no, run) : manPose(no / FPS); ctx.globalAlpha = 1; ctx.lineJoin = 'round';
+    ctx.fillStyle = white; manInk(ctx, manNode, t, 7.5);
+    ctx.globalAlpha = 0.5; ctx.translate(1.8, 1.2); manInk(ctx, { id: 4, seed: 9 * 7919 }, t, 3); ctx.translate(-1.8, -1.2); ctx.globalAlpha = 1; frameNo = keep;
 }
 // 紙的顆粒：一張 256×256 的「要扣掉多少」
 let grainTile = null;
@@ -170,7 +216,7 @@ function draw(ctx, n, a, txt, g) {
         if (n.kind !== 'text') { if (!txt) ink(ctx, n, ca, rev); }
         else if (txt && n.text) {
             ctx.scale(1, -1); ctx.fillStyle = css(Al(n.col, ca * rev));
-            ctx.font = `${n.size}px "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif`;
+            ctx.font = `${n.size * 1.12}px ${HAND}`;
             ctx.textAlign = n.right ? 'right' : n.left ? 'left' : 'center'; ctx.textBaseline = 'middle'; ctx.fillText(n.text, 0, 0);
         }
     }
@@ -273,7 +319,7 @@ function buildPages() {
     }
     // 4 點兩下進街景
     {
-        const p = NewPage('點兩下走進街景', '在模型上點兩下，就會站到那裡，\n走進那裡的街景。\n街道、房子旁邊、山坡都可以點。\n拖曳畫面，或按「跟著手機轉」看四周。', 4.6);
+        const p = NewPage('點兩下走進街景', '在模型上點兩下，就會站到那裡，\n走進那裡的街景。\n街道、房子旁邊、山坡都可以點。\n用手指滑，或按「跟著手機轉」看四周。', 4.6);
         const s = p.stage, m = SNode(s);
         for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
             const c = V(-165 + i * 110, -100 + j * 100);
@@ -302,26 +348,31 @@ function buildPages() {
             SetFg(f, Mv(t, 0.2, 0.7, V(160, -230), q), Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.2, 1.4)), dn);
         };
     }
-    // 5 街景裡移動
+    // 5 街景裡移動：手指滑＝轉頭；白色箭頭（一條扁扁的線）點兩下＝往前走，走過就不再出現
     {
-        const p = NewPage('在街景裡走', '往想去的方向點兩下，\n就會一路走過去。\n也可以打開地圖，把小人拖過去。\n按左上方的「回到模型」離開。', 4.2);
-        const s = p.stage, vp = V(0, 50);
-        SetSeg(SLine(s, 3, Al(W, 0.25)), V(-300, 50), V(300, 50));
-        SetSeg(SLine(s, 4, Al(W, 0.8)), vp, V(-330, -250)); SetSeg(SLine(s, 4, Al(W, 0.8)), vp, V(330, -250));
-        const ls = []; for (let i = 0; i < 10; i++) ls.push(SLine(s, 3, W));
-        SBox(s, V(-186, 166), V(172, 52), 26, W); SText(s, '‹ 回到模型', 24, W, V(-186, 166));
-        const q = V(0, -10), r1 = SRing(s, V(0, 0), 40, W), r2 = SRing(s, V(0, 0), 40, W), f = SFinger(s);
+        const p = NewPage('在街景裡走', '往想去的方向點兩下，就會走過去；\n白色箭頭也能點兩下，走過就不再出現。\n用手指滑就能轉頭，跟手機一起用也行。\n按左上方的「回到模型」離開。', 5.6);
+        const s = p.stage, g = SNode(s), vp = V(0, 50);
+        SetSeg(SLine(g, 3, Al(W, 0.25)), V(-460, 50), V(460, 50));
+        SetSeg(SLine(g, 4, Al(W, 0.8)), vp, V(-330, -250)); SetSeg(SLine(g, 4, Al(W, 0.8)), vp, V(330, -250));
+        const ls = []; for (let i = 0; i < 10; i++) ls.push(SLine(g, 3, W));
+        SBox(s, V(-196, 172), V(152, 44), 22, W); SLine(s, 3, W).pts = [V(-248, 180), V(-256, 172), V(-248, 164)]; SText(s, '回到模型', 24, W, V(-187, 172));
+        const ar = V(0, -168), tri = SLine(s, 6, W); tri.pts = [V(-50, -182), V(0, -154), V(50, -182)];
+        const r1 = SRing(s, V(0, 0), 40, W), r2 = SRing(s, V(0, 0), 40, W), f = SFinger(s);
         p.tick = t => {
-            const o = Ez(Ph(t, 1.2, 3.2));
+            const o = Ez(Ph(t, 3.5, 5.3)), lk = Ez(Ph(t, 0.5, 1.2)) - 1.0 * Ez(Ph(t, 1.35, 2.1));
+            g.pos = V(-110 * lk, 0);
             for (let k = 0; k < 5; k++) {
                 const d = 1 + (k + 1 - o) * 1.3, x = 300 / d, top = 50 + 230 / d, bot = 50 - 260 / d;
                 const a = 0.8 * Ph(d, 1.0, 1.5) * (1 - Ph(d, 5.5, 7.5));
                 SetSeg(ls[k], V(-x, bot), V(-x, top)); SetSeg(ls[k + 5], V(x, bot), V(x, top));
                 SetA(ls[k], a); SetA(ls[k + 5], a);
             }
-            SetRip(r1, q, Ph(t, 0.75, 1.35)); SetRip(r2, q, Ph(t, 1.0, 1.6));
-            const dn = (t > 0.7 && t < 0.8) || (t > 0.95 && t < 1.05);
-            SetFg(f, Mv(t, 0.15, 0.65, V(140, -220), q), Ph(t, 0.05, 0.25) * (1 - Ph(t, 1.15, 1.35)), dn);
+            SetA(tri, (0.6 + 0.4 * Math.cos(t / 1.2 * Math.PI * 2)) * (1 - Ph(t, 3.6, 4.0)));
+            SetRip(r1, ar, Ph(t, 2.95, 3.55)); SetRip(r2, ar, Ph(t, 3.2, 3.8));
+            let fp, fa, dn;
+            if (t < 2.35) { fp = V(60 - 180 * lk, -20); fa = Ph(t, 0.1, 0.35) * (1 - Ph(t, 2.15, 2.35)); dn = t > 0.42 && t < 2.15; }
+            else { fp = Mv(t, 2.4, 2.85, V(170, -60), V(0, -176)); fa = Ph(t, 2.4, 2.55) * (1 - Ph(t, 3.4, 3.6)); dn = (t > 2.9 && t < 3.0) || (t > 3.15 && t < 3.25); }
+            SetFg(f, fp, fa, dn);
         };
     }
     // 6 抬頭看星空
@@ -388,88 +439,105 @@ function buildPages() {
             SetFg(f1, a1, fa1, d1); SetFg(f2, a2, fa2, true);
         };
     }
-    // 8 地圖
+    // 3D 圖：幾個立體的房子（第 8、10 頁）
+    const houses = s => {
+        const d3 = SNode(s);
+        for (const [x, y, w, h] of [[-52, -16, 40, 62], [6, -34, 46, 34], [50, 2, 34, 78], [-6, 30, 38, 30]]) {
+            const l = SLine(d3, 3, Al(W, 0.85)), e = V(w * 0.45, w * 0.26), A = V(x - w / 2, y), B = V(x, y - w * 0.22), D = V(B[0] + e[0] * 1.1, B[1] + e[1]), U = V(0, h);
+            l.pts = [va(A, U), A, B, D, va(D, U), va(B, U), va(A, U), va(va(A, e), va(U, V(4, 2))), va(D, U)]; SetSeg(SLine(d3, 3, Al(W, 0.85)), B, va(B, U));
+        }
+        return d3;
+    };
+    // 放大的地圖沒有框：越靠外圈越散成點。edge＝離中心多遠（1＝碰到邊）；scatter＝外圈撒一圈小點
+    const edge = (x, y, w, h) => (Math.abs(x / w * 2) ** 3 + Math.abs(y / h * 2) ** 3) ** (1 / 3), thin = r => 1 - clamp01((r - 0.6) / 0.36);
+    const scatter = (g, c, w, h, seed) => { const r = Rng(seed), o = []; while (o.length < 64) { const x = (r.next() - 0.5) * w, y = (r.next() - 0.5) * h, q = edge(x, y, w, h); if (q > 0.7 && q < 1 && r.next() > (q - 0.7) * 2.2) o.push(SDot(g, va(c, V(x, y)), 3 + r.next() * 3, Al(W, 0.75))); } return o; };
+    // 8 地圖：左下平面圖、右上 3D 圖；點一下放大
     {
-        const p = NewPage('地圖', '按「地圖」打開小地圖：白點是你，\n兩條線夾著的是你看的方向。\n點兩下放大，兩指縮放、單指拖曳；\n再點兩下縮回去。', 5.6);
-        const s = p.stage, frame = SBox(s, V(0, 0), V(1, 1), 18, Al(W, 0.9)), view = SNode(s); view.clip = true;
+        const p = NewPage('地圖', '按「地圖」：左下角是平面圖；\n在街景裡，右上角還有一張 3D 的。\n點一下放大，兩指縮放、單指拖曳；\n再點一下縮回去。小的可以拖著走。', 6.6);
+        const s = p.stage, d3 = houses(s);
+        d3.pos = V(150, 112);                                                          // 右上角留給叉
+        const frame = SBox(s, V(0, 0), V(1, 1), 26, Al(W, 0.9)), dust = SNode(s); scatter(dust, V(0, 0), 460, 376, 31); const view = SNode(s); view.clip = true;
         const rnd = Rng(21), rects = [], rp = [];
         for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) {
             rp.push([-120 + i * 60 + rnd.next() * 8, -82 + j * 55 + rnd.next() * 6, 36 + rnd.next() * 12, 30 + rnd.next() * 12]);
             rects.push(SBox(view, V(0, 0), V(1, 1), 4, Al(W, 0.8)));
         }
         const me = SDot(view, V(0, 0), 10, W), ra = SLine(view, 3, W), rb = SLine(view, 3, W);
-        const r1 = SRing(s, V(0, 0), 40, W), r2 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s);
+        const r1 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s);
         p.tick = t => {
-            const cS = V(0, -122), zS = V(190, 140), cB = V(0, 0), zB = V(440, 356);
-            const big = Ez(Ph(t, 1.0, 1.45)) * (1 - Ez(Ph(t, 4.6, 5.0))), fc = vl(cS, cB, big), fz = vl(zS, zB, big);
-            frame.pos = fc; frame.w = fz[0]; frame.h = fz[1];
-            view.pos = fc; view.w = fz[0] - 12; view.h = fz[1] - 12;
-            const zoom = 1 + Ez(Ph(t, 1.9, 2.8)) * (1 - Ez(Ph(t, 4.6, 5.0)));
-            const mc = vl(V(0, 0), V(60, -30), Ez(Ph(t, 3.0, 3.9)) * (1 - Ez(Ph(t, 4.6, 5.0))));
+            const mv = Ez(Ph(t, 5.2, 6.0)), cS = vl(V(-191, -145), V(191, -145), mv), zS = V(170, 102), cB = V(0, 0), zB = V(460, 376);
+            const big = Ez(Ph(t, 0.8, 1.25)) * (1 - Ez(Ph(t, 4.2, 4.6))), fc = vl(cS, cB, big), fz = vl(zS, zB, big);
+            d3.alpha = 1 - Ph(big, 0, 0.4); dust.alpha = Ph(big, 0.5, 1); dust.scale = 0.6 + 0.4 * big;
+            frame.pos = fc; frame.w = fz[0]; frame.h = fz[1]; frame.alpha = 1 - Ph(big, 0, 0.6);
+            view.pos = fc; view.w = fz[0] - 6; view.h = fz[1] - 6;
+            const zoom = 1 + Ez(Ph(t, 1.7, 2.6)) * (1 - Ez(Ph(t, 4.2, 4.6)));
+            const mc = vl(V(0, 0), V(60, -30), Ez(Ph(t, 2.8, 3.7)) * (1 - Ez(Ph(t, 4.2, 4.6))));
             const k = fz[0] / 300 * zoom;
-            for (let i = 0; i < rects.length; i++) { const v = rp[i]; rects[i].pos = vm(vs(V(v[0], v[1]), mc), k); rects[i].w = v[2] * k; rects[i].h = v[3] * k; }
+            for (let i = 0; i < rects.length; i++) { const v = rp[i]; rects[i].pos = vm(vs(V(v[0], v[1]), mc), k); rects[i].w = v[2] * k; rects[i].h = v[3] * k; SetA(rects[i], 0.8 * lerp(1, thin(edge(rects[i].pos[0], rects[i].pos[1], fz[0], fz[1])), big)); }
             const mp = vm(vs(V(-30, -20), mc), k); me.pos = mp;
             SetSeg(ra, mp, va(mp, vm(V(Math.sin(-0.5), Math.cos(-0.5)), 22))); SetSeg(rb, mp, va(mp, vm(V(Math.sin(0.5), Math.cos(0.5)), 22)));
             let p1 = cS, p2 = V(0, 0), a1 = 0, a2 = 0, dn = false;
-            if (t < 1.5) { p1 = Mv(t, 0.2, 0.55, V(170, -230), cS); a1 = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.2, 1.4)); dn = (t > 0.6 && t < 0.7) || (t > 0.85 && t < 0.95); }
-            else if (t < 3.0) { const e = Ez(Ph(t, 1.9, 2.8)); p1 = va(cB, vl(V(-30, -20), V(-130, -90), e)); p2 = vs(vm(cB, 2), p1); a1 = a2 = Ph(t, 1.6, 1.8) * (1 - Ph(t, 2.8, 3.0)); dn = true; }
-            else if (t < 4.1) { p1 = va(cB, vl(V(60, -20), V(-60, 40), Ez(Ph(t, 3.0, 3.9)))); a1 = Ph(t, 3.0, 3.1) * (1 - Ph(t, 3.9, 4.05)); dn = true; }
-            else { p1 = va(cB, V(40, -40)); a1 = Ph(t, 4.05, 4.15) * (1 - Ph(t, 4.6, 4.8)); dn = (t > 4.2 && t < 4.3) || (t > 4.45 && t < 4.55); }
+            if (t < 1.4) { p1 = Mv(t, 0.2, 0.6, V(-40, -60), cS); a1 = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.0, 1.2)); dn = t > 0.65 && t < 0.78; }
+            else if (t < 2.8) { const e = Ez(Ph(t, 1.7, 2.6)); p1 = va(cB, vl(V(-30, -20), V(-130, -90), e)); p2 = vm(p1, -1); a1 = a2 = Ph(t, 1.4, 1.6) * (1 - Ph(t, 2.6, 2.8)); dn = true; }
+            else if (t < 3.9) { p1 = va(cB, vl(V(60, -20), V(-60, 40), Ez(Ph(t, 2.8, 3.7)))); a1 = Ph(t, 2.8, 2.9) * (1 - Ph(t, 3.7, 3.85)); dn = true; }
+            else if (t < 4.7) { p1 = V(40, -40); a1 = Ph(t, 3.85, 3.95) * (1 - Ph(t, 4.35, 4.55)); dn = t > 4.05 && t < 4.18; }
+            else { p1 = t < 5.15 ? Mv(t, 4.75, 5.05, V(-60, -40), cS) : cS; a1 = Ph(t, 4.75, 4.9) * (1 - Ph(t, 6.05, 6.25)); dn = t > 5.1 && t < 6.05; }
             SetFg(f1, p1, a1, dn); SetFg(f2, p2, a2, true);
-            SetRip(r1, t < 2 ? cS : va(cB, V(40, -40)), t < 2 ? Ph(t, 0.65, 1.2) : Ph(t, 4.25, 4.8));
-            SetRip(r2, t < 2 ? cS : va(cB, V(40, -40)), t < 2 ? Ph(t, 0.9, 1.45) : Ph(t, 4.5, 5.05));
+            SetRip(r1, t < 2 ? V(-191, -145) : V(40, -40), t < 2 ? Ph(t, 0.7, 1.25) : Ph(t, 4.1, 4.65));
         };
     }
-    // 9 小人
+    // 9 小人：站在大地圖的上緣想往下跳；拖到地圖上放開
     {
-        const p = NewPage('拖小人', '打開地圖之後，螢幕上方會出現小人。\n把小人拖到地圖或模型上放開，\n就會走進那裡的街景；\n已經在街景裡，就是走過去。', 4.6);
-        const s = p.stage, mc = V(0, -117);
-        SBox(s, mc, V(220, 150), 18, Al(W, 0.9));
+        const p = NewPage('拖小人', '打開地圖之後，螢幕上方會出現小人。\n把小人拖到地圖或模型上放開，\n就會走進那裡；在街景裡就是走過去。\n走路時他會跑；地圖放大時他想往下跳。', 6.0);
+        const s = p.stage, mc = V(0, -86), mh = 220;
+        scatter(s, mc, 440, mh + 30, 12);
         const rnd = Rng(4);
-        for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) SBox(s, va(mc, V(-75 + i * 50, -28 + j * 56)), V(34 + rnd.next() * 8, 36), 4, Al(W, 0.7));
-        const pg = SNode(s), pimg = new Node(pg, 'peg'); pimg.w = 42; pimg.h = 62;
-        const toastB = SBox(s, V(0, 40), V(230, 56), 28, W), toastT = SText(s, '走進街景…', 24, W, V(0, 40));
+        for (let i = 0; i < 5; i++) for (let j = 0; j < 3; j++) { const q = V(-150 + i * 75, -66 + j * 66); SBox(s, va(mc, q), V(44 + rnd.next() * 12, 42), 4, Al(W, 0.75 * lerp(1, thin(edge(q[0], q[1], 440, mh + 30)), 0.7))); }
+        const pg = SNode(s), man = Dd(pg, 'man', 6.5, W); man.pos = V(0, 60);                 // 腳在 pg 的位置
+        const toastB = SBox(s, V(0, 90), V(230, 56), 28, W), toastT = SText(s, '走進街景…', 24, W, V(0, 90));
         const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
-        const home = V(0, 135), drop = va(mc, V(30, 10)), LIFT = 40;
+        const home = V(0, mc[1] + mh / 2 - 8), drop = va(mc, V(38, 8)), LIFT = 40;
         p.tick = t => {
             let fp, fa, dn = false;
-            if (t < 0.9) { fp = Mv(t, 0.3, 0.8, V(170, 20), va(home, V(0, 25))); fa = Ph(t, 0.2, 0.4); }
-            else if (t < 2.5) {
-                const u = Ez(Ph(t, 1.0, 2.4)), a = va(home, V(0, 25 - LIFT)), b = vs(drop, V(0, LIFT)), c = V(190, 40);
+            if (t < 2.6) { fp = Mv(t, 2.0, 2.45, V(190, 60), va(home, V(0, 40))); fa = Ph(t, 1.95, 2.15); }
+            else if (t < 4.1) {
+                const u = Ez(Ph(t, 2.7, 4.0)), a = va(home, V(0, 40)), b = vs(drop, V(0, LIFT)), c = V(200, 120);
                 fp = va(va(vm(a, (1 - u) * (1 - u)), vm(c, 2 * (1 - u) * u)), vm(b, u * u)); fa = 1; dn = true;
-                if (t < 1.0) fp = va(home, V(0, 25));
-            } else { fp = vs(drop, V(0, LIFT)); fa = 1 - Ph(t, 2.6, 2.9); }
+            } else { fp = vs(drop, V(0, LIFT)); fa = 1 - Ph(t, 4.2, 4.5); }
             SetFg(f, fp, fa, dn);
-            const held = t > 0.9 && t < 2.5;
-            pg.pos = held ? va(fp, V(0, LIFT)) : t >= 2.5 && t < 3.6 ? drop : home;
-            pg.scale = held ? 1.15 : 1;
-            pimg.col = Al(W, t < 2.5 ? 1 : t < 3.6 ? 1 - Ph(t, 2.5, 2.8) : Ph(t, 3.6, 4.0));
-            SetRip(rip, drop, Ph(t, 2.5, 3.2));
-            const tk = Ph(t, 2.6, 2.8) * (1 - Ph(t, 3.5, 3.8)); SetA(toastB, tk); SetA(toastT, tk);
+            const held = t >= 2.6 && t < 4.1;
+            pg.pos = held ? va(fp, V(0, LIFT * Ph(t, 2.6, 2.8))) : t >= 4.1 && t < 5.2 ? drop : home;
+            pg.scale = held ? 1.12 : 1; man.t = t < 2.6 ? 0.3 + t : 0;
+            man.col = Al(W, t < 4.1 ? 1 : t < 5.2 ? 1 - Ph(t, 4.1, 4.4) : Ph(t, 5.2, 5.5));
+            SetRip(rip, drop, Ph(t, 4.1, 4.8));
+            const tk = Ph(t, 4.2, 4.4) * (1 - Ph(t, 5.0, 5.3)); SetA(toastB, tk); SetA(toastT, tk);
         };
     }
-    // 10 收起
+    // 10 收起：四邊都一樣，往那一邊滑
     {
-        const p = NewPage('收起成一條線', '在下方按鈕列上往下滑（展開時滑兩次），\n或在上方的狀態上往上滑，\n就會收起來，只剩一條線。\n點那條線（或往回滑），就拉出來。', 5.2);
+        const p = NewPage('收起成一條線', '四邊都能收：往那一邊滑，就滑出去，\n只剩一條線；同一邊的東西一起收。\n下面的按鈕列展開時，要滑兩次。\n點那條線（或往回滑），就拉出來。', 6.4);
         const s = p.stage, dk = SNode(s);
-        SBox(dk, V(0, 0), V(470, 90), 30, Al(W, 0.5));
-        for (let i = 0; i < 5; i++) SRing(dk, V(-180 + i * 90, 0), 58, Al(W, 0.55));
-        const tp = SNode(s);
-        SBox(tp, V(0, 0), V(230, 50), 25, W); SDot(tp, V(-42, 0), 12, GREEN); SText(tp, '已對準', 24, W, V(14, 0));
-        const bl = SLine(s, 6, W); SetSeg(bl, V(-60, -184), V(60, -184));
-        const tl = SLine(s, 6, W); SetSeg(tl, V(-60, 184), V(60, 184));
+        SBox(dk, V(0, 0), V(330, 80), 30, Al(W, 0.5));
+        for (let i = 0; i < 4; i++) SRing(dk, V(-117 + i * 78, 0), 52, Al(W, 0.55));
+        const tp = SNode(s); SRing(tp, V(-250, 0), 42, Al(W, 0.7)); SText(tp, '?', 22, W, V(-250, 0)); SetSeg(SLine(tp, 3, Al(W, 0.8)), V(-150, 0), V(110, 0));
+        for (let i = 0; i < 9; i++) SetSeg(SLine(tp, 3, Al(W, 0.8)), V(-140 + i * 30, 0), V(-140 + i * 30, i % 4 ? 10 : 18));
+        const rt = houses(s);
+        const bl = SLine(s, 6, W), tl = SLine(s, 6, W), rl = SLine(s, 6, W); SetSeg(bl, V(-60, -190), V(60, -190)); SetSeg(tl, V(-60, 190), V(60, 190)); SetSeg(rl, V(284, -48), V(284, 48));
         const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
         p.tick = t => {
-            const k1 = Ez(Ph(t, 0.9, 1.3)) * (1 - Ez(Ph(t, 3.3, 3.7))), k2 = Ez(Ph(t, 2.1, 2.5)) * (1 - Ez(Ph(t, 4.25, 4.65)));
-            dk.pos = V(0, -147 - k1 * 110); dk.alpha = 1 - k1; SetA(bl, 0.85 * k1);
-            tp.pos = V(0, 167 + k2 * 90); tp.alpha = 1 - k2; SetA(tl, 0.85 * k2);
+            const k1 = Ez(Ph(t, 0.8, 1.2)) * (1 - Ez(Ph(t, 4.3, 4.7))), k2 = Ez(Ph(t, 2.0, 2.4)) * (1 - Ez(Ph(t, 5.0, 5.4))), k3 = Ez(Ph(t, 3.1, 3.5)) * (1 - Ez(Ph(t, 5.7, 6.1)));
+            dk.pos = V(0, -152 - k1 * 110); dk.alpha = 1 - k1; SetA(bl, 0.9 * k1);
+            tp.pos = V(0, 158 + k2 * 90); tp.alpha = 1 - k2; SetA(tl, 0.9 * k2);
+            rt.pos = V(200 + k3 * 150, 0); rt.alpha = 1 - k3; SetA(rl, 0.9 * k3);
             let fp, fa, dn = false;
-            if (t < 1.5) { fp = t < 0.7 ? Mv(t, 0.2, 0.6, V(170, -60), V(40, -150)) : Mv(t, 0.7, 1.2, V(40, -150), V(40, -235)); fa = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.25, 1.45)); dn = t > 0.65 && t < 1.2; }
-            else if (t < 2.8) { fp = t < 2.0 ? Mv(t, 1.5, 1.9, V(150, 60), V(0, 160)) : Mv(t, 2.0, 2.5, V(0, 160), V(0, 215)); fa = Ph(t, 1.5, 1.65) * (1 - Ph(t, 2.55, 2.75)); dn = t > 1.95 && t < 2.5; }
-            else if (t < 3.7) { fp = Mv(t, 2.8, 3.15, V(150, -100), V(0, -184)); fa = Ph(t, 2.8, 2.95) * (1 - Ph(t, 3.45, 3.65)); dn = t > 3.2 && t < 3.32; }
-            else { fp = Mv(t, 3.7, 4.1, V(150, 80), V(0, 184)); fa = Ph(t, 3.7, 3.85) * (1 - Ph(t, 4.4, 4.6)); dn = t > 4.15 && t < 4.27; }
+            if (t < 1.4) { fp = t < 0.65 ? Mv(t, 0.15, 0.55, V(150, -60), V(40, -152)) : Mv(t, 0.65, 1.1, V(40, -152), V(40, -230)); fa = Ph(t, 0.1, 0.25) * (1 - Ph(t, 1.15, 1.35)); dn = t > 0.6 && t < 1.1; }
+            else if (t < 2.6) { fp = t < 1.85 ? Mv(t, 1.4, 1.75, V(120, 60), V(20, 150)) : Mv(t, 1.85, 2.3, V(20, 150), V(20, 216)); fa = Ph(t, 1.4, 1.55) * (1 - Ph(t, 2.35, 2.55)); dn = t > 1.8 && t < 2.3; }
+            else if (t < 3.7) { fp = t < 3.0 ? Mv(t, 2.6, 2.9, V(80, -60), V(190, 0)) : Mv(t, 3.0, 3.4, V(190, 0), V(290, 0)); fa = Ph(t, 2.6, 2.75) * (1 - Ph(t, 3.45, 3.65)); dn = t > 2.95 && t < 3.4; }
+            else if (t < 4.6) { fp = Mv(t, 3.75, 4.1, V(150, -90), V(0, -190)); fa = Ph(t, 3.75, 3.9) * (1 - Ph(t, 4.35, 4.5)); dn = t > 4.18 && t < 4.3; }
+            else if (t < 5.3) { fp = Mv(t, 4.6, 4.85, V(100, 80), V(0, 190)); fa = Ph(t, 4.6, 4.7) * (1 - Ph(t, 5.1, 5.25)); dn = t > 4.9 && t < 5.02; }
+            else { fp = Mv(t, 5.3, 5.55, V(170, 60), V(280, 0)); fa = Ph(t, 5.3, 5.4) * (1 - Ph(t, 5.85, 6.05)); dn = t > 5.6 && t < 5.72; }
             SetFg(f, fp, fa, dn);
-            SetRip(rip, t < 4 ? V(0, -184) : V(0, 184), t < 4 ? Ph(t, 3.25, 3.8) : Ph(t, 4.2, 4.75), 70);
+            SetRip(rip, t < 4.8 ? V(0, -190) : t < 5.5 ? V(0, 190) : V(284, 0), t < 4.8 ? Ph(t, 4.22, 4.75) : t < 5.5 ? Ph(t, 4.94, 5.45) : Ph(t, 5.64, 6.2), 70);
         };
     }
     pages.forEach(setOrder);
@@ -485,16 +553,18 @@ export const U = () => Math.min(Math.max(Math.min(innerWidth, innerHeight) / 108
 const STW = 600, STH = 440, PAD = 42, TUT_R = 74;
 const TTL_H = 80, NUM_W = 140, BODY_H = 230, G2 = 20, G4 = 26, G5 = 34;   // G4、G5＝扣掉字上下本來就有的空，看得到的都是 42
 const CSS = `
-#dz-tbtn { left: calc(42 * var(--u) + env(safe-area-inset-left)); top: calc(42 * var(--u) + env(safe-area-inset-top)); width: calc(116 * var(--u)); height: calc(116 * var(--u)); display: grid; place-items: center; padding: 0; color: rgb(245,245,247); cursor: pointer; z-index: 39; }
-#dz-tut { inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: none; }
+@font-face { font-family: DzHand; src: url("${HAND_URL}") format('woff'); font-display: swap; }
+#dz-tbtn { left: calc(42 * var(--u) + env(safe-area-inset-left)); top: calc(42 * var(--u) + env(safe-area-inset-top)); width: calc(84 * var(--u)); height: calc(84 * var(--u)); display: grid; place-items: center; padding: 0; color: rgb(245,245,247); cursor: pointer; z-index: 39; }
+#dz-tbtn .dz-ic { width: calc(42 * var(--u)); height: calc(42 * var(--u)); }
+#dz-tut { font-family: ${HAND}; font-synthesis: none; inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: none; }
 @media (orientation: landscape) { body.dz-tuton > .dz:not(#dz-tut) { opacity: 0 !important; pointer-events: none !important; } }
 #dz-tut .pn { position: absolute; left: 50%; top: 50%; border-radius: calc(${TUT_R} * var(--u)); touch-action: none; }
 #dz-tut .st { position: absolute; background: rgb(28,28,30); border-radius: calc(32 * var(--u)); overflow: hidden; }
 #dz-tut .st canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #dz-tut .tx { position: absolute; white-space: pre; }
-#dz-tut .num { font-size: var(--t1); line-height: calc(${TTL_H + 30} * var(--u)); color: rgb(161,161,166); text-align: right; font-variant-numeric: tabular-nums; }
-#dz-tut .ttl { font-size: var(--t5); font-weight: 700; line-height: calc(${TTL_H} * var(--u)); color: rgb(245,245,247); }
-#dz-tut .bd { font-size: var(--t3); line-height: var(--lb); color: rgb(245,245,247); }
+#dz-tut .num { font-size: calc(34 * var(--u)); line-height: calc(${TTL_H + 30} * var(--u)); color: rgb(161,161,166); text-align: right; font-variant-numeric: tabular-nums; }
+#dz-tut .ttl { font-size: calc(66 * var(--u)); font-weight: 400; line-height: calc(${TTL_H} * var(--u)); color: rgb(245,245,247); }
+#dz-tut .bd { font-size: calc(40 * var(--u)); line-height: var(--lb); color: rgb(245,245,247); }
 #dz-tut .nb { position: absolute; width: calc(116 * var(--u)); height: calc(116 * var(--u)); margin: calc(-58 * var(--u)) 0 0 calc(-58 * var(--u)); border: 0; padding: 0; background: none; cursor: pointer; }
 #dz-tut .nb svg { width: 100%; height: 100%; display: block; overflow: visible; }
 #dz-tut .dots { position: absolute; width: 0; height: 0; }
@@ -504,7 +574,7 @@ const CSS = `
 export function makeTutorial({ el, H, onOpen }) {
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     const pages = buildPages();
-    const btn = el('button', 'dz dz-panel', null, icon(11)); btn.id = 'dz-tbtn'; btn.type = 'button'; btn.setAttribute('aria-label', '教學');
+    const btn = el('button', 'dz dz-panel dz-top dz-pad', null, icon(11)); btn.id = 'dz-tbtn'; btn.type = 'button'; btn.setAttribute('aria-label', '教學');
     const ov = el('div', 'dz'); ov.id = 'dz-tut';
     const pn = el('div', 'dz-panel pn', ov);
     const box = el('div', 'st', pn), cv = el('canvas', '', box), ctx = cv.getContext('2d');
@@ -551,7 +621,7 @@ export function makeTutorial({ el, H, onOpen }) {
         w = STW * sc;
         // 網頁的視窗比例不一定像手機（例如電腦上的瀏覽器）：放不下就整塊等比縮小，比例不變
         fit = Math.min(1, (innerWidth / U() - 2 * PAD) / PW, (innerHeight / U() - 2 * PAD) / PH);
-        num.style.fontSize = fit < 1 ? `calc(${(29 / fit).toFixed(2)} * var(--u))` : '';       // 縮小的時候頁碼還是最小字級
+        num.style.fontSize = fit < 1 ? `calc(${(34 / fit).toFixed(2)} * var(--u))` : '';       // 縮小的時候頁碼還是最小字級
         const dpr = Math.min(devicePixelRatio || 1, 3), px = Math.round(STW * sc * U() * fit * dpr), py = Math.round(STH * sc * U() * fit * dpr);
         if (cv.width !== px || cv.height !== py) { cv.width = px; cv.height = py; }
     }
@@ -564,7 +634,7 @@ export function makeTutorial({ el, H, onOpen }) {
     }
     function open() {
         if (on) return;
-        onOpen?.();
+        onOpen?.(); font();
         off = offV = 0; anim = 0; drag = false; fid = null;
         on = true; ov.style.display = 'block'; shut(true); layout(); show(0); H.tap();
     }
@@ -580,6 +650,8 @@ export function makeTutorial({ el, H, onOpen }) {
     }
     function step(d) { if (drag || now() - dragEnd < 0.15) return; go(d); }   // 剛剛是拖曳放開，不算按鈕
     btn.addEventListener('click', open);
+    const font = () => document.fonts?.load('40px DzHand', '教學').then(() => { sheetKey = ''; }).catch(() => { });      // 手寫字先下載好（90 KB），打開教學才不會先看到別的字體；載到了把插圖裡的字重畫一次
+    setTimeout(font, 2500);
     let ovDown = false; ov.addEventListener('pointerdown', e => { ovDown = e.target === ov; });
     ov.addEventListener('click', e => { if (e.target === ov && ovDown) close(); });   // 點面板外面：關掉（從面板裡拖到外面才放開的不算）
     // 左右滑換頁：拖著走（Mathf.SmoothDamp 換成一樣的公式）

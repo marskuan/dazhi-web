@@ -18,6 +18,14 @@
 
 NN＝00–11、13–58（共 58 張，沒有 12）；檔名的 NN 就是 `pmx_list.txt` 第一欄的 k（兩位數）。
 
+右上角那張 3D 位置圖（`js/map3d.js`）和教學的字：
+
+| 這裡的檔案 | 內容 | 怎麼來的 |
+|---|---|---|
+| `T21_map3d.bytes`、`M50_map3d.bytes` | 每棟房子的外框線（簡化過的輪廓＋高度），一塊板子／新四塊各一份 | 從房子網格算出來的；App 的 `Resources/` 用同一份 |
+| `DzHand.woff` | 教學的手寫字，只有教學用到的 318 個字 | 從「清松手寫體1」裁出來；教學文字有新的字要重裁：`C:\Android\DIY_MT\data\fonts\JasonHandwriting1\subset.py` |
+| `DzHand-OFL.txt` | 這個字體的授權全文 | 要跟字體放在一起 |
+
 這個資料夾裡其他的檔（`DzStars.bytes`、`T21_pts.bytes`…）不是街景這部分複製的。
 
 沒有複製的：真實照片 3DGS（`LoadGS` 吃的 `T21_gs.bytes`）——Unity 場景裡沒有接這個檔，所以沒有。
@@ -25,5 +33,7 @@ NN＝00–11、13–58（共 58 張，沒有 12）；檔名的 NN 就是 `pmx_li
 ## 出處
 
 - **空拍影像**（`T21_ortho.bytes`，以及由它判讀出來的 `T21_trees.bytes`）：內政部國土測繪中心（NLSC）正射影像。
+- **教學的手寫字**（`DzHand.woff`）：清松手寫體1（JasonHandwriting1），作者 **游清松 Jason (Yu Ching Sung)**，授權 **SIL Open Font License 1.1**，
+  https://github.com/jasonhandwriting/JasonHandwriting 。
 - **實景照片**（`Pmx/p_NN.jpg`、`Pmx/p_NN_m.png`、`Pmx/pmx_list.txt`）：Panoramax 貢獻者 **Irvin Chen**、**LisbethW1130**，授權 **CC BY-SA 4.0**。
   每一張是誰拍的寫在 `pmx_list.txt` 每列最後一欄；畫面上用到照片時要標示拍攝者和授權。

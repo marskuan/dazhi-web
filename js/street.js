@@ -56,7 +56,7 @@ const LM_NONE = { x: f(2045.5 / LM), y: f(2045.5 / LM) };
 const EDGE_WMAX = 3.5, EC = 4;
 export const BUDGET = 240000;
 const HB = 2048, HR = 800;
-const T_DOT = 0, T_SQ = 1, T_SPARK = 2, T_GS = 3, T_CORE = 4, T_HALO = 5, T_STREAK = 6, T_WIN = 7, T_WGLOW = 8;
+const T_DOT = 0, T_SQ = 1, T_SPARK = 2, T_GS = 3, T_STREAK = 6, T_WIN = 7, T_WGLOW = 8, T_LAMP = 9;
 export const Kind = { Street: 0, House: 1, Hill: 2 };
 export const KindName = ['Street', 'House', 'Hill'];
 
@@ -1556,7 +1556,7 @@ function Arrange(ord, n, LF, LCc, ex, ey, ez) {
     for (let g = 0; g < GRP_N; g++) { par[g * GRP_P + 6] = 9; par[g * GRP_P + 7] = -9; par[g * GRP_P + 8] = 1e9; }
     for (let i = 0; i < n; i++) {
         const o = i * 13, t = LCc[i * 4 + 3]; let c = GRP_N * 32;
-        if (t < 4 || t === T_WIN) {
+        if (t < 4 || t === T_WIN || t === T_LAMP) {
             const dx = f(LF[o] - ex), dy = LF[o + 1] - ey, dz = f(LF[o + 2] - ez), ax = abs(dx), az = abs(dz);
             let k = 0; while (k < 7 && ax > f(SEC_T[k] * az)) k++;                 // 離南北軸幾格（一格 11.25°）
             const sec = dx >= 0 ? (dz >= 0 ? k : 15 - k) : (dz < 0 ? 16 + k : 31 - k);
@@ -1579,8 +1579,21 @@ function Arrange(ord, n, LF, LCc, ex, ey, ez) {
     return { nPt: off[GRP_N * 32], h, seg: { n: GRP_N, off, par } };                // off[組 × 32＋區]＝從第幾顆開始；par＝每組 10 個上限（見 app.js 的 cloudRanges）
 }
 
+// 路燈的光暈（0.72）：一顆一顆的點圍成一團，越靠近燈越密、越亮（以前是一片揉開的光圈）。這些點是另外加的，不佔原本粒子的份額
+//   e＝燈的種類、亮度、離燈多遠（1＝亮度 100% 時光暈的邊；亮度調高會往外長，最多兩倍大）、0。兩條軸跟燈的方向垂直 → 13 份之間錯開時離燈一樣遠
+function LampDots(k, px, py, pz, ex, ey, ez, list) {
+    const dx = f(px - ex), dy = f(py - ey), dz = f(pz - ez), d2 = f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz)), d = f(sqrt(d2));
+    const R = f(f(f(1.1) + f(f(0.006) * d)) * f(sqrt(mn(lb[k], 2.5)))), n = clamp(rnd(f(52000 / d2)), 16, 520), core = n * 0.3;
+    for (let i = 0; i < n; i++) {
+        const u = HI(k, i, 91, 1), y = f(f(HI(k, i, 91, 2) * 2) - 1), a = f(HI(k, i, 91, 3) * TAU), h = f(sqrt(mx(f(1 - f(y * y)), 0))), x = f(f(Math.cos(a)) * h), z = f(f(Math.sin(a)) * h);
+        const q = i < core ? f(f(0.03) + f(f(0.11) * u)) : f(f(0.14) + f(f(1.86) * f(u * u))), r = f(q * R), w = f(r * f(0.3));
+        const c = f(Math.cos(a)), s = f(Math.sin(a));                               // 軸 1＝水平的切線、軸 2＝往上的切線
+        list.add(f(px + f(x * r)), f(py + f(y * r)), f(pz + f(z * r)), f(f(-s) * w), 0, f(c * w), f(f(-y * c) * w), f(h * w), f(f(-y * s) * w), lk[k], lb[k], q, 0, 0, 0, 0, T_LAMP);
+    }
+    return n;
+}
 // C# 的 Built：vbuf＝頂點資料（每個頂點 40 bytes，跟 Unity 的頂點緩衝區一模一樣）、idx＝索引、n＝潑濺數（每片 4 個頂點）、
-//   A＝間距係數、nLampIdx＝idx 最後幾個是「只有燈」的那幾片（第二個子網格）
+//   A＝間距係數
 // 站在 eye（真實座標）看出去：表面的點（看得到的才留，越遠越疏）＋樹＋燈＋往上竄的光
 export function BuildData(eye, budget = BUDGET, panoPix = null) {
     const t0 = now();
@@ -1704,15 +1717,14 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
         }
     }
     // 燈：看得到的才畫芯＋光暈；往上竄的光：頂端看得到就畫
-    let nLight = 0, nStreak = 0;
+    let nLight = 0, nStreak = 0, nLampDot = 0;
     const nLamp = lp.length / 3, octUp = OctCode(0, 1, 0);
     for (let k = 0; k < nLamp; k++) {
         const px = lp[k * 3], py = lp[k * 3 + 1], pz = lp[k * 3 + 2];
         { const ax = f(px - ex), ay = f(py - ey), az = f(pz - ez); if (f(f(f(ax * ax) + f(ay * ay)) + f(az * az)) < 0.25) continue; }
         const e0 = lk[k], e1 = lb[k], e3 = lph[k];
         if (Visible(H, ex, ey, ez, px, py, pz, f(0.6))) {
-            list.add(px, py, pz, f(0.14), 0, 0, 0, 0, 0, e0, e1, 0, e3, 0, 0, 0, T_CORE);
-            list.add(px, py, pz, f(0.55), 0, 0, 0, 0, 0, e0, e1, 0, e3, 0, 0, 0, T_HALO);
+            nLampDot += LampDots(k, px, py, pz, ex, ey, ez, list);
             nLight++;
         }
         // 燈桿：從地面到燈，一節一節細長的深色潑濺（朝著眼睛）
@@ -1761,10 +1773,8 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     }
     sortKeysItems(key, ord);
     const arr = Arrange(ord, n, LF, LCc, ex, ey, ez);
-    let nLampQ = 0; for (let i = 0; i < n; i++) { const a = LCc[i * 4 + 3]; if (a === T_CORE || a === T_HALO) nLampQ++; }
     const vbuf = new ArrayBuffer(n * 4 * 40), vf = new Float32Array(vbuf), vu = new Uint16Array(vbuf), vb = new Uint8Array(vbuf);
-    const idx = new Uint32Array(n * 6 + nLampQ * 6);
-    let li = n * 6;
+    const idx = new Uint32Array(n * 6);
     const P1 = Half(1), M1 = Half(-1);
     for (let s = 0; s < n; s++) {
         const q = ord[s], o13 = q * 13, c4 = q * 4;
@@ -1783,15 +1793,12 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
         }
         const ix = s * 6;
         idx[ix] = o; idx[ix + 1] = o + 1; idx[ix + 2] = o + 2; idx[ix + 3] = o; idx[ix + 4] = o + 2; idx[ix + 5] = o + 3;
-        if (ca === T_CORE || ca === T_HALO) {   // 燈再排一份在最後（第二個子網格）：粒子畫完才單獨畫燈
-            idx[li] = o; idx[li + 1] = o + 1; idx[li + 2] = o + 2; idx[li + 3] = o; idx[li + 4] = o + 2; idx[li + 5] = o + 3; li += 6;
-        }
     }
     curPano = null;
     return {
-        vbuf, idx, n, nPt: arr.nPt, h: arr.h, seg: arr.seg, eye, A, nLampIdx: nLampQ * 6,
-        stats: { nGs, nDot, nTree, nCand, nGlow, nLight, nStreak, nPhoto, nShell, nOrtho, nEdgeSeg, cover, horizonMs: tH, ms: Math.round(now() - t0) },
-        info: '潑濺 ' + n + '（真實 3DGS ' + nGs + '、點 ' + nDot + '、樹 ' + nTree + '／候選 ' + nCand + '、亮窗的光 ' + nGlow + '、燈 ' + nLight + '、往上的光 ' + nStreak
+        vbuf, idx, n, nPt: arr.nPt, h: arr.h, seg: arr.seg, eye, A,
+        stats: { nGs, nDot, nTree, nCand, nGlow, nLight, nLampDot, nStreak, nPhoto, nShell, nOrtho, nEdgeSeg, cover, horizonMs: tH, ms: Math.round(now() - t0) },
+        info: '潑濺 ' + n + '（真實 3DGS ' + nGs + '、點 ' + nDot + '、樹 ' + nTree + '／候選 ' + nCand + '、亮窗的光 ' + nGlow + '、燈 ' + nLight + '（光暈 ' + nLampDot + ' 顆）、往上的光 ' + nStreak
             + (pano !== null ? '、取到照片顏色 ' + nPhoto + '、照片補景 ' + nShell + '、空拍影像上色 ' + nOrtho : '') + '、折線 ' + nEdgeSeg + ' 段）間距係數 ' + A.toFixed(4) + '、整圈平均重疊 ' + cover.toFixed(2) + ' 層' + '、地平線 ' + tH + ' ms、共 ' + Math.round(now() - t0) + ' ms',
     };
 }
@@ -1822,7 +1829,7 @@ export function ToMesh(b, opts = null) {
         types: { POSITION: 'float32', COLOR: 'unorm8', TEXCOORD0: 'float16', TEXCOORD1: 'float16', TEXCOORD2: 'float16' },
         vertexCount: nv,
         index: b.idx,
-        submeshes: [{ start: 0, count: b.idx.length - b.nLampIdx }, { start: b.idx.length - b.nLampIdx, count: b.nLampIdx }],
+        submeshes: [{ start: 0, count: b.idx.length }],
         spacing: b.A, eye: b.eye, info: b.info,
         bounds: { center: V3(0, 0, 0), size: V3(4000, 4000, 4000) },
         interleaved: { buffer: b.vbuf, layout: SPLAT_LAYOUT },
