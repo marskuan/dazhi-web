@@ -146,8 +146,9 @@ async function startTable(useCam) {
             if (!Q.has('shot')) toast('在模型上點兩下可以走進街景', 5000);
         }, e => {
             console.error(e); pend.stop(); TM.mark('辨識失敗');
-            const cam = { NotAllowedError: '（沒有開相機的權限）', SecurityError: '（沒有開相機的權限）', NotFoundError: '（找不到相機）', OverconstrainedError: '（找不到相機）', NotReadableError: '（相機正被別的程式使用）' }[e.name];
-            toast(cam ? '相機開不起來，改成用手轉著看' + cam : /相機/.test(e.message) ? '這個瀏覽器開不了相機，改成用手轉著看' : '辨識資料載不下來，先用手轉著看', 5000);               // 細節在 console，畫面上只講原因和接下來會怎樣
+            const why = { NotAllowedError: '（沒有開相機的權限）', SecurityError: '（沒有開相機的權限）', NotFoundError: '（找不到相機）', OverconstrainedError: '（找不到相機）', NotReadableError: '（相機正被別的程式使用）' }[e.name] || '';
+            const cam = why || e instanceof DOMException || /相機/.test(e.message);   // 相機的錯誤是 DOMException；下載和辨識執行緒的錯誤都包成 Error
+            toast(cam ? '相機開不起來，改成用手轉著看' + why : '辨識資料載不下來，先用手轉著看', 5000);   // 細節在 console，畫面上只講原因和接下來會怎樣
         }).finally(() => { st.arPending = null; prefetchStreet(); });
     } catch (e) {                                                  // 下載失敗：回到開始畫面，可以再按一次
         console.error(e); st.arPending?.stop(); st.arPending = null; loadTicker(false); status(''); $('load').classList.add('off'); $('start').classList.add('on');
@@ -594,7 +595,7 @@ function refreshUI() {
     // 說明框（DzSkyMode.RefreshUI）：在哪裡、時間／三個數字並排（數字大、說明小）／設計和出處（名稱一欄、內容一欄；網頁多標星空的出處）
     const num = (v, unit, name) => '<div><b>' + v + (unit && '<small>' + unit + '</small>') + '</b>' + name + '</div>', row = (k, v) => '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>';
     ui.setInfo('<div class="hd"><b class="h">' + esc(placeText()) + '</b><span class="d">' + (lt.getMonth() + 1) + '/' + lt.getDate() + ' ' + when + '</span></div>'
-        + '<div class="n">' + num(frame.sqm.toFixed(1), '', '天空亮度') + num(Nelm(frame.eyeSqm).toFixed(1), '等', '最暗看得到的星') + (st.stars ? num(st.visible, '顆', '看得到的星') : '') + '</div><dl>'
+        + '<div class="n">' + num(frame.sqm.toFixed(1), '', '天空暗度') + num(Nelm(frame.eyeSqm).toFixed(1), '等', '最暗看得到的星') + (st.stars ? num(st.visible, '顆', '看得到的星') : '') + '</div><dl>'
         + (Plan.On ? row('我的設計', '照明分區＋全臺北夜空額度，往上的光約四成') : '')
         + (pl && pl.panoInfo ? row('實景照片', pl.panoInfo.who + '／Panoramax，CC\u00a0BY\u2011SA\u00a04.0') : '')
         + row('空拍影像', '內政部國土測繪中心（NLSC）') + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
