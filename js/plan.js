@@ -6,7 +6,7 @@
 //     _DzZoneCol[4]＝(光的顏色（線性）, 窗／招牌的上限)、_DzZoneLamp＝四區街燈的上限（已經換算成「現在的亮度滑桿」要乘多少）
 import { fetchBytes } from './net.js';
 
-const N = 4, NX = 600, NY = 500;
+const N = 4;
 const sstep = x => { x = Math.min(Math.max(x, 0), 1); return x * x * (3 - 2 * x); };
 const moveTo = (c, t, d) => Math.abs(t - c) <= d ? t : c + Math.sign(t - c) * d;
 
@@ -26,28 +26,31 @@ export const Plan = {
     CAP_LAMP: [0.10, 0.70, 1.00, 1.00],
     TYP: 0.77,
     Grid: null, GW: 0, GH: 0, GC: 4, Fine: null, anc: null,
+    // 模型的範圍（公尺；原點＝原本大直街那塊的西南角）、檔名開頭、規劃圖鋪多遠、模型中央到角落、標籤釘在哪（E1、緩衝帶）
+    A: { x0: 0, z0: 0, w: 600, h: 500, name: 'T21', far: 520, r: 0, e1: [110, 470], buf: [330, 440] },
+    AREA50: { x0: 0, z0: -375, w: 1250, h: 1250, name: 'M50', far: 1180, r: 884, e1: [380, 700], buf: [790, 432] },
     get Ready() { return this.Grid !== null; },
 
     async load(base) {
-        const [b, f] = await Promise.all([fetchBytes(base + 'T21_zone.bytes'), fetchBytes(base + 'T21_zone_fine.bytes')]);
+        const [b, f] = await Promise.all([fetchBytes(base + this.A.name + '_zone.bytes'), fetchBytes(base + this.A.name + '_zone_fine.bytes')]);
         const u = new Uint8Array(b), dv = new DataView(b);
         if (u.length < 16 || u[0] !== 68 || u[1] !== 90 || u[2] !== 90 || u[3] !== 78) throw new Error('分區資料格式不對');
         this.GW = dv.getInt32(4, true); this.GH = dv.getInt32(8, true); this.GC = dv.getFloat32(12, true);
         this.Grid = u.slice(16, 16 + this.GW * this.GH);
         const fu = new Uint8Array(f), fd = new DataView(f);
-        if (fu.length >= 16 && fu[3] === 70) { const w = fd.getInt32(4, true), h = fd.getInt32(8, true); this.Fine = { w, h, b: fu.slice(16, 16 + w * h) }; }
+        if (fu.length >= 16 && fu[3] === 70) { const w = fd.getInt32(4, true), h = fd.getInt32(8, true); this.Fine = { w, h, b: fu.slice(16, 16 + w * h), x0: this.A.x0, z0: this.A.z0 }; }
         this.anchors();
     },
     // 規劃圖的標籤釘在哪：E1 釘在雞南山西段、緩衝帶釘在中段（兩個標籤才不會疊在一起；都在那一條的正中間），其他兩區用重心；
     //   找離目標點最近、周圍 3×3 都是這一區的格子
     anchors() {
-        const { GW, GH, GC, Grid } = this; this.anc = [];
+        const { GW, GH, GC, Grid, A } = this; this.anc = [];
         for (let z = 0; z < N; z++) {
             let sx = 0, sy = 0, n = 0;
             for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) if (Grid[j * GW + i] === z) { sx += i; sy += j; n++; }
-            if (!n) { this.anc.push([300, 250]); continue; }
+            if (!n) { this.anc.push([A.x0 + A.w / 2, A.z0 + A.h / 2]); continue; }
             let cx = sx / n, cy = sy / n, best = 1e9, bi = cx | 0, bj = cy | 0;
-            if (z === 0) { cx = 110 / GC; cy = 470 / GC; } else if (z === 1) { cx = 330 / GC; cy = 440 / GC; }
+            if (z < 2) { const t = z ? A.buf : A.e1; cx = (t[0] - A.x0) / GC; cy = (t[1] - A.z0) / GC; }
             for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) {
                 let all = true;
                 for (let dj = -1; dj <= 1 && all; dj++) for (let di = -1; di <= 1; di++) if (Grid[(j + dj) * GW + i + di] !== z) { all = false; break; }
@@ -55,10 +58,10 @@ export const Plan = {
                 const d = (i - cx) * (i - cx) + (j - cy) * (j - cy);
                 if (d < best) { best = d; bi = i; bj = j; }
             }
-            this.anc.push([(bi + 0.5) * GC, (bj + 0.5) * GC]);
+            this.anc.push([A.x0 + (bi + 0.5) * GC, A.z0 + (bj + 0.5) * GC]);
         }
     },
-    ZoneAt(x, z) {
+    ZoneAt(x, z) {                                   // x、z 從模型的西南角算起
         if (!this.Grid) return 2;
         const i = Math.min(Math.max(Math.floor(x / this.GC), 0), this.GW - 1), j = Math.min(Math.max(Math.floor(z / this.GC), 0), this.GH - 1);
         return this.Grid[j * this.GW + i];
@@ -111,7 +114,8 @@ export const Plan = {
         U._DzPlan = this.Ready ? sstep(this.Mix) : 0;
         this.DMix = moveTo(this.DMix, this.Diagram && this.Ready ? 1 : 0, dt / 0.7);
         U._DzDiagram = this.Ready ? this.DFade : 0;
-        U._DzZoneSize = [NX, NY, 1 / NX, 1 / NY];
+        const A = this.A; U._DzZoneSize = [A.w, A.h, 1 / A.w, 1 / A.h];
+        U._DzZoneOrg = [A.x0, A.z0, A.far, 0];
         U._DzPlanTyp = this.TYP;
         const zc = new Float32Array(16);
         for (let k = 0; k < N; k++) { zc[k * 4] = this.COL[k][0]; zc[k * 4 + 1] = this.COL[k][1]; zc[k * 4 + 2] = this.COL[k][2]; zc[k * 4 + 3] = this.CAP_WIN[k]; }
@@ -145,8 +149,8 @@ export function planVertexZones(pos, idx, fine) {
         const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, area = Math.hypot(nx, ny, nz);
         if (area <= 0 || Math.abs(ny) / area < 0.9) continue;
-        const ci = Math.min(Math.max(Math.floor((pos[a] + pos[b] + pos[c]) / 3 * K), 0), FW - 1);
-        const cj = Math.min(Math.max(Math.floor((pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3 * K), 0), FH - 1);
+        const ci = Math.min(Math.max(Math.floor((pos[a] + pos[b] + pos[c]) / 3 * K - (fine.x0 || 0)), 0), FW - 1);
+        const cj = Math.min(Math.max(Math.floor((pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3 * K - (fine.z0 || 0)), 0), FH - 1);
         let v = votes.get(r); if (!v) votes.set(r, v = new Float64Array(4));
         v[fine.b[cj * FW + ci] & 3] += area;
     }

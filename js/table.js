@@ -581,9 +581,9 @@ export class Table {
         };
         this.zoneAnchors = Plan.anc.map(p => [p[0] * m, top(p[0] * m, p[1] * m) + 0.0015, p[1] * m]);
         // 模型外形的端點：每 8 m 一格留最高和最低的頂點，再挑出 160 個方向上最外面的（說明框離看得到的邊剛好 42，不是離一個方盒子）
-        const C = 8, W = 76, H = 64, hi = new Int32Array(W * H).fill(-1), lo = new Int32Array(W * H).fill(-1);
+        const C = 8, A = Plan.A, W = Math.ceil(A.w / 8) + 1, H = Math.ceil(A.h / 8) + 1, hi = new Int32Array(W * H).fill(-1), lo = new Int32Array(W * H).fill(-1);
         for (let v = 0; v < P.length; v += 3) {
-            const c = Math.min(Math.max(Math.floor(P[v + 2] / m / C), 0), H - 1) * W + Math.min(Math.max(Math.floor(P[v] / m / C), 0), W - 1);
+            const c = Math.min(Math.max(Math.floor((P[v + 2] / m - A.z0) / C), 0), H - 1) * W + Math.min(Math.max(Math.floor((P[v] / m - A.x0) / C), 0), W - 1);
             if (hi[c] < 0 || P[v + 1] > P[hi[c] + 1]) hi[c] = v; if (lo[c] < 0 || P[v + 1] < P[lo[c] + 1]) lo[c] = v;
         }
         const cand = [...hi, ...lo].filter(v => v >= 0), hull = new Set();

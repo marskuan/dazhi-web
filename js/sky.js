@@ -416,7 +416,7 @@ export const ColorWave = (() => {
         while (hist.length > 2 && hist[1].t < now - span) hist.shift();
         if (changed && now - t0 > 1) activeUntil = now + (N + TAIL) / RATE + 0.2;
         const on = now < activeUntil;
-        U._DzCwK = [on ? 1 : 0, RATE, T_MODEL / MODEL_R, T_STREET];
+        U._DzCwK = [on ? 1 : 0, RATE, T_MODEL / (Plan.A.r || MODEL_R), T_STREET];
         if (!on) return;
         let a = At(now);
         for (let k = 0; k <= N + TAIL; k++) {
@@ -438,7 +438,7 @@ export const ColorWave = (() => {
         }
         U._DzCw = arr; U._DzCw2 = arr2;
     }
-    U._DzCwK = [0, RATE, T_MODEL / MODEL_R, T_STREET]; U._DzCw = arr; U._DzCw2 = arr2;
+    U._DzCwK = [0, RATE, T_MODEL / (Plan.A.r || MODEL_R), T_STREET]; U._DzCw = arr; U._DzCw2 = arr2;
     return { Push, N };
 })();
 

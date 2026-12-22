@@ -23,10 +23,10 @@ uniform float _DzDensity, _DzSize, _DzSizeVar, _DzBright, _DzWaveStr, _DzWavePer
 uniform float _DzCityLight, _DzTimeOverride, _DzPxK, _DzBR, _DzWL, _DzMeter;
 uniform vec4 _DzColHome, _DzColShop, _DzColTower;
 // 0.54「我的設計」（DzPlan）：照分區換成規劃的光色、每盞光設上限；_DzPlan＝0 現在、1 我的設計
-uniform float _DzPlan, _DzPlanTyp; uniform sampler2D _DzZoneTex; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneCol[4];
+uniform float _DzPlan, _DzPlanTyp; uniform sampler2D _DzZoneTex; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneOrg; uniform vec4 _DzZoneCol[4];   // Org＝模型西南角（公尺）、規劃圖鋪多遠
 vec4 PlanZone(vec2 real)
 {
-    vec4 z = textureLod(_DzZoneTex, real * _DzZoneSize.zw, 0.0);
+    vec4 z = textureLod(_DzZoneTex, (real - _DzZoneOrg.xy) * _DzZoneSize.zw, 0.0);
     return z / max(dot(z, vec4(1.0)), 1e-4);
 }
 // 色彩（調光面板）：色相（度）、彩度（倍）、白平衡（−1 冷～＋1 暖）
@@ -128,7 +128,7 @@ void main()
     // 六種動態只算有在用的（權重 0 的那幾種算了也是乘 0）
     float br = 0.0, rip = 0.0, tw = 0.0, u = 0.0, riseB = 0.0;
     vec3 sw = vec3(0.0), orb = vec3(0.0), vort = vec3(0.0), rise = vec3(0.0);
-    if (wa.x > 0.0005) br = 0.5 + 0.5 * sin(6.28318 * (ts / max(_DzBreathPeriod, 0.5) - length(pr.xz - vec2(300.0, 250.0)) / 1200.0) + ph * 0.6);
+    if (wa.x > 0.0005) br = 0.5 + 0.5 * sin(6.28318 * (ts / max(_DzBreathPeriod, 0.5) - length(pr.xz - (_DzZoneOrg.xy + _DzZoneSize.xy * 0.5)) / 1200.0) + ph * 0.6);
     if (wa.x + wa.y > 0.0005) sw = SwimField(pr / sc, ts * 0.18);
     if (wa.y + wb.y > 0.0005)
     {
@@ -229,7 +229,7 @@ void main()
     vec3 gp = vec3(_DzTemp, _DzHue, _DzSat);
     if (_DzCwK.x > 0.5)
     {
-        vec2 cq = pr.xz - vec2(300.0, 250.0);
+        vec2 cq = pr.xz - (_DzZoneOrg.xy + _DzZoneSize.xy * 0.5);
         float cd = length(cq);
         float cf = clamp(cd * _DzCwK.z * _DzCwK.y, 0.0, 22.99), ci = floor(cf);
         vec4 ch = mix(_DzCw[int(ci)], _DzCw[int(ci) + 1], cf - ci);
@@ -448,7 +448,7 @@ void main()
     if (_DzDiagram <= 0.001) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
 export const ZONE_FS = HEAD + `
-uniform float _DzDiagram; uniform sampler2D _DzZoneFine; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneCol[4]; uniform vec4 _DzZoneBW, _DzZoneBL;
+uniform float _DzDiagram; uniform sampler2D _DzZoneFine; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneOrg; uniform vec4 _DzZoneCol[4]; uniform vec4 _DzZoneBW, _DzZoneBL;
 in vec2 vR; in vec3 vOp; in vec3 vVd; in float vZb;
 out vec4 o;
 void main()
@@ -459,7 +459,7 @@ void main()
     float ndl = clamp(dot(n, normalize(vec3(-0.35, 1.0, 0.45))), 0.0, 1.0);
     float lit = 0.66 + 0.34 * ndl;
     bool bldg = vZb < 3.5;
-    float v = bldg ? floor(vZb + 0.5) : floor(texture(_DzZoneFine, vR * _DzZoneSize.zw).r * 255.0 / 30.0 + 0.5);
+    float v = bldg ? floor(vZb + 0.5) : floor(texture(_DzZoneFine, (vR - _DzZoneOrg.xy) * _DzZoneSize.zw).r * 255.0 / 30.0 + 0.5);
     bool hill = !bldg && v > 3.5;
     float zf = hill ? v - 4.0 : v;
     vec4 w = vec4(zf < 0.5 ? 1.0 : 0.0, abs(zf - 1.0) < 0.5 ? 1.0 : 0.0, abs(zf - 2.0) < 0.5 ? 1.0 : 0.0, zf > 2.5 ? 1.0 : 0.0);
@@ -471,7 +471,7 @@ void main()
     vec3 tint = pow(mix(vec3(1.0), pow(col, vec3(1.0 / 2.2)), sat), vec3(2.2));   // 在螢幕色彩上混白：2200K 保持琥珀、不偏粉紅
     vec3 c = tint * val * lit;
     // 打開時從模型中央往外鋪開：硬邊
-    float d = length(vR - _DzZoneSize.xy * 0.5);
-    float a = d < _DzDiagram * 520.0 ? 0.97 : 0.0;
+    float d = length(vR - _DzZoneOrg.xy - _DzZoneSize.xy * 0.5);
+    float a = d < _DzDiagram * _DzZoneOrg.z ? 0.97 : 0.0;
     o = vec4(c, a);
 }`;

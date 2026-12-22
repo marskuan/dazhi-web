@@ -37,6 +37,16 @@ st.mode = 'start'; st.streetReady = false; st.tcam = null;
 const orb = { az: 0, el: 45, zoom: 1 };                      // 沒開相機時的觀看角度（跟 Unity 出圖用的一樣：從南邊斜 45° 看；距離看 seatNow）
 // 桌上是哪個模型（網址加 ?m=50＝新的四塊 50×50 公分；沒加＝原本的 T21）。座標同一套：原點在 T21 的西南角，所以新的往南多 15 公分
 const MODEL = Q.get('m') === '50' ? 'M50' : 'T21', BOX = MODEL === 'M50' ? { x0: 0, x1: 0.5, z0: -0.15, z1: 0.35 } : { x0: 0, x1: 0.24, z0: 0, z1: 0.2 };
+if (MODEL === 'M50') Plan.A = Plan.AREA50;
+// 新四塊的街景：1250×1250 公尺切成 9 個 600×500 公尺、互相重疊的視窗，站到哪裡才載哪一個。中間左邊那個就是原本大直街那一塊（有真的空拍圖和實景照片），資料不變
+const WIN = [];
+if (MODEL === 'M50') [-375, 0, 375].forEach((oz, j) => [0, 325, 650].forEach((ox, i) => WIN.push({ ox, oz, name: ox || oz ? 'W' + j + i : '', sky: [ox - Plan.A.x0, oz - Plan.A.z0] })));
+let win = MODEL === 'M50' ? WIN.find(w => !w.name) : { ox: 0, oz: 0, name: '' };
+// 站在 (x, z) 時離視窗邊緣多遠（視窗邊就是模型邊的不算）→ 挑最遠的那個；原本那一塊資料最好，多給 40 公尺
+const winEdge = (w, x, z) => { const A = Plan.A, e = (v, lo, hi, a, b) => Math.min(lo <= a ? (v < lo ? v - lo : 1e3) : v - lo, hi >= b ? (v > hi ? hi - v : 1e3) : hi - v); return Math.min(e(x, w.ox, w.ox + 600, A.x0, A.x0 + A.w), e(z, w.oz, w.oz + 500, A.z0, A.z0 + A.h)) + (w.name ? 0 : 40); };
+const winAt = (x, z) => WIN.length ? WIN.reduce((a, b) => winEdge(b, x, z) > winEdge(a, x, z) ? b : a) : win;
+const winFile = (w, n) => 'data/' + (w.name ? 'w/' + w.name : 'tex/T21') + '_' + n;
+const gpos = (pl, p) => [p[0] + pl.org[0], p[1], p[2] + pl.org[1]];              // 視窗裡的座標 → 整區的座標
 const BOARD = [(BOX.x0 + BOX.x1) / 2, 0.008, (BOX.z0 + BOX.z1) / 2], I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 if (Q.has('utc')) test.utcMs = Date.parse(Q.get('utc'));
 if (Q.has('snap') || Q.has('t')) test.snap = true;
@@ -163,14 +173,14 @@ let skyP = null, planP = null, streetP = null;
 function loadPlan() { return planP ??= Plan.load('data/').catch(e => { planP = null; throw e; }); }      // 0.54 我的設計（19 KB＋300 KB）
 const gen = { n: 0, ok: true };                                    // 顯示卡資源的第幾份（被收回一次就換一份）
 async function loadSkyTex() {
-    const [mw, lm0, lm1] = await Promise.all([G.loadImage('data/tex/mw_4k.jpg'), G.loadImage('data/tex/T21_lm0.webp'), G.loadImage('data/tex/T21_lm1.webp')]);      // 無損 WebP，像素跟 png 一樣
+    const [mw, lm0, lm1] = await Promise.all([G.loadImage('data/tex/mw_4k.jpg'), G.loadImage(winFile(win, 'lm0.webp')), G.loadImage(winFile(win, 'lm1.webp'))]);      // 無損 WebP，像素跟 png 一樣
     T._DzSkyMW = G.texFromImage(gl, mw, { srgb: true, repeatU: true });
     T._DzLm0 = G.texFromImage(gl, lm0); T._DzLm1 = G.texFromImage(gl, lm1);
 }
 function loadSky(lk) {
     return skyP ??= Promise.all([
         loadSkyTex(),
-        fetchBytes('data/T21_up.bytes').catch(() => null),
+        fetchBytes('data/' + Plan.A.name + '_up.bytes').catch(() => null),
         fetchBytes('data/DzStars.bytes').catch(() => null),
         loadPlan().catch(e => console.warn('分區資料載入失敗（按「我的設計」時會再試一次）', e)),      // 天空要先知道每格是哪一區（我的設計）
     ]).then(async ([, up, stars]) => {
@@ -190,12 +200,27 @@ function loadStreet() { return streetP ??= loadStreetOnce().catch(e => { streetP
 async function loadStreetOnce() {
     link = new StreetLink();
     const sky = loadSky(link); sky.catch(() => { });
-    const info = await link.load(st.mode === 'street' ? status : () => { });
+    const info = await link.load(st.mode === 'street' ? status : () => { }, WIN.length ? win : undefined);
     await sky;
     Object.assign(St, info.st);
     st.world = makeWorld(await link.world());
     st.streetReady = true;
     TM.mark('街景資料好了', info.dl);
+}
+// 換到別的視窗：另開一條背景執行緒載資料，全部準備好才換過去（中間畫面不變）；換好之後舊的整條收掉，記憶體跟以前一樣只佔一份
+async function openWin(w) {
+    const lk = new StreetLink();
+    try {
+        const load = Promise.all([lk.load(null, w), SkyGlow.Ready ? lk.skySrc(SkyGlow.Source()) : null]);
+        const [[info], lm0, lm1] = await Promise.all([load, G.loadImage(winFile(w, 'lm0.webp')), G.loadImage(winFile(w, 'lm1.webp'))]);
+        return { w, link: lk, info, lm0, lm1, world: await lk.world() };
+    } catch (e) { lk.stop(); throw e; }
+}
+function commitWin(n) {
+    for (const k of ['_DzLm0', '_DzLm1']) if (T[k]) gl.deleteTexture(T[k]);
+    T._DzLm0 = G.texFromImage(gl, n.lm0); T._DzLm1 = G.texFromImage(gl, n.lm1);
+    const o = st.world; st.world = makeWorld(n.world); if (o) { o.bufs.forEach(b => gl.deleteBuffer(b)); gl.deleteVertexArray(o.vao); }
+    Object.assign(St, n.info.st); link.stop(); link = n.link; win = n.w;
 }
 // ---- 顯示卡資源被收回（手機切到別的 App 再回來時可能發生）：瀏覽器通知可以重建時，把畫面上用到的東西全部重建，停在原本的地方
 let lostTick = 0;
@@ -235,6 +260,8 @@ async function restoreGPU() {
         console.error(e); clearInterval(lostTick); status('畫面沒有恢復，點這裡重新整理'); $('load').onclick = () => location.reload();
     }
 }
+// 測試用：直接站到整區座標 (x, z)，需要的話先換視窗
+async function goTo(x, z) { const w = winAt(x, z); if (w !== win) commitWin(await openWin(w)); return link.go(x - win.ox, z - win.oz); }
 async function startStreetOnly() {
     $('start').classList.remove('on'); $('load').classList.remove('off');
     try {
@@ -243,7 +270,7 @@ async function startStreetOnly() {
         await loadStreet();
         status('生成粒子…');
         const x = Q.has('x') ? +Q.get('x') : null, z = Q.has('z') ? +Q.get('z') : null;
-        const pl = x !== null && z !== null ? await link.go(x, z) : await link.defaultPlace();
+        const pl = x !== null && z !== null ? await goTo(x, z) : await link.defaultPlace();
         st.place = await makePlace(await link.build(pl));
         st.fxIn = Q.has('nofx') ? 99 : 0;
         st.ready = true; setMode('street'); $('load').classList.add('off');
@@ -251,17 +278,21 @@ async function startStreetOnly() {
     } catch (e) { console.error(e); status('街景載入失敗，檢查網路後重新整理'); }
 }
 // 進街景／在街景裡走路共用。find()＝問背景執行緒要站在哪裡（沒有就回傳 null）；在模型畫面＝走進街景、已經在街景＝走過去
-async function travel(find, { miss, say = () => '走過去…', fail = '進不去' }) {
+//   to＝目的地在哪個視窗（跟現在的不一樣就先載那一個）；find 收到的 lk、w＝目的地的背景執行緒和視窗
+async function travel(find, { miss, say = () => '走過去…', fail = '進不去', to = win }) {
     if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
-    st.busy = true;
+    st.busy = true; let nw = null;
     try {
         if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或上次沒載成功）就現在載
-        const pl = await find();
+        const inS = st.mode === 'street' && !!st.place;
+        if (to !== win) { toast(inS ? '走到下一區，載入街景…' : '載入這一區的街景…', 20000); nw = await openWin(to); }
+        const lk = nw ? nw.link : link, pl = await find(lk, to);
         if (!pl) { toast(miss); return; }
-        const walk = st.mode === 'street' && !!st.place;
-        toast(walk ? say(pl) : '走進街景…', 6000);
-        const tb = TM.now(), bd = await link.build(pl), tm = bd.tm, tc = TM.now(), np = await makePlace(bd);
+        const walk = inS && !nw;
+        toast(walk ? say(pl) : inS ? '走到下一區…' : '走進街景…', 6000);
+        const tb = TM.now(), bd = await lk.build(pl), tm = bd.tm, tc = TM.now(), np = await makePlace(bd, to);
         freePlace(st.old); st.old = null;
+        if (nw) { commitWin(nw); nw = null; }
         if (walk) {
             st.old = st.place; st.place = np;
             st.walkT = 0; st.walkDur = WalkDur(Math.hypot(...sub(np.eye, st.old.eye)));
@@ -269,24 +300,27 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         }
         TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
         freePlace(st.place); st.place = np; st.walkT = 1;
-        ui.toastOff(); st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(300 - np.stand[0], 250 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
+        ui.toastOff(); st.fxIn = 0; st.ready = true;
+        if (inS) return;                                                         // 走到下一區：方向不變
+        const g = gpos(np, np.stand); cam.az = (Math.atan2(Plan.A.x0 + Plan.A.w / 2 - g[0], Plan.A.z0 + Plan.A.h / 2 - g[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         setMode('street');
     } catch (e) { console.error(e); toast(fail + '，檢查網路後再試一次', 4000); }
-    finally { st.busy = false; }
+    finally { nw?.link.stop(); st.busy = false; }
 }
 // 在桌上模型點兩下（DzSkyMode.RequestStreet）：o、d＝光點座標（實體公尺）裡的視線
-//   街景目前只有 T21 那一塊（600×500 公尺）有資料：點到新四塊的其他地方就說明，不硬進
+//   新四塊：先看打到模型的哪裡，再決定進哪個視窗
 function requestStreet(o, d) {
-    if (MODEL !== 'T21') { const t = (0.008 - o[1]) / d[1], x = (o[0] + d[0] * t) * 2500, z = (o[2] + d[2] * t) * 2500; if (!(t > 0 && x > 0 && x < 600 && z > 0 && z < 500)) { toast('這一區的街景還沒做，點大直街那一塊試試', 3500); return; } }
-    return travel(() => link.enter(o, d), { miss: '點在模型上再試一次' });
+    const miss = '點在模型上再試一次'; if (!WIN.length) return travel(lk => lk.enter(o, d), { miss });
+    const h = modelHit(o, d); if (!h) { toast(miss); return; }
+    return travel((lk, w) => lk.enterHit([h[0] - w.ox, h[1], h[2] - w.oz]), { to: winAt(h[0], h[2]), miss });
 }
 // 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z)
-const requestStreetAt = (x, z) => travel(() => link.enterAt(x, z), { miss: '放在模型範圍裡再試一次' });
+const requestStreetAt = (x, z) => travel((lk, w) => lk.enterAt(x - w.ox, z - w.oz), { to: winAt(x, z), miss: '放在模型範圍裡再試一次' });
 // 小地圖上「你在這裡」（DzControlUI.ArPose／DzSkyMode.MapPose）：真實公尺＋朝向（北＝0°、順時針）
 function mapPose() {
     if (st.mode === 'street' && st.place) {
         const e = st.walkT < 1 && st.old ? lerp3(st.old.eye, st.place.eye, s01(s01(st.walkT))) : st.place.eye;
-        return { x: e[0], z: e[2], head: Math.atan2(cam.F[0], cam.F[2]) / D2R };
+        const o = st.place.org; return { x: e[0] + o[0], z: e[2] + o[1], head: Math.atan2(cam.F[0], cam.F[2]) / D2R };
     }
     const c = st.tcam; if (st.mode !== 'table' || !c) return null;
     const d = add(c.uCamF, c.uCamU);                                         // 跟 App 一樣：前方＋上方（往下看的時候也有方向）
@@ -352,9 +386,9 @@ function instVAO(buf, firstByte) {
     gl.bindVertexArray(null);
     return vao;
 }
-async function makePlace(b) {
+async function makePlace(b, w = win) {                                // w＝這個位置在哪個街景視窗
     const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, b.inst, gl.STATIC_DRAW);
-    const pl = { ...b, buf, vao: instVAO(buf, 0), vaoLamp: b.nLamp > 0 ? instVAO(buf, (b.lampAt ?? b.n - b.nLamp) * INST) : null, pano: null, panoM: null };       // skyT＝站在這裡時模型裡的光照亮天空多少（背景執行緒算好附上來）
+    const pl = { ...b, org: [w.ox, w.oz], buf, vao: instVAO(buf, 0), vaoLamp: b.nLamp > 0 ? instVAO(buf, (b.lampAt ?? b.n - b.nLamp) * INST) : null, pano: null, panoM: null };       // skyT＝站在這裡時模型裡的光照亮天空多少（背景執行緒算好附上來）
     delete pl.inst;
     if (b.pano) {
         try {
@@ -367,13 +401,13 @@ async function makePlace(b) {
 function freePlace(pl) { if (!pl) return; gl.deleteBuffer(pl.buf); gl.deleteVertexArray(pl.vao); if (pl.vaoLamp) gl.deleteVertexArray(pl.vaoLamp); if (pl.pano) gl.deleteTexture(pl.pano); if (pl.panoM) gl.deleteTexture(pl.panoM); }
 function makeWorld(w) {
     const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-    const vb = (data, loc, n, type, nrm) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, nrm, 0, 0); };
+    const bufs = [], vb = (data, loc, n, type, nrm) => { const b = gl.createBuffer(); bufs.push(b); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, nrm, 0, 0); };
     vb(w.pos, 0, 3, gl.FLOAT, false);
     if (w.col instanceof Uint8Array) vb(w.col, 1, 4, gl.UNSIGNED_BYTE, true); else vb(w.col, 1, 4, gl.FLOAT, false);
     vb(w.uv, 2, 2, gl.FLOAT, false);
-    const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, w.index, gl.STATIC_DRAW);
+    const ib = gl.createBuffer(); bufs.push(ib); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, w.index, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    return { vao, n: w.index.length };
+    return { vao, n: w.index.length, bufs };
 }
 
 // ---------------------------------------------------------------- 每幀
@@ -427,7 +461,7 @@ function drawCloud(pl, obj, lamps) {
 // DzSkyMode.AppendStreet／AppendSplats。相機在原點：實心網格（真實座標）平移 −eye−walk；粒子（相對眼睛）平移 −walk
 function appendStreet(pl, walk, splat, mix, fxT, fxv, lamps, withWorld) {
     U._DzFx = [mix, fxT, K.REST, K.PT_SIZE]; U._DzFxV = fxv;
-    U._DzPlanOrg = [-pl.eye[0] - walk[0], -pl.eye[1] - walk[1], -pl.eye[2] - walk[2], 0];   // 0.54 我的設計：世界座標 − 真實座標
+    U._DzPlanOrg = [-pl.eye[0] - walk[0] - pl.org[0] + Plan.A.x0, -pl.eye[1] - walk[1], -pl.eye[2] - walk[2] - pl.org[1] + Plan.A.z0, 0];   // 0.54 我的設計：世界座標 − 真實座標（從模型西南角算起）
     U._DzPt = [1, K.DENS, K.PT_PX, K.DENS_DARK]; U._DzBody = [K.VEIL_C, K.VEIL_A, K.PT_GAIN, K.HARD];
     if (withWorld) {
         gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -540,6 +574,19 @@ function tableHit(px, py) {
     const t = (0.008 - ry.o[1]) / ry.d[1]; if (t <= 0) return null;
     return [(ry.o[0] + ry.d[0] * t) * 2500, (ry.o[2] + ry.d[2] * t) * 2500];
 }
+// 視線打到新四塊的哪裡（真實公尺）：山有 6 公分高，不能只當成一片平板
+function modelHit(o, d) {
+    const m = table && table.occData; if (!m) return null;
+    const P = m.pos, I = m.idx; let best = 1e9;
+    for (let t = 0; t < I.length; t += 3) {
+        const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+        const px = d[1] * vz - d[2] * vy, py = d[2] * vx - d[0] * vz, pz = d[0] * vy - d[1] * vx, det = ux * px + uy * py + uz * pz; if (Math.abs(det) < 1e-16) continue;
+        const sx = o[0] - P[a], sy = o[1] - P[a + 1], sz = o[2] - P[a + 2], u = (sx * px + sy * py + sz * pz) / det; if (u < 0 || u > 1) continue;
+        const qx = sy * uz - sz * uy, qy = sz * ux - sx * uz, qz = sx * uy - sy * ux, v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) continue;
+        const k = (vx * qx + vy * qy + vz * qz) / det; if (k > 1e-6 && k < best) best = k;
+    }
+    return best < 1e9 ? [(o[0] + d[0] * best) * 2500, (o[1] + d[1] * best - 0.008) * 2500, (o[2] + d[2] * best) * 2500] : null;   // y＝比平地（8 mm）高多少
+}
 function frameTable(tNow, dt) {
     applyParams(); applyTableParams(); Modes.update(dt); TouchPlay.update(dt, tNow);
     U._DzBright = prm.bright * (1 - Plan.DFade);                // 0.55 規劃圖：光點淡掉，只看分區
@@ -565,7 +612,12 @@ async function walkTo(px, py) {
     if (dh[0] * dh[0] + dh[2] * dh[2] < 0.01) dh = [cam.F[0], 0, cam.F[2]];
     if (dh[0] * dh[0] + dh[2] * dh[2] < 0.01) dh = [cam.Up[0], 0, cam.Up[2]];
     const from = st.place;
-    await travel(async () => { const w = await link.walk(from.eye, d, from.stand, dh); return w.ok ? w : null; }, {
+    // 往前 60 公尺快到視窗邊、隔壁那個視窗明顯比較裡面 → 換到隔壁
+    const gs = gpos(from, from.stand), dl = Math.hypot(dh[0], dh[2]), ax = gs[0] + dh[0] / dl * 60, az = gs[2] + dh[2] / dl * 60; let to = win;
+    if (WIN.length) { const b = winAt(ax, az); if (winEdge(b, ax, az) > winEdge(win, ax, az) + 30 && winEdge(b, gs[0], gs[2]) > 20) to = b; }
+    await travel(async (lk, v) => {
+        const loc = p => { const g = gpos(from, p); return [g[0] - v.ox, g[1], g[2] - v.oz]; }, w = await lk.walk(loc(from.eye), d, loc(from.stand), dh, v !== win); return w.ok ? w : null;
+    }, { to,
         miss: '這個方向到模型邊緣了，換個方向點', fail: '走不過去',
         say: w => '往這個方向走（' + Math.round(Math.hypot(w.stand[0] - from.stand[0], w.stand[2] - from.stand[2])) + ' 公尺）…',
     });
@@ -604,7 +656,7 @@ function refreshUI() {
         + '<div class="n">' + num(frame.sqm.toFixed(1), '', '天空暗度') + num(Nelm(frame.eyeSqm).toFixed(1), '等', '最暗看得到的星') + (st.stars ? num(st.visible, '顆', '看得到的星') : '') + '</div><dl>'
         + (Plan.On ? row('我的設計', '照明分區＋全臺北夜空額度，往上的光約四成') : '')
         + (pl && pl.panoInfo ? row('實景照片', pl.panoInfo.who + '／Panoramax，CC\u00a0BY\u2011SA\u00a04.0') : '')
-        + row('空拍影像', '內政部國土測繪中心（NLSC）') + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
+        + (win.name ? row('地面顏色', 'Copernicus Sentinel\u20112 衛星影像（10 公尺一格）') + row('樹高', 'Meta／World Resources Institute，CC\u00a0BY\u00a04.0') + row('地形、房子', '內政部') : row('空拍影像', '內政部國土測繪中心（NLSC）')) + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
 }
 function bindUI() {
     // App 的調光介面（下方七顆鈕＋上方滑桿卡）：亮度、大小（光點大小／密度／線條）、特效、白平衡、彩度、色相、動態
@@ -615,7 +667,7 @@ function bindUI() {
         onExit: () => { if (sensorOn) toggleSensor(); setMode('table'); },
         onGyro: () => toggleSensor(),
         mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
-        mapLines: () => st.streetReady ? link.mapLines() : Promise.resolve(null),
+        mapLines: () => WIN.length ? fetchBytes('data/M50_maplines.bytes').then(b => { const [a, c, d, e] = new Uint32Array(b, 0, 4), f = 16 + a * 4, g = f + c * 4, h = g + d * 4; return { bp: new Float32Array(b, 16, a), bs: new Uint32Array(b, f, c), ep: new Float32Array(b, g, d), es: new Uint32Array(b, h, e) }; }) : st.streetReady ? link.mapLines() : Promise.resolve(null),   // 新四塊的線先算好（tools/m50_maplines.mjs）
     });
     const over = {}; for (const k of ['bright', 'density', 'temp', 'sat', 'hue']) if (Q.has(k)) over[k] = +Q.get(k);
     ui.load(over);
@@ -629,7 +681,7 @@ function bindUI() {
     const dpr = () => canvas.width / Math.max(canvas.clientWidth, 1);
     let drag = null, lastTap = 0, lastTapXY = [0, 0], pinch = null; const pts = new Map(); let orbDrag = null, z0 = 1;
     const tp = (fn, e) => { const h = tableHit(e.clientX, e.clientY); TouchPlay[fn](e.pointerId, h ? h[0] : null, h ? h[1] : null, e.clientX * dpr(), e.clientY * dpr()); };
-    const onBoard = h => h && h[0] > -40 && h[0] < 640 && h[1] > -40 && h[1] < 540;
+    const onBoard = h => h && h[0] > BOX.x0 * 2500 - 40 && h[0] < BOX.x1 * 2500 + 40 && h[1] > BOX.z0 * 2500 - 40 && h[1] < BOX.z1 * 2500 + 40;
     TouchPlay.hitTest = (sx, sy) => tableHit(sx / dpr(), sy / dpr());
     TouchPlay.onToast = m => toast(m, 900);
     TouchPlay.onHaptic = k => H[k]();
@@ -715,7 +767,7 @@ async function toggleSensor() {
 
 window.__save = name => new Promise(r => canvas.toBlob(async b => { await fetch('/__save?name=' + name, { method: 'POST', body: b }); r(name); }, 'image/png'));
 window.__go = async (x, z, az, alt) => {   // 測試用：直接站到模型座標 (x, z)
-    const np = await makePlace(await link.build(await link.go(x, z)));
+    const np = await makePlace(await link.build(await goTo(x, z)));
     freePlace(st.place); st.place = np; st.walkT = 1; if (az !== undefined) cam.az = az; if (alt !== undefined) cam.alt = alt; return np.info;
 };
 window.__st = st; window.__cam = cam; window.__prm = prm;

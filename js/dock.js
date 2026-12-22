@@ -816,21 +816,21 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     //   參考 Google 地圖：北朝上；只用點和線 —— 房子外框、雞南山邊界、模型邊界是線；你＝一個點＋兩條線夾出看的方向；框也只是一圈線
     //   點兩下：放大成大地圖（兩指縮放、單指拖移；網頁多一個：滑鼠滾輪縮放），再點兩下縮回小地圖
     //   小人（打開地圖時出現在螢幕上方正中間）：拖出來放到地圖上或模型上 → 跟在模型上點兩下一樣（進街景；已經在街景就走過去）
-    const NX = 600, NY = 500, SPAN_STREET = 180, SPAN_MIN = 40, SPAN_MAX = 900, PEG_LIFT = 110;
+    const { x0: X0, z0: Z0, w: NX, h: NY } = Plan.A, SPAN_STREET = 180, SPAN_MIN = 40, SPAN_MAX = NX * 1.5, PEG_LIFT = 110;   // 地圖範圍＝模型範圍
     const mapEl = el('div', 'dz'); mapEl.id = 'dz-map';
     el('div', 'fr', mapEl); const mapVw = el('div', 'vw', mapEl), mapCv = el('canvas', '', mapVw), mctx = mapCv.getContext('2d'), meCv = el('canvas', '', mapVw), ectx = meCv.getContext('2d');   // 兩張：地圖的線、你在哪裡（轉頭時只重畫後面這張）
     const peg = el('div', 'dz'); peg.id = 'dz-peg';
     const man = '<ellipse cx="0" cy=".72" rx=".24" ry=".24"/><path d="M0 .46 L0 -.22 M-.62 .02 L0 .3 L.62 .02 M-.42 -.94 L0 -.22 L.42 -.94"/>';   // 先畫粗一點的黑線，再畫白的
     peg.innerHTML = `<div class="hit"></div><svg viewBox="-1 -1 2 2" preserveAspectRatio="none"><g transform="scale(1,-1)" fill="none" stroke-linecap="round"><g stroke="${C.s}" stroke-width=".23">${man}</g><g stroke="${C.t}" stroke-width=".15">${man}</g></g></svg>`;
     const pegHit = peg.querySelector('.hit');
-    let mapOn = false, mapBig = false, mapFree = false, bigT = 0, mapA = 0, mapC = [300, 250], mapSpan = SPAN_STREET, mapImg = null, mapJob = null, mapKey = '', posKey = '';
+    let mapOn = false, mapBig = false, mapFree = false, bigT = 0, mapA = 0, mapC = [X0 + NX / 2, Z0 + NY / 2], mapSpan = SPAN_STREET, mapImg = null, mapJob = null, mapKey = '', posKey = '';
     let pegId = null, pegXY = [0, 0], pegOver = false, pegHome = 1, pegPos = null, pegScale = 1, pegX = 0, pegSlot = M + 124;
     function ensureMap() {
         if (mapImg || mapJob || !mapLines) return;
         mapJob = mapLines().then(r => {
             if (!r) { mapJob = null; return; }
             const path = (p, s) => { const q = new Path2D(); for (let k = 0; p && k < s.length; k++) for (let i = s[k], e = k + 1 < s.length ? s[k + 1] : p.length / 2, i0 = i; i < e; i++) q[i === i0 ? 'moveTo' : 'lineTo'](p[i * 2], -p[i * 2 + 1]); return q; };
-            const quiet = path(r.ep, r.es); quiet.rect(1.5, 1.5 - NY, NX - 3, NY - 3);   // 雞南山的邊界、模型的邊界（往內縮一點）：次要的灰
+            const quiet = path(r.ep, r.es); quiet.rect(X0 + 1.5, 1.5 - NY - Z0, NX - 3, NY - 3);   // 雞南山的邊界、模型的邊界（往內縮一點）：次要的灰
             mapImg = [[quiet, C.d], [path(r.bp, r.bs), C.t]];                            // 房子外框：白
         }).catch(e => { console.warn('小地圖圖層失敗', e); mapJob = null; });
     }
@@ -856,7 +856,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     const vwRect = () => mapVw.getBoundingClientRect();
     const inMap = (x, y) => { const r = vwRect(); return mapA > 0.5 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
     const toReal = (x, y) => { const r = vwRect(), k = mapSpan / Math.max(r.width, 1); return [mapC[0] + (x - r.left - r.width / 2) * k, mapC[1] - (y - r.top - r.height / 2) * k]; };
-    const clampMap = () => { mapC = [clamp(mapC[0], -50, NX + 50), clamp(mapC[1], -50, NY + 50)]; };
+    const clampMap = () => { mapC = [clamp(mapC[0], X0 - 50, X0 + NX + 50), clamp(mapC[1], Z0 - 50, Z0 + NY + 50)]; };
     // 手勢：點兩下放大／縮回；大地圖：一指拖移、兩指縮放
     const MP = new Map(); let tapT = -9, tapXY = [0, 0], down = null, pinch = null, hap = 0;
     mapEl.addEventListener('pointerdown', e => {
@@ -932,7 +932,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         mapEl.style.transform = `scale(${0.96 + 0.04 * mapA})`;
         bigT = moveTo(bigT, mapBig ? 1 : 0, dt / 0.28);
         const [cw, ch, full] = layoutMap();
-        if (!mapBig) { mapFree = false; mapSpan = SPAN_STREET; if (tableMode) mapC = [NX / 2, NY / 2]; else if (pose) mapC = [pose.x, pose.z]; }   // 小地圖：街景跟著你、模型畫面看整塊模型
+        if (!mapBig) { mapFree = false; mapSpan = SPAN_STREET; if (tableMode) mapC = [X0 + NX / 2, Z0 + NY / 2]; else if (pose) mapC = [pose.x, pose.z]; }   // 小地圖：街景跟著你、模型畫面看整塊模型
         if (tableMode && !mapFree) mapSpan = full;                              // 整塊模型都看得到
         // 小人：平常在螢幕上方正中間；拖著時跟著手指
         // 站在上面那些框的下面（標題、狀態、街景的第二排、打開的說明框）；上面中間沒有東西時，上緣跟「?」一樣高

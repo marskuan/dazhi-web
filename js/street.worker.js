@@ -38,14 +38,14 @@ function toInst(b) {
 async function bytes(url, need = true) {
     try { return await fetchBytes(url); } catch (e) { if (need) throw e; return null; }
 }
-let base = 'data/';
+let base = 'data/', W = null, skyO = [0, 0];                          // W＝新四塊的哪一個街景視窗（null＝原本大直街那一塊）；skyO＝這個視窗的原點離整區西南角多遠
 async function load() {
-    const say = text => postMessage({ type: 'status', text });
+    const say = text => postMessage({ type: 'status', text }), f = n => base + (W && W.name ? 'w/' + W.name : 'T21') + '_' + n;
     say('載入街景資料…');
     const [bld, gnd, pts, phys, ortho, trees, lmavg, list] = await Promise.all([
-        bytes(base + 'T21_bld.bytes'), bytes(base + 'T21_gnd.bytes'), bytes(base + 'T21_street_pts.bytes'), bytes(base + 'T21_mesh.bytes'),
-        orthoJpg(base + 'T21_ortho.jpg'), bytes(base + 'T21_trees.bytes', false), bytes(base + 'T21_lmavg.bytes', false),
-        fetchText(base + 'Pmx/pmx_list.txt').catch(() => null),
+        bytes(f('bld.bytes')), bytes(f('gnd.bytes')), W && W.name ? new Uint8Array(4) : bytes(base + 'T21_street_pts.bytes'), W && W.name ? null : bytes(base + 'T21_mesh.bytes'),
+        orthoJpg(f('ortho.jpg')), bytes(f('trees.bytes'), false), bytes(f('lmavg.bytes'), false),
+        W && W.name ? null : fetchText(base + 'Pmx/pmx_list.txt').catch(() => null),
     ]);
     say('整理街道和房子…');
     // 順序照 DzSkyMode：LoadOrtho → LoadTrees → Load → LoadPanos；光照圖平均表（DzSkyMode.LoadLm）
@@ -96,8 +96,9 @@ async function build(pl) {
 }
 
 let skyOn = false;
+const skyP = s => [s[0] + skyO[0], s[1], s[2] + skyO[1]];
 const ops = {
-    async load(m) { base = m.base || base; const r = await load(); r.dl = NETLOG.splice(0); return r; },
+    async load(m) { base = m.base || base; W = m.win || null; skyO = W ? W.sky : [0, 0]; const r = await load(); r.dl = NETLOG.splice(0); return r; },
     world() { const w = S.WorldMesh(); return { pos: w.attrs.POSITION, col: w.attrs.COLOR, uv: w.attrs.TEXCOORD0, index: w.index.slice() }; },
     // 測試用（DiyGlow.FxPlaces）：直接指定地面上的一點
     go(m) { const hit = { x: m.x, y: S.Ground(m.x, m.z), z: m.z }, r = S.Place(hit); return { stand: V(r.stand), kind: r.kind, houseAt: V(hit) }; },
@@ -109,16 +110,20 @@ const ops = {
         const h = hit.hit || hit, r = S.Place(h);
         return { stand: V(r.stand), kind: r.kind, houseAt: V(h) };
     },
+    // 新四塊：主程式已經算好打到模型的哪裡（視窗裡的真實公尺；y＝比平地高多少）
+    enterHit(m) { const h = { x: m.h[0], y: m.h[1], z: m.h[2] }, r = S.Place(h); return { stand: V(r.stand), kind: r.kind, houseAt: V(h) }; },
     // 街景裡點兩下（DzSkyMode.WalkTo）：從眼睛往 d 看過去
     walk(m) {
+        if (m.fix) { const y = S.Ground(m.stand[0], m.stand[2]); m.stand = [m.stand[0], y, m.stand[2]]; m.eye = [m.eye[0], y + S.EYE, m.eye[2]]; }   // 換視窗：地面高度用新視窗的
         const hit = S.Raycast(m.eye, m.d), has = !!hit && hit.ok !== false, h = has ? (hit.hit || hit) : { x: 0, y: 0, z: 0 };
         const r = S.PlaceToward(m.stand, has, h, m.dh);
         return { ok: r.ok, stand: V(r.stand), kind: r.kind, houseAt: V(r.at), far: Math.hypot(r.stand.x - m.stand[0], r.stand.z - m.stand[2]) };
     },
-    async build(m) { const r = await build(m.pl); r.skyT = skyOn ? SkyGlow.Trace(m.pl.stand) : null; r.dl = NETLOG.splice(0); return r; },
+    async build(m) { const r = await build(m.pl); r.skyT = skyOn ? SkyGlow.Trace(skyP(m.pl.stand)) : null; r.dl = NETLOG.splice(0); return r; },
     // 天空光照（sky.js 的 SkyGlow.Trace）：在這裡算，主畫面才不會停一下
+    skySrc(m) { SkyGlow.SetSource(m.src); skyOn = true; },
     sky(m) { SkyGlow.SetSource(m.src); skyOn = true; return { T: SkyGlow.Trace(SkyGlow.Center()) }; },
-    skyAt(m) { return { T: SkyGlow.Trace(m.stand) }; },
+    skyAt(m) { return { T: SkyGlow.Trace(skyP(m.stand)) }; },
     // 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z) 從正上方往下找落腳點，跟點兩下一樣站上去
     enterAt(m) {
         const hit = S.Raycast({ x: m.x, y: 2000, z: m.z }, { x: 0, y: -1, z: 0 });

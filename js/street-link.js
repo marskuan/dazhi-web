@@ -14,15 +14,17 @@ export class StreetLink {
     // 載入失敗要重來時：關掉這條執行緒，還在等的都算失敗
     stop() { this.w.terminate(); for (const p of this.wait.values()) p.rej(new Error('已停止')); this.wait.clear(); }
     call(op, args = {}) { return new Promise((res, rej) => { const id = ++this.seq; this.wait.set(id, { res, rej }); this.w.postMessage({ id, op, ...args }); }); }
-    load(status) { if (status) this.onStatus = status; return this.call('load', { base: new URL('../data/', import.meta.url).href }); }
+    load(status, win) { if (status) this.onStatus = status; return this.call('load', { base: new URL('../data/', import.meta.url).href, win }); }   // win＝新四塊的哪一個視窗
     world() { return this.call('world'); }
     go(x, z) { return this.call('go', { x, z }); }
     defaultPlace() { return this.call('defaultPlace'); }
     enter(o, d) { return this.call('enter', { o, d }); }
-    walk(eye, d, stand, dh) { return this.call('walk', { eye, d, stand, dh }); }
+    enterHit(h) { return this.call('enterHit', { h }); }
+    walk(eye, d, stand, dh, fix) { return this.call('walk', { eye, d, stand, dh, fix }); }
     build(pl) { return this.call('build', { pl }); }
     enterAt(x, z) { return this.call('enterAt', { x, z }); }
     sky(src) { return this.call('sky', { src }); }                       // 天空光照的資料 → 回傳模型正中央那一份；之後 build 都會附上那個位置的（skyT）
+    skySrc(src) { return this.call('skySrc', { src }); }                 // 換視窗：只給資料，不重算中央那一份
     skyAt(stand) { return this.call('skyAt', { stand }); }
     mapLines() { return this.call('mapLines'); }
 }

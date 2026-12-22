@@ -73,6 +73,7 @@ export const cfg = {
 
 // ---------------------------------------------------------------- 狀態（C# 的 static 欄位）
 export let Loaded = false;
+export let IsWin = false;       // 載入的是新四塊的街景視窗（不是原本大直街那一塊）
 export let PlainMM = 0;
 export let LoadInfo = '';
 export let WinInfo = '';
@@ -314,6 +315,10 @@ export function Load(bld, gnd, pts, phys = null) {
     for (let i = 0; i < N; i++) if (g[i] > M8) vals.push(g[i]);
     const sv = Float32Array.from(vals).sort();
     PlainMM = sv.length > 0 ? sv[sv.length >> 1] : 8;
+    // 新四塊的街景視窗：檔尾 "PLAN"＋平地高度（山坡多的視窗，中位數不是平地）；山路補燈的座標只屬於原本大直街那一塊
+    const gu = U8(gnd), ge = 8 + gm.length * 4 + gt.length * 4;
+    IsWin = gu.length >= ge + 8 && gu[ge] === 80 && gu[ge + 1] === 76 && gu[ge + 2] === 65 && gu[ge + 3] === 78;
+    if (IsWin) PlainMM = DV(gnd).getFloat32(ge + 4, true);
     if (cfg.SMOOTH) { SmoothGround(gm, g, tp); g.fill(-1e9); Raster(gm, gt, g); }
     hG = new Float32Array(N); hT = new Float32Array(N);
     for (let i = 0; i < N; i++) {
@@ -504,7 +509,7 @@ function StreetLamps(dh, outP, outBase) {
         }
     }
     // 山路的街燈：沿著這條路每隔 ROAD_GAP m 在路邊（離路中心 5 m，左右交錯）立一盞 8 m 的燈；18 m 內已經有燈就不立
-    if (cfg.ROAD_LAMPS) {
+    if (cfg.ROAD_LAMPS && !IsWin) {
         const RG = f(cfg.ROAD_GAP);
         let acc = f(RG * 0.5), nth = 0;
         for (let i = 0; i + 3 < HILL_ROAD.length; i += 2) {
@@ -582,7 +587,7 @@ function Facade(p, n, comp) {
     const bse = cBase[comp], H = f(cTop[comp] - bse), v = f(p.y - bse);
     if (H < 5 || v < 0) return FA0;
     const gf = H >= 9 ? 4.0 : FH;
-    const tower = H > 45, shop = !tower && H >= 9 && HI(comp, 5, 0, 0) < 0.5;
+    const tower = H > 45, shop = !IsWin && !tower && H >= 9 && HI(comp, 5, 0, 0) < 0.5;     // 新視窗不亮店面：原本那一塊的一樓埋在地下、店面燈從來沒出現過，兩邊要一樣亮
     let fl, fy;
     if (v < gf) { fl = 0; fy = f(v / gf); }
     else {
@@ -1247,7 +1252,7 @@ export function SetLmAvg(b) {
     new Uint8Array(a.buffer).set(u.subarray(8, 8 + nb));
     lmAvg = a;
     let s = 0; for (let o = 0; o < lmAx * lmAy; o++) s += f(a[o * 5] + a[o * 5 + 1]);
-    LmMean = f(s / (lmAx * lmAy));
+    LmMean = IsWin ? f(1.2336445) : f(s / (lmAx * lmAy));     // 新視窗用原本那一塊的平均當基準：同樣的光到哪裡都一樣亮
 }
 // 回傳 { ok, lamp, win: {x, y, z, w} }
 export function StreetLum(p) {
