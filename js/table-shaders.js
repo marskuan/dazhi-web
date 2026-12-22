@@ -465,8 +465,8 @@ void main()
     vec4 w = vec4(zf < 0.5 ? 1.0 : 0.0, abs(zf - 1.0) < 0.5 ? 1.0 : 0.0, abs(zf - 2.0) < 0.5 ? 1.0 : 0.0, zf > 2.5 ? 1.0 : 0.0);
     float b = dot(w, bldg ? _DzZoneBW : _DzZoneBL);
     vec3 col = w.x * _DzZoneCol[0].rgb + w.y * _DzZoneCol[1].rgb + w.z * _DzZoneCol[2].rgb + w.w * _DzZoneCol[3].rgb;
-    // 房子：淺（規劃色淡一點、接近白模）；街道：中；山：暗（數值是線性色彩）
-    float val = bldg ? 0.50 + 0.45 * b : (hill ? 0.035 + 0.05 * b : 0.16 + 0.16 * b);
+    // 房子：淺（規劃色淡一點、接近白模），窗和招牌的上限越高越亮（E3 70% 一眼看得出比 E2 35% 亮）；街道：中；山：暗（數值是線性色彩）
+    float val = bldg ? 0.30 + 0.75 * b : (hill ? 0.035 + 0.05 * b : 0.16 + 0.16 * b);
     float sat = bldg ? 0.55 : 0.85;
     vec3 tint = pow(mix(vec3(1.0), pow(col, vec3(1.0 / 2.2)), sat), vec3(2.2));   // 在螢幕色彩上混白：2200K 保持琥珀、不偏粉紅
     vec3 c = tint * val * lit;

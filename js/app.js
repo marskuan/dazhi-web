@@ -7,6 +7,7 @@ import * as SH from './shaders.js';
 import { StreetLink } from './street-link.js';
 import { Table, tablePrm, applyTableParams, applyStyle, Modes, TouchPlay } from './table.js';
 import { H, makeUI } from './dock.js';
+import { U as uiUnit } from './tutorial.js';                 // 介面的單位（短邊 ÷ 1080）
 import { AR } from './ar.js';
 
 const $ = id => document.getElementById(id);
@@ -33,7 +34,7 @@ const st = {
 let link = null, table = null, ar = null;
 // 畫面有三種：start＝開始畫面、table＝桌上模型的光點（開相機對著實體模型，或沒有模型時用手轉著看）、street＝走進街景
 st.mode = 'start'; st.streetReady = false; st.tcam = null;
-const orb = { az: 0, el: 45, dist: 0.36, zoom: 1 };          // 沒開相機時的觀看位置（跟 Unity 出圖用的一樣：離板子中心 0.36 公尺、從南邊斜 45° 看）
+const orb = { az: 0, el: 45, zoom: 1 };                      // 沒開相機時的觀看角度（跟 Unity 出圖用的一樣：從南邊斜 45° 看；距離看 seatNow）
 const BOARD = [0.12, 0.008, 0.10], I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 if (Q.has('utc')) test.utcMs = Date.parse(Q.get('utc'));
 if (Q.has('snap') || Q.has('t')) test.snap = true;
@@ -493,21 +494,38 @@ function present() {
     G.use(gl, P.present, U, T, { uTex: target.col }); gl.bindVertexArray(quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 // ---------------------------------------------------------------- 桌上模型的光點
-function orbitCam() {
-    const w = canvas.width, h = canvas.height, fov = 40;
-    const fit = 0.17 / (Math.tan(fov * D2R / 2) * (w / h));              // 直拿時畫面窄：退後到整塊板子看得到
-    const d = Math.max(orb.dist, fit) / orb.zoom, el = orb.el * D2R, az = orb.az * D2R;
+const FOV = 40;
+function camAt(d, elDeg, azDeg, up) {                                   // up＝畫面整個往上移多少（−1…1 的座標）
+    const w = canvas.width, h = canvas.height, el = elDeg * D2R, az = azDeg * D2R;
     const pos = [BOARD[0] - d * Math.cos(el) * Math.sin(az), BOARD[1] + d * Math.sin(el), BOARD[2] - d * Math.cos(el) * Math.cos(az)];
     const F = norm(sub(BOARD, pos)), R = norm(cross(Math.abs(F[1]) > 0.999 ? [Math.sin(az), 0, Math.cos(az)] : [0, 1, 0], F)), Up = cross(F, R);
-    const v = G.viewProjAt(pos, R, Up, F, fov, w / h, 0.01, 20);
-    return { uVP: v.m, uCamPos: pos, uCamR: R, uCamU: Up, uCamF: F, uP11: v.p11, uScreen: [w, h], tan: v.tan };
+    const v = G.viewProjAt(pos, R, Up, F, FOV, w / h, 0.01, 20), m = v.m;
+    for (let i = 1; i < 16; i += 4) m[i] += up * m[i + 2];
+    return { uVP: m, uCamPos: pos, uCamR: R, uCamU: Up, uCamF: F, uP11: v.p11, uScreen: [w, h], tan: v.tan, up };
 }
+// 模型擺在哪：上面那排按鈕和下面那一排的正中間，上下一樣寬（不是整個畫面的正中間，那樣橫拿時下緣會被按鈕列蓋掉 23%）
+//   只在畫面大小變了才重算（用一開始的 45°、放大 1 倍算），所以轉和放大時中心點不會動
+const EDGE = [[0, 0.008, 0.2], [0.24, 0.008, 0.2], [0, 0.004, 0], [0.24, 0.004, 0]];   // 板子的後緣、前緣（公尺）
+let seat = null;
+function seatNow() {
+    const w = canvas.width, h = canvas.height;
+    if (seat && seat.w === w && seat.h === h) return seat;
+    const u = uiUnit() / Math.max(canvas.clientHeight, 1), top = 158 * u, low = 1 - 306 * u, room = Math.max(low - top - 84 * u, 0.4);   // 佔畫面高的幾成：上面一排的下緣、下面一排的上緣、中間各留 42u
+    let d = Math.max(0.36, 0.17 / (Math.tan(FOV * D2R / 2) * (w / h))), a = 0, b = 1;   // 直拿時畫面窄：退後到整塊板子的寬度看得到
+    for (let i = 0; i < 6; i++) {
+        const m = camAt(d, 45, 0, 0).uVP, y = EDGE.map(p => 0.5 - 0.5 * (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / (m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]));
+        a = Math.min(...y); b = Math.max(...y); if (b - a <= room * 1.002) break;
+        d *= (b - a) / room;                                             // 橫拿時畫面矮：再退後到高度放得下
+    }
+    return seat = { w, h, d, up: (a + b) - (top + low) };
+}
+function orbitCam() { const s = seatNow(); return camAt(s.d / orb.zoom, orb.el, orb.az, s.up); }
 // 螢幕上的一點（CSS 像素）→ 光點座標裡的視線
 function tableRay(px, py) {
     const r = canvas.getBoundingClientRect(), nx = (px - r.left) / r.width, ny = (py - r.top) / r.height;
     if (ar) return ar.ray(nx, ny, canvas.width, canvas.height);
     const c = st.tcam; if (!c) return null;
-    return { o: c.uCamPos, d: norm(add(add(c.uCamF, mul(c.uCamR, (nx * 2 - 1) * c.tan[0])), mul(c.uCamU, (1 - ny * 2) * c.tan[1]))) };
+    return { o: c.uCamPos, d: norm(add(add(c.uCamF, mul(c.uCamR, (nx * 2 - 1) * c.tan[0])), mul(c.uCamU, (1 - ny * 2 - (c.up || 0)) * c.tan[1]))) };
 }
 // 視線打到板子上表面（y＝0.008）的哪裡 → 模型座標、真實公尺（x 東、z 北）；沒打到回傳 null（DzTouchPlay.Hit）
 function tableHit(px, py) {

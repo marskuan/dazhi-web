@@ -200,8 +200,9 @@ body.shot .dz { display: none !important; }
 // 規劃圖四個說明框的擺法：直拿＝模型上面一排、下面一排；橫拿＝模型左邊一直排、右邊一直排。
 //   框跟框、框跟模型都空 M；同一排對齊；線從點直直接到框（框推開太多才斜），不會穿過別的框、也不會互相交叉。
 //   sp＝四個點的位置（看不到的是 null）、wh＝框的寬高、mb＝模型在畫面上的範圍、safe＝可以放的範圍，都是 [左, 上, 右, 下]
+//   hole＝直拿時站在上面中間的小人 [左, 右, 下]（已經含空 M）：跟他同高的那一排分站兩邊
 //   stack（沒開相機、模型不會晃的時候）：點被框蓋住、線穿過別的框都要避開；直拿上下各一排放不下時，四個都排在模型的同一邊，疊兩排
-export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false) {
+export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole = null) {
     const g = M * u, E = 32 * u, i = pt ? 0 : 1, j = 1 - i;               // i＝一排裡面的方向，j＝離開模型的方向
     const vis = [0, 1, 2, 3].filter(z => sp[z]), lo = safe[i], hi = safe[i + 2]; let win = null;
     const line = (ids, side, e) => {                                       // 一排：先各自對準自己的點，太近就推開到剛好 M
@@ -210,6 +211,15 @@ export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false) {
             const t = clamp((a[0] + a[1] - s[0] - g) / 2, lo, Math.max(lo, hi - s[0] - g - s[1])); a[0] = t; a[1] = t + s[0] + g;
         }
         return ids.map((z, k) => { const b = [0, 0, 0, 0]; b[i] = a[k]; b[i + 2] = a[k] + s[k]; b[j] = side ? e : e - wh[z][j]; b[j + 2] = side ? e + wh[z][j] : e; return [z, b]; });
+    };
+    const tip = (z, b) => { const p = sp[z], q = [0, 0]; q[i] = clamp(p[i], b[i] + E, b[i + 2] - E); q[j] = p[j] > b[j + 2] ? b[j + 2] : p[j] < b[j] ? b[j] : clamp(p[j], b[j], b[j + 2]); return q; };   // 線接在框的哪裡
+    const aside = r => {                                                   // 跟小人同高的那一排：分站他兩邊；站不下就扣分
+        let c = 0; if (hole && r.length && r[0][1][1] < hole[2]) r.forEach(([z, b], n) => {
+            const w = b[2] - b[0], left = r.length > 1 ? n === 0 : sp[z][0] < (hole[0] + hole[1]) / 2;
+            b[0] = left ? Math.max(lo, Math.min(b[0], hole[0] - w)) : Math.min(hi - w, Math.max(b[0], hole[1])); b[2] = b[0] + w;
+            if (left ? b[2] > hole[0] + 1 : b[0] < hole[1] - 1) c += 3000 * u;
+        });
+        return c;
     };
     const cut = (p, a, q, b) => { const c = (o, v, w) => (v[0] - o[0]) * (w[1] - o[1]) - (v[1] - o[1]) * (w[0] - o[0]); return c(p, a, q) * c(p, a, b) < 0 && c(q, b, p) * c(q, b, a) < 0; };
     const hits = (p, q, b) => { let t0 = 0, t1 = 1; for (const a of [0, 1]) { const d = q[a] - p[a], l = b[a] + 1, h = b[a + 2] - 1; if (Math.abs(d) < 1e-6) { if (p[a] < l || p[a] > h) return false; } else { const x = (l - p[a]) / d, y = (h - p[a]) / d; t0 = Math.max(t0, Math.min(x, y)); t1 = Math.min(t1, Math.max(x, y)); } } return t0 < t1; };   // 線段有沒有穿過框
@@ -223,15 +233,16 @@ export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false) {
             const e0 = Math.max(safe[j] + hA, Math.min(mb[j] - g, safe[j + 2] - (hB ? hB + g : 0))), e1 = Math.max(A.length ? e0 + g : safe[j], Math.min(mb[j + 2] + g, safe[j + 2] - hB));   // 模型太近、跑出畫面時停在範圍邊上
             const oa = f & 1 ? [A[1], A[0]] : A, ob = f & 2 ? [B[1], B[0]] : B; let ra, rb;
             if (!far) { ra = line(oa, 0, e0); rb = line(ob, 1, e1); }
-            else {   // B＝靠近模型那一排（往左右讓開，中間留給另外兩條線），A＝外面那一排
-                const near = far === 1 ? clamp(mb[j] - g, safe[j] + hA + g + hB, safe[j + 2]) : clamp(mb[j + 2] + g, safe[j], safe[j + 2] - hA - g - hB), x0 = Math.min(sp[A[0]][i], sp[A[1]][i]) - g / 2, x1 = Math.max(sp[A[0]][i], sp[A[1]][i]) + g / 2;
+            else {   // A＝外面那一排（先排）；B＝靠近模型那一排，往左右讓開，中間留給外面那兩條線
+                const near = far === 1 ? clamp(mb[j] - g, safe[j] + hA + g + hB, safe[j + 2]) : clamp(mb[j + 2] + g, safe[j], safe[j + 2] - hA - g - hB), y0 = far === 1 ? near - hB : near, y1 = y0 + hB;
+                ra = line(oa, far === 1 ? 0 : 1, far === 1 ? near - hB - g : near + hB + g); c += aside(ra);
+                const xs = ra.flatMap(([z, b]) => { const p = sp[z], q = tip(z, b); return [y0, y1].map(y => p[i] + (q[i] - p[i]) * clamp((y - p[j]) / (q[j] - p[j] || 1), 0, 1)); }), x0 = Math.min(...xs) - g / 2, x1 = Math.max(...xs) + g / 2;   // 外面那兩條線經過這一排時，最左和最右到哪
                 rb = line(ob, far === 1 ? 0 : 1, near); const [L, R] = rb.map(q => q[1]), wl = L[i + 2] - L[i], wr = R[i + 2] - R[i];
                 L[i] = Math.max(lo, Math.min(L[i], x0 - wl)); L[i + 2] = L[i] + wl; R[i + 2] = Math.min(hi, Math.max(R[i + 2], x1 + wr)); R[i] = R[i + 2] - wr;
-                ra = line(oa, far === 1 ? 0 : 1, far === 1 ? near - hB - g : near + hB + g);
             }
+            if (!far) c += aside(ra); c += aside(rb);
             for (const [z, b] of [...ra, ...rb]) {
-                const p = sp[z], q = [0, 0]; box[z] = b;
-                q[i] = clamp(p[i], b[i] + E, b[i + 2] - E); q[j] = p[j] > b[j + 2] ? b[j + 2] : p[j] < b[j] ? b[j] : clamp(p[j], b[j], b[j + 2]); end[z] = q;
+                const p = sp[z], q = end[z] = tip(z, b); box[z] = b;
                 c += Math.abs(q[i] - p[i]) * 4 + Math.abs(q[j] - p[j]) * 0.5;
             }
             for (const a of vis) for (const b of vis) if (a !== b) {
@@ -248,6 +259,8 @@ export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false) {
           }
         }
     }
+    // 太小的手機怎麼排都會壓到：線穿過別人的字、或點被別人的框蓋住的那一個不顯示，留下的都看得清楚
+    if (win && stack) { win.bad = []; for (const a of vis) { const P = sp[a], e = 8 * u; win.bad[a] = vis.some(b => { const q = win.box[b]; return b !== a && !win.bad[b] && ((P[0] > q[0] - e && P[0] < q[2] + e && P[1] > q[1] - e && P[1] < q[3] + e) || hits(P, win.end[a], q)); }); } }
     return win;
 }
 
@@ -758,9 +771,10 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const up = !topHid, tops = [up && modeA > 0.5 && modeEl, up && chip.classList.contains('on') && chip].filter(Boolean), mb = (sp.box || [W / 2, innerHeight / 2, W / 2, innerHeight / 2]).slice();
         const safe = [saL + m, saTop + m + (pt ? Math.max(1, tops.length) : 1) * (HT + M) * u, W - saR - m, innerHeight - saB - (2 * M + DH + (60 - 2 * M - DH) * sm(dockHT)) * u];
         if (!pt && safe[3] - safe[1] < 2 * zls[2].pl.offsetHeight + m) { safe[1] = saTop + m; safe[0] += (HT + M) * u; }        // 橫拿又太矮：從「?」那一排開始排，左邊讓開「?」
-        if (pt) { if (mapA > 0.5) safe[1] += (124 + M) * u; if (low) safe[3] -= low.offsetHeight + m; }                      // 直拿：小人站在上面、滑桿或小地圖在下面
+        const hole = pt && mapA > 0.5 ? [W / 2 - (42 + M) * u, W / 2 + (42 + M) * u, safe[1] + (124 + M) * u] : null;           // 直拿：小人站在上面中間，框可以站他兩邊
+        if (pt) { if (low) safe[3] -= low.offsetHeight + m; }                                                                  // 直拿：滑桿或小地圖在下面
         else for (const e of [low, ...tops]) if (e) { const h = e.offsetWidth / 2; mb[0] = Math.min(mb[0], W / 2 - h - (e === mapEl && pegX < -1 ? (M + 84) * u : 0)); mb[2] = Math.max(mb[2], W / 2 + h); }   // 橫拿：框排在標題、狀態、滑桿、小地圖（和站在地圖旁邊的小人）的兩邊
-        const at = placeLabels(zls.map((L, z) => sp[z] || null), zls.map(L => [L.pl.offsetWidth, L.pl.offsetHeight]), mb, safe, u, pt, zlKey, !chip.dataset.s), dp = devicePixelRatio || 1, px = v => Math.round(v * dp) / dp, mid = v => (Math.floor(v * dp) + 0.5) / dp;   // mid＝對在一格像素的正中間：四條線才會一樣粗
+        const at = placeLabels(zls.map((L, z) => sp[z] || null), zls.map(L => [L.pl.offsetWidth, L.pl.offsetHeight]), mb, safe, u, pt, zlKey, !chip.dataset.s, hole), dp = devicePixelRatio || 1, px = v => Math.round(v * dp) / dp, mid = v => (Math.floor(v * dp) + 0.5) / dp;   // mid＝對在一格像素的正中間：四條線才會一樣粗
         const turn = !!at && at.key !== zlKey; zlKey = at ? at.key : -1; const k = a < 0.05 ? 1 : Math.min(1, dt * 10);
         // 點被自己的框、滑桿卡、小地圖或按鈕列蓋住，或框超出範圍：這一個先淡掉，位子夠了再出來（邊界留一點，才不會一直閃）
         //   框碰到別的東西（「?」、標題、狀態、滑桿、地圖、小人、按鈕列）也一樣。換排法（上下、左右對調）時不滑過去，先淡掉、換好位子再出來，才不會互相穿過
@@ -773,7 +787,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
             if (!L.d || k === 1 || (L.hop && L.o <= 0)) { L.d = t; L.hop = false; } else if (turn && Math.hypot(t[0] - L.d[0], t[1] - L.d[1]) > 24 * u) L.hop = true;
             if (!L.hop) L.d = L.d.map((v, n) => v + (t[n] - v) * k);
             const d = [L.d[0] - p[0], L.d[1] - p[1], L.d[2] - p[0], L.d[3] - p[1]], w = b[2] - b[0], h = b[3] - b[1];
-            L.hid = L.hop || (busy && !(L.o > 0)) || inR(b) || cov.some(inR) || b[1] < safe[1] - 3 || b[3] > safe[3] + 3 || obs.some(q => L.d[0] < q[2] + 2 && L.d[0] + w > q[0] - 2 && L.d[1] < q[3] + 2 && L.d[1] + h > q[1] - 2);
+            L.hid = L.hop || (busy && !(L.o > 0)) || !!at.bad?.[z] || inR(b) || cov.some(inR) || b[1] < safe[1] - 3 || b[3] > safe[3] + 3 || obs.some(q => L.d[0] < q[2] + 2 && L.d[0] + w > q[0] - 2 && L.d[1] < q[3] + 2 && L.d[1] + h > q[1] - 2);
             L.o = moveTo(L.o ?? 0, L.hid ? 0 : 1, k === 1 ? 1 : dt * (L.hop ? 10 : 6)); L.r.style.opacity = L.o;
             const x = mid(p[0]), y = mid(p[1]); L.r.style.transform = `translate(${x}px, ${y}px)`; L.pl.style.transform = `translate(${px(p[0] + d[0]) - x}px, ${px(p[1] + d[1]) - y}px)`;
             L.ln.style.height = Math.hypot(d[2], d[3]) + 'px'; L.ln.style.transform = `rotate(${Math.atan2(d[2], -d[3])}rad)`;

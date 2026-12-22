@@ -400,7 +400,7 @@ function buildPages() {
         const me = SDot(view, V(0, 0), 10, W), ra = SLine(view, 3, W), rb = SLine(view, 3, W);
         const r1 = SRing(s, V(0, 0), 40, W), r2 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s);
         p.tick = t => {
-            const cS = V(0, -122), zS = V(190, 140), cB = V(0, 0), zB = V(470, 380);
+            const cS = V(0, -122), zS = V(190, 140), cB = V(0, 0), zB = V(440, 356);
             const big = Ez(Ph(t, 1.0, 1.45)) * (1 - Ez(Ph(t, 4.6, 5.0))), fc = vl(cS, cB, big), fz = vl(zS, zB, big);
             frame.pos = fc; frame.w = fz[0]; frame.h = fz[1];
             view.pos = fc; view.w = fz[0] - 12; view.h = fz[1] - 12;
