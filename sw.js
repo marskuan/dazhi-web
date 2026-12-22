@@ -1,6 +1,6 @@
 // 把下載過的檔存在手機瀏覽器裡：第二次打開不用再下載（展覽前先開過一次就好）
 //   data/、vendor/（大檔，換內容時一定會改 VERSION）：有存就直接用，沒有才下載
-//   其他（網頁、程式，都很小）：先上網拿最新的，網路不通才用存的
+//   其他（網頁、程式，都很小）：先上網拿最新的，網路不通才用存的；每次都跟伺服器確認有沒有更新（不然剛更新的 10 分鐘內會新舊混著用）
 //   資料有改就把 VERSION 加一，舊的存檔會整個清掉
 const VERSION = 'dz-1';
 self.addEventListener('install', () => self.skipWaiting());
@@ -23,7 +23,7 @@ self.addEventListener('fetch', e => {
             return r;
         }
         try {
-            const r = await fetch(req);
+            const r = await fetch(req, { cache: 'no-cache' });
             if (r.ok) c.put(req, r.clone()).catch(() => { });
             return r;
         } catch (err) {

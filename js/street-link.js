@@ -24,5 +24,5 @@ export class StreetLink {
     enterAt(x, z) { return this.call('enterAt', { x, z }); }
     sky(src) { return this.call('sky', { src }); }                       // 天空光照的資料 → 回傳模型正中央那一份；之後 build 都會附上那個位置的（skyT）
     skyAt(stand) { return this.call('skyAt', { stand }); }
-    mapPixels() { return this.call('mapPixels'); }
+    mapLines() { return this.call('mapLines'); }
 }

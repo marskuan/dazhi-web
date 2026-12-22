@@ -132,24 +132,25 @@ async function startTable(useCam) {
         $('load').classList.add('off');
         TM.mark('看到桌上光點');
         if (!pend) {
-            if (!Q.has('shot')) toast('拖曳旁邊可以轉、在模型上點兩下可以走進街景', 5000);
+            if (!Q.has('shot')) toast('拖曳旁邊可以轉；在模型上點兩下可以走進街景', 5000);
             prefetchStreet();
             return;
         }
-        if (!Q.has('shot')) toast('辨識準備中，先用手轉著看；好了會自動切到相機', 4000);
+        if (!Q.has('shot')) toast('好了會自動切到相機', 4000);
         if (Q.has('hfov')) pend.hfov = +Q.get('hfov');
         if (Q.has('sensor')) pend.sensor = Q.get('sensor');
         pend.onStatus = () => { };
         pend.start({ rec: Q.get('rec') }).then(() => {
             ar = pend; TM.mark('辨識可以用', pend.dl);
-            if (!Q.has('shot')) toast('把鏡頭對準模型；在模型上點兩下可以走進街景', 5000);
+            if (!Q.has('shot')) toast('在模型上點兩下可以走進街景', 5000);
         }, e => {
             console.error(e); pend.stop(); TM.mark('辨識失敗');
-            toast('相機開不起來，改成用手轉著看（' + e.message + '）', 5000);
+            const why = { NotAllowedError: '（沒有開相機的權限）', SecurityError: '（沒有開相機的權限）', NotFoundError: '（找不到相機）', OverconstrainedError: '（找不到相機）', NotReadableError: '（相機正被別的程式使用）' }[e.name] || '';
+            toast('相機開不起來，改成用手轉著看' + why, 5000);               // 細節在 console，畫面上只講原因和接下來會怎樣
         }).finally(() => { st.arPending = null; prefetchStreet(); });
     } catch (e) {                                                  // 下載失敗：回到開始畫面，可以再按一次
         console.error(e); st.arPending?.stop(); st.arPending = null; loadTicker(false); status(''); $('load').classList.add('off'); $('start').classList.add('on');
-        toast('啟動失敗，再按一次試試（' + e.message + '）', 6000);
+        toast('啟動失敗，檢查網路後再按一次', 6000);
     }
 }
 function prefetchStreet() { loadStreet().catch(e => { console.error(e); }); }
@@ -243,10 +244,10 @@ async function startStreetOnly() {
         st.fxIn = Q.has('nofx') ? 99 : 0;
         st.ready = true; setMode('street'); $('load').classList.add('off');
         if (!Q.has('shot')) toast('往想去的方向點兩下，就會走過去', 4000);
-    } catch (e) { console.error(e); status('街景載入失敗：' + e.message); }
+    } catch (e) { console.error(e); status('街景載入失敗，檢查網路後重新整理'); }
 }
 // 進街景／在街景裡走路共用。find()＝問背景執行緒要站在哪裡（沒有就回傳 null）；在模型畫面＝走進街景、已經在街景＝走過去
-async function travel(find, { miss, say = () => '走過去…', fail = '進不去：' }) {
+async function travel(find, { miss, say = () => '走過去…', fail = '進不去' }) {
     if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
     st.busy = true;
     try {
@@ -266,7 +267,7 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         freePlace(st.place); st.place = np; st.walkT = 1;
         st.fxIn = 0; st.ready = true; cam.az = (Math.atan2(BOARD[0] * 2500 - np.stand[0], BOARD[2] * 2500 - np.stand[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         setMode('street');
-    } catch (e) { console.error(e); toast(fail + e.message, 4000); }
+    } catch (e) { console.error(e); toast(fail + '，檢查網路後再試一次', 4000); }
     finally { st.busy = false; }
 }
 // 在桌上模型點兩下（DzSkyMode.RequestStreet）：o、d＝光點座標（實體公尺）裡的視線
@@ -292,8 +293,8 @@ function zoneScreen() {
         if (w <= 0) return null;
         return [r.left + (x / w * 0.5 + 0.5) * r.width, r.top + (0.5 - y / w * 0.5) * r.height];
     };
-    const out = an.map(at), hi = Math.max(...an.map(p => p[1])), b = [];     // box＝整塊模型在畫面上的範圍（600 × 500 公尺、1:2500）：說明框排在它外面
-    for (const x of [0, 0.24]) for (const z of [0, 0.2]) for (const y of [0, hi]) { const q = at([x, y, z]); if (q) b.push(q); }
+    const out = an.map(at), b = [];                                          // box＝整塊模型在畫面上看得到的範圍：說明框排在它外面
+    for (const p of table.zoneHull) { const q = at(p); if (q) b.push(q); }
     if (b.length) out.box = [Math.min(...b.map(q => q[0])), Math.min(...b.map(q => q[1])), Math.max(...b.map(q => q[0])), Math.max(...b.map(q => q[1]))];
     return out;
 }
@@ -540,7 +541,7 @@ async function walkTo(px, py) {
     if (dh[0] * dh[0] + dh[2] * dh[2] < 0.01) dh = [cam.Up[0], 0, cam.Up[2]];
     const from = st.place;
     await travel(async () => { const w = await link.walk(from.eye, d, from.stand, dh); return w.ok ? w : null; }, {
-        miss: '這個方向到模型邊緣了，換個方向點', fail: '走不過去：',
+        miss: '這個方向到模型邊緣了，換個方向點', fail: '走不過去',
         say: w => '往這個方向走（' + Math.round(Math.hypot(w.stand[0] - from.stand[0], w.stand[2] - from.stand[2])) + ' 公尺）…',
     });
 }
@@ -563,7 +564,7 @@ function placeText() {
 function refreshUI() {
     if (st.mode === 'table') {
         if (ar && Q.has('debug')) ui.setStatus(`辨識 ${ar.stats.fps.toFixed(1)} 次／秒　引擎 ${ar.stats.engMs.toFixed(0)} ms　AI ${ar.stats.netMs.toFixed(0)} ms　信心 ${ar.stats.conf.toFixed(2)}`, ar.stats.state ? 1 : 0);
-        else if (ar) ui.setStatus(!ar.ready ? '準備辨識…' : ar.stats.state ? '已對準　用手指撥撥看光點' : '把手機對著模型，哪個角度都可以', ar.ready && ar.stats.state ? 1 : 0);
+        else if (ar) ui.setStatus(!ar.ready ? '辨識準備中…' : ar.stats.state ? '已對準　用手指撥撥看光點' : '把手機對著模型，哪個角度都可以', ar.ready && ar.stats.state ? 1 : 0);
         else ui.setStatus(st.arPending ? '辨識準備中…先用手轉著看' : '');
         return;
     }
@@ -589,7 +590,7 @@ function bindUI() {
         onExit: () => { if (sensorOn) toggleSensor(); setMode('table'); },
         onGyro: () => toggleSensor(),
         mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
-        mapPixels: () => st.streetReady ? link.mapPixels() : Promise.resolve(null),
+        mapLines: () => st.streetReady ? link.mapLines() : Promise.resolve(null),
     });
     const over = {}; for (const k of ['bright', 'density', 'temp', 'sat', 'hue']) if (Q.has(k)) over[k] = +Q.get(k);
     ui.load(over);
@@ -693,4 +694,4 @@ window.__go = async (x, z, az, alt) => {   // 測試用：直接站到模型座�
     freePlace(st.place); st.place = np; st.walkT = 1; if (az !== undefined) cam.az = az; if (alt !== undefined) cam.alt = alt; return np.info;
 };
 window.__st = st; window.__cam = cam; window.__prm = prm;
-init().catch(e => { console.error(e); status('啟動失敗：' + e.message); });
+init().catch(e => { console.error(e); status(/WebGL2/.test(e.message) ? '這個瀏覽器不支援 WebGL2' : '啟動失敗，檢查網路後重新整理'); });

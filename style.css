@@ -1,27 +1,28 @@
 /* 開始畫面、載入中的字。調光介面和街景的介面照 App 做，樣式在 js/dock.js */
-:root { --acc: #ffb36b; --line: #3a3a3c; }
+:root { --line: #3a3a3c; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; overscroll-behavior: none;
+html, body { margin: 0; height: 100%; background: #000; color: #f5f5f7; overflow: hidden; overscroll-behavior: none;
   font-family: "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; }
 #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
-.glass { background: #000; border: 1px solid var(--line); }
+.glass { background: #000; box-shadow: inset 0 0 0 1px var(--line); }
 
-#load { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px 16px; border-radius: 22px; font-size: 14px; line-height: 1.5; white-space: pre-line; text-align: center; }
+#load { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px 16px; border-radius: 22px; font-size: 14px; line-height: 1.5; white-space: pre-line; text-align: center;
+  width: max-content; max-width: 84vw; word-break: keep-all; overflow-wrap: anywhere; text-wrap: balance; }
 #load.off { display: none; }
 /* 截圖對照用：?shot 把介面全部藏起來 */
 body.shot #start, body.shot #load { display: none !important; }
 
-/* 開始畫面：只有兩個按鈕（主要的填滿、次要的只有框，照 Adobe Fonts 的按鈕），沒有標題、說明 */
+/* 開始畫面：只有兩行字（使用者 12-20 說的：不要標題、說明、外框、底色），主要那行白、另一行灰（橘色只給「打開的」和「正在調的」） */
 #start { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center;
   padding: 24px calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
   background: #000; }
 #start.on { display: flex; }
 #start .st-btns { width: 100%; max-width: 280px; }
-#start button { display: block; width: 100%; font: inherit; cursor: pointer; height: 48px; padding: 0 16px; border-radius: 24px; border: 1px solid transparent; background: none; text-align: center; }
-#start button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+#start button { display: block; width: 100%; font: inherit; cursor: pointer; height: 48px; padding: 0 16px; border: 0; background: none; text-align: center; }
+#start button:focus-visible { outline: 2px solid #f5f5f7; outline-offset: -2px; border-radius: 24px; }
 #start button:active { opacity: 0.6; }
-#start .st-main { background: var(--acc); color: #000; font-size: 16px; font-weight: 700; }
-#start .st-alt { margin-top: 16px; border-color: #8e8e93; color: #f5f5f7; font-size: 14px; }
+#start .st-main { color: #f5f5f7; font-size: 16px; font-weight: 700; }
+#start .st-alt { color: #a1a1a6; font-size: 14px; }
 
 /* 開始畫面和載入中：App 的介面先不出來 */
 body[data-mode=start] .dz { display: none !important; }

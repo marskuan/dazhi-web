@@ -457,7 +457,7 @@ export const TouchPlay = (() => {
             const c = api.hitTest ? api.hitTest(mid[0], mid[1]) : (a.hit && b.hit ? [(a.x + b.x) * 0.5, (a.z + b.z) * 0.5] : null);
             if (c) twistC = [c[0], c[1]];
             if (a.hit && b.hit) twistRad = clamp(Math.hypot(a.x - b.x, a.z - b.z) * 0.6, 50, 260);
-            api.onToast?.('漩渦 ' + roundToInt(da) + '°');
+            api.onToast?.('漩渦 ' + String(roundToInt(da)).replace('-', '−') + '°');
         }
     }
 
@@ -550,7 +550,7 @@ export class Table {
         const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, o.idx, gl.STATIC_DRAW);
         this.occ = { vao, vb, ib, n: o.nt * 3 };
         gl.bindVertexArray(null);
-        this.occData = o; this.zoneMesh = null; this.zoneAnchors = null;   // 規劃圖第一次打開時才算每棟的分區
+        this.occData = o; this.zoneMesh = null; this.zoneAnchors = this.zoneHull = null;   // 規劃圖第一次打開時才算每棟的分區
 
         this.ready = true;
         return { points: m.n, subs: m.total, segments: m.segments, occTris: o.nt };
@@ -567,18 +567,32 @@ export class Table {
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.occ.ib);
         gl.bindVertexArray(null);
         this.zoneMesh = { vao, zb, n: this.occ.n };
-        // 標籤的點放在 8 m 一格的最高點（含屋頂）上面
-        const m = 1 / 2500, C = 8, W = 76, H = 64, hm = new Float32Array(W * H);
-        for (let v = 0; v < o.pos.length; v += 3) {
-            const i = Math.floor(o.pos[v] / m / C), j = Math.floor(o.pos[v + 2] / m / C);
-            if (i >= 0 && j >= 0 && i < W && j < H) hm[j * W + i] = Math.max(hm[j * W + i], o.pos[v + 1]);
+        // 標籤的點貼在那個位置真正的表面上（屋頂、街道、山，取最高的那個面）再高 1.5 mm
+        //   以前找附近格子裡最高的頂點：平地中間沒有頂點，高度變成 0，點就往下掉到隔壁那一區
+        const m = 1 / 2500, P = o.pos, I = o.idx, top = (x, z) => {
+            let h = 0;
+            for (let t = 0; t < I.length; t += 3) {
+                const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, ax = P[a] - x, az = P[a + 2] - z, bx = P[b] - x, bz = P[b + 2] - z, cx = P[c] - x, cz = P[c + 2] - z;
+                const u = bx * cz - bz * cx, v = cx * az - cz * ax, w = ax * bz - az * bx, s = u + v + w;
+                if ((u < 0 || v < 0 || w < 0) && (u > 0 || v > 0 || w > 0) || Math.abs(s) < 1e-14) continue;
+                h = Math.max(h, (u * P[a + 1] + v * P[b + 1] + w * P[c + 1]) / s);
+            }
+            return h;
+        };
+        this.zoneAnchors = Plan.anc.map(p => [p[0] * m, top(p[0] * m, p[1] * m) + 0.0015, p[1] * m]);
+        // 模型外形的端點：每 8 m 一格留最高和最低的頂點，再挑出 160 個方向上最外面的（說明框離看得到的邊剛好 42，不是離一個方盒子）
+        const C = 8, W = 76, H = 64, hi = new Int32Array(W * H).fill(-1), lo = new Int32Array(W * H).fill(-1);
+        for (let v = 0; v < P.length; v += 3) {
+            const c = Math.min(Math.max(Math.floor(P[v + 2] / m / C), 0), H - 1) * W + Math.min(Math.max(Math.floor(P[v] / m / C), 0), W - 1);
+            if (hi[c] < 0 || P[v + 1] > P[hi[c] + 1]) hi[c] = v; if (lo[c] < 0 || P[v + 1] < P[lo[c] + 1]) lo[c] = v;
         }
-        this.zoneAnchors = [];
-        for (let k = 0; k < Plan.N; k++) {
-            const p = Plan.anc[k], ci = Math.floor(p[0] / C), cj = Math.floor(p[1] / C); let h = 0;
-            for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) h = Math.max(h, hm[Math.min(Math.max(cj + dj, 0), H - 1) * W + Math.min(Math.max(ci + di, 0), W - 1)]);
-            this.zoneAnchors.push([p[0] * m, h + 0.0015, p[1] * m]);
+        const cand = [...hi, ...lo].filter(v => v >= 0), hull = new Set();
+        for (let k = 0; k < 160; k++) {
+            const y = 1 - (k + 0.5) / 80, r = Math.sqrt(1 - y * y), dx = r * Math.cos(k * 2.399963), dz = r * Math.sin(k * 2.399963); let best = -9, at = 0;
+            for (const v of cand) { const q = P[v] * dx + P[v + 1] * y + P[v + 2] * dz; if (q > best) { best = q; at = v; } }
+            hull.add(at);
         }
+        this.zoneHull = [...hull].map(v => [P[v], P[v + 1], P[v + 2]]);
         return this.zoneMesh;
     }
     // 一張小圖。depth＝要不要深度；nearest＝點取樣（直條要一格一格硬邊）

@@ -127,62 +127,98 @@ const ops = {
         return { stand: V(r.stand), kind: r.kind, houseAt: V(h) };
     },
     // 0.59 小地圖的圖層（DzControlUI.BuildMapPixels）：房子外框、雞南山邊界、模型邊界畫成細線；回傳每格的不透明度（第 0 列＝z＝0）
-    async mapPixels() {
+    async mapLines() {
         let zf = null;
         try { zf = new Uint8Array(await bytes(base + 'T21_zone_fine.bytes', false) || new ArrayBuffer(0)); } catch (e) { zf = null; }
-        return { w: S.NX * MAP_PX, h: S.NY * MAP_PX, a: buildMapPixels(zf) };
+        return buildMapLines(zf);
     },
 };
-// ---------------------------------------------------------------- 小地圖（DzControlUI 0.59／0.63）：等值線（marching squares）→ 細線（反鋸齒）
-const MAP_PX = 2;                       // 1 m＝2 px
-function segDist(px, py, ax, ay, bx, by) {
-    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-    const t = l2 > 0 ? Math.min(Math.max(((px - ax) * dx + (py - ay) * dy) / l2, 0), 1) : 0;
-    return Math.hypot(px - ax - dx * t, py - ay - dy * t);
-}
-function seg(a, W, H, x0, y0, x1, y1, wid, alpha) {
-    const r = wid * 0.5 + 1;
-    const ia = Math.max(0, (Math.min(x0, x1) - r) | 0), ib = Math.min(W - 1, (Math.max(x0, x1) + r) | 0);
-    const ja = Math.max(0, (Math.min(y0, y1) - r) | 0), jb = Math.min(H - 1, (Math.max(y0, y1) + r) | 0);
-    for (let j = ja; j <= jb; j++) for (let i = ia; i <= ib; i++) {
-        const d = segDist(i + 0.5, j + 0.5, x0, y0, x1, y1), cov = Math.min(Math.max(wid * 0.5 + 0.5 - d, 0), 1) * alpha, k = j * W + i;
-        if (cov > a[k]) a[k] = cov;
+// ---------------------------------------------------------------- 小地圖：房子外框、雞南山（E1）邊界 → 一條一條的折線（公尺，x 往東、z 往北）
+//   畫的時候才決定粗細 → 放大縮小都一樣細、不會糊也不會斷。App（DzControlUI.BuildMapField）用同一張距離圖在顯示卡上畫，線的形狀一樣
+const MAP_R = 9;
+// 每一格離邊界幾公尺（裡面負、外面正，最多 MAP_R），再跟隔壁格平均一次：斜的牆不會一階一階的
+function mapField(inside, NX, NY) {
+    const g = new Uint8Array(NX * NY), d = new Float32Array(NX * NY), t = new Float32Array(NX * NY);
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {               // 直的方向：最近的另一種格子離幾格
+        const o = j * NX + i, v = inside[o]; let r = 1;
+        while (r < MAP_R && !(j >= r && inside[o - r * NX] !== v) && !(j + r < NY && inside[o + r * NX] !== v)) r++;
+        g[o] = r;
     }
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {               // 橫的方向：合起來
+        const o = j * NX + i, v = inside[o]; let b = g[o] * g[o];
+        for (let r = 1; r < MAP_R && r * r < b; r++) for (const q of [i - r, i + r]) {
+            if (q < 0 || q >= NX) continue;
+            const p = j * NX + q, h = inside[p] !== v ? 0 : g[p]; b = Math.min(b, r * r + h * h);
+        }
+        d[o] = (v ? -1 : 1) * (Math.sqrt(b) - 0.5);
+    }
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const o = j * NX + i; t[o] = (d[i ? o - 1 : o] + 2 * d[o] + d[i < NX - 1 ? o + 1 : o]) / 4; }
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const o = j * NX + i; d[o] = (t[j ? o - NX : o] + 2 * t[o] + t[j < NY - 1 ? o + NX : o]) / 4; }
+    return d;
 }
-function contour(a, W, H, NX, NY, inside, wid, alpha) {
-    const S2 = MAP_PX, h = 0.5 * S2;
-    for (let j = 0; j + 1 < NY; j++) for (let i = 0; i + 1 < NX; i++) {
-        const c = (inside(j * NX + i) ? 1 : 0) | (inside(j * NX + i + 1) ? 2 : 0) | (inside((j + 1) * NX + i + 1) ? 4 : 0) | (inside((j + 1) * NX + i) ? 8 : 0);
-        if (c === 0 || c === 15) continue;
-        const x0 = (i + 0.5) * S2, y0 = (j + 0.5) * S2;
-        const B = [x0 + h, y0], Rt = [x0 + S2, y0 + h], T = [x0 + h, y0 + S2], L = [x0, y0 + h];
-        const g = (p, q) => seg(a, W, H, p[0], p[1], q[0], q[1], wid, alpha);
+// 先把畫不出來的細節拿掉，線才不會斷斷續續、冒出小點：1 公尺寬的巷子併起來、1 公尺厚的牆拿掉、不到 16 平方公尺的一小塊併到旁邊
+function mapClean(m, NX, NY) {
+    const st = new Int32Array(NX * NY);
+    for (let n = 0; n < 3; n++) {
+        const d = mapField(m, NX, NY), seen = new Uint8Array(NX * NY); let ch = 0;
+        for (let o = 0; o < d.length; o++) { const v = Math.abs(d[o]) < 0.02 ? 1 - m[o] : d[o] < 0 ? 1 : 0; if (v !== m[o]) { m[o] = v; ch++; } }
+        for (let o0 = 0; o0 < d.length; o0++) {
+            if (seen[o0]) continue;
+            const v = m[o0]; let a = 0, z = 1; st[0] = o0; seen[o0] = 1;                   // 一塊一塊找（只算上下左右相連的）
+            while (a < z) {
+                const o = st[a++], i = o % NX;
+                if (i > 0 && !seen[o - 1] && m[o - 1] === v) { seen[o - 1] = 1; st[z++] = o - 1; }
+                if (i < NX - 1 && !seen[o + 1] && m[o + 1] === v) { seen[o + 1] = 1; st[z++] = o + 1; }
+                if (o >= NX && !seen[o - NX] && m[o - NX] === v) { seen[o - NX] = 1; st[z++] = o - NX; }
+                if (o + NX < d.length && !seen[o + NX] && m[o + NX] === v) { seen[o + NX] = 1; st[z++] = o + NX; }
+            }
+            if (z < 16) { for (let k = 0; k < z; k++) m[st[k]] = 1 - v; ch += z; }
+        }
+        if (!ch) break;
+    }
+    return m;
+}
+// 沿著 0 的地方描線（marching squares）、頭尾接起來、拿掉多餘的點（誤差 0.25 公尺以內）→ { p: [x, z, …], s: 每條從第幾點開始 }
+function mapTrace(d, NX, NY) {
+    const A = new Int32Array(NX * NY * 2).fill(-1), B = new Int32Array(NX * NY * 2).fill(-1), link = (a, b) => { if (A[a] < 0) A[a] = b; else B[a] = b; };
+    for (let j = 0; j + 1 < NY; j++) for (let i = 0; i + 1 < NX; i++) {       // 格子的四個邊：交點的編號＝下面、左邊那一格的編號 × 2（＋1＝直的邊）
+        const o = j * NX + i, c = (d[o] < 0 ? 1 : 0) | (d[o + 1] < 0 ? 2 : 0) | (d[o + NX + 1] < 0 ? 4 : 0) | (d[o + NX] < 0 ? 8 : 0); if (c === 0 || c === 15) continue;
+        const b = o * 2, l = o * 2 + 1, t = (o + NX) * 2, r = (o + 1) * 2 + 1, g = (p, q) => { link(p, q); link(q, p); };
         switch (c) {
-            case 1: case 14: g(L, B); break;
-            case 2: case 13: g(B, Rt); break;
-            case 3: case 12: g(L, Rt); break;
-            case 4: case 11: g(Rt, T); break;
-            case 6: case 9: g(B, T); break;
-            case 7: case 8: g(L, T); break;
-            case 5: g(L, T); g(B, Rt); break;
-            case 10: g(L, B); g(Rt, T); break;
+            case 1: case 14: g(l, b); break; case 2: case 13: g(b, r); break; case 3: case 12: g(l, r); break;
+            case 4: case 11: g(r, t); break; case 6: case 9: g(b, t); break; case 7: case 8: g(l, t); break;
+            case 5: g(l, t); g(b, r); break; case 10: g(l, b); g(r, t); break;
         }
     }
+    const pt = e => { const o = e >> 1, i = o % NX, j = (o - i) / NX, q = e & 1 ? o + NX : o + 1, f = d[o] / (d[o] - d[q]); return e & 1 ? [i + 0.5, j + 0.5 + f] : [i + 0.5 + f, j + 0.5]; };
+    const done = new Uint8Array(A.length), P = [], S = [];
+    const walk = e0 => {
+        const L = []; let e = e0, prev = -1;
+        while (e >= 0 && !done[e]) { done[e] = 1; L.push(pt(e)); const n = A[e] !== prev ? A[e] : B[e]; prev = e; e = n; }
+        if (L.length < 4) return;
+        if (e === e0) L.push(L[0]);                                             // 繞回起點：接起來
+        const keep = new Uint8Array(L.length), st = [[0, L.length - 1]]; keep[0] = keep[L.length - 1] = 1;
+        if (e === e0) { const m = L.length >> 1; keep[m] = 1; st[0] = [0, m]; st.push([m, L.length - 1]); }
+        while (st.length) {
+            const [a, b] = st.pop(), x = L[b][0] - L[a][0], y = L[b][1] - L[a][1], n = Math.hypot(x, y); let w = 0.25, at = -1;
+            for (let k = a + 1; k < b; k++) { const u = L[k][0] - L[a][0], v = L[k][1] - L[a][1], h = n > 1e-6 ? Math.abs(u * y - v * x) / n : Math.hypot(u, v); if (h > w) { w = h; at = k; } }
+            if (at > 0) { keep[at] = 1; st.push([a, at], [at, b]); }
+        }
+        S.push(P.length / 2); L.forEach((q, k) => { if (keep[k]) P.push(q[0], q[1]); });
+    };
+    for (let e = 0; e < A.length; e++) if (A[e] >= 0 && B[e] < 0) walk(e);     // 先走有頭有尾的（碰到模型邊界的），再走繞一圈的
+    for (let e = 0; e < A.length; e++) if (A[e] >= 0) walk(e);
+    return { p: new Float32Array(P), s: new Uint32Array(S) };
 }
-function buildMapPixels(zf) {
-    const NX = S.NX, NY = S.NY, W = NX * MAP_PX, H = NY * MAP_PX, a = new Float32Array(W * H), bm = new Uint8Array(NX * NY);
-    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const x = i + 0.5, z = j + 0.5; bm[j * NX + i] = S.Top(x, z) > S.Ground(x, z) + 2.5 ? 1 : 0; }
-    contour(a, W, H, NX, NY, k => bm[k] === 1, 1.4, 0.95);
+function buildMapLines(zf) {
+    const NX = S.NX, NY = S.NY, m = new Uint8Array(NX * NY), r = {};
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) { const x = i + 0.5, z = j + 0.5; m[j * NX + i] = S.Top(x, z) > S.Ground(x, z) + 2.5 ? 1 : 0; }
+    const b = mapTrace(mapField(mapClean(m, NX, NY), NX, NY), NX, NY); r.bp = b.p; r.bs = b.s;
     if (zf && zf.length >= 16 + NX * NY) {
         const dv = new DataView(zf.buffer, zf.byteOffset, zf.byteLength);
-        if (dv.getInt32(4, true) === NX && dv.getInt32(8, true) === NY) contour(a, W, H, NX, NY, k => (zf[16 + k] & 3) === 0, 1.4, 0.6);   // 雞南山（E1）的邊界：淡一點的線
+        if (dv.getInt32(4, true) === NX && dv.getInt32(8, true) === NY) { const e = mapTrace(mapField(mapClean(m.map((_, k) => (zf[16 + k] & 3) === 0 ? 1 : 0), NX, NY), NX, NY), NX, NY); r.ep = e.p; r.es = e.s; }
     }
-    const m = 1.5 * MAP_PX;                                                    // 模型邊界（往內縮一點）
-    seg(a, W, H, m, m, W - m, m, 1.4, 0.9); seg(a, W, H, W - m, m, W - m, H - m, 1.4, 0.9);
-    seg(a, W, H, W - m, H - m, m, H - m, 1.4, 0.9); seg(a, W, H, m, H - m, m, m, 1.4, 0.9);
-    const out = new Uint8Array(W * H);
-    for (let j = 2; j < H - 2; j++) for (let i = 2; i < W - 2; i++) out[j * W + i] = Math.round(Math.min(Math.max(a[j * W + i], 0), 1) * 255);   // 0.63 最外兩圈清空
-    return out;
+    return r;
 }
 const transfers = r => { const t = []; if (r) for (const v of Object.values(r)) { if (v instanceof ArrayBuffer) t.push(v); else if (ArrayBuffer.isView(v)) t.push(v.buffer); } return [...new Set(t)]; };
 onmessage = async e => {

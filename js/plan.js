@@ -38,7 +38,7 @@ export const Plan = {
         if (fu.length >= 16 && fu[3] === 70) { const w = fd.getInt32(4, true), h = fd.getInt32(8, true); this.Fine = { w, h, b: fu.slice(16, 16 + w * h) }; }
         this.anchors();
     },
-    // 規劃圖的標籤釘在哪：E1 釘在雞南山西段、緩衝帶釘在中段（兩個標籤才不會疊在一起），其他兩區用重心；
+    // 規劃圖的標籤釘在哪：E1 釘在雞南山西段、緩衝帶釘在中段（兩個標籤才不會疊在一起；都在那一條的正中間），其他兩區用重心；
     //   找離目標點最近、周圍 3×3 都是這一區的格子
     anchors() {
         const { GW, GH, GC, Grid } = this; this.anc = [];
@@ -47,7 +47,7 @@ export const Plan = {
             for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) if (Grid[j * GW + i] === z) { sx += i; sy += j; n++; }
             if (!n) { this.anc.push([300, 250]); continue; }
             let cx = sx / n, cy = sy / n, best = 1e9, bi = cx | 0, bj = cy | 0;
-            if (z === 0) { cx = 110 / GC; cy = 490 / GC; } else if (z === 1) { cx = 330 / GC; cy = 420 / GC; }
+            if (z === 0) { cx = 110 / GC; cy = 470 / GC; } else if (z === 1) { cx = 330 / GC; cy = 440 / GC; }
             for (let j = 1; j < GH - 1; j++) for (let i = 1; i < GW - 1; i++) {
                 let all = true;
                 for (let dj = -1; dj <= 1 && all; dj++) for (let di = -1; di <= 1; di++) if (Grid[(j + dj) * GW + i + di] !== z) { all = false; break; }
