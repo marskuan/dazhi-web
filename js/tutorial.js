@@ -453,7 +453,7 @@ function buildPages() {
     const scatter = (g, c, w, h, seed) => { const r = Rng(seed), o = []; while (o.length < 64) { const x = (r.next() - 0.5) * w, y = (r.next() - 0.5) * h, q = edge(x, y, w, h); if (q > 0.7 && q < 1 && r.next() > (q - 0.7) * 2.2) o.push(SDot(g, va(c, V(x, y)), 3 + r.next() * 3, Al(W, 0.75))); } return o; };
     // 8 地圖：左下平面圖、右上 3D 圖；點一下放大
     {
-        const p = NewPage('地圖', '按「地圖」：左下角是平面圖；\n在街景裡，右上角還有一張 3D 的。\n點一下放大，兩指縮放、單指拖曳；\n再點一下縮回去。小的可以拖著走。', 6.6);
+        const p = NewPage('地圖', '按「地圖」：左下角是平面圖；\n在街景裡，右上角還有一張 3D 的。\n點一下放大：單指拖曳、兩指縮放，\n3D 的還能用兩指轉。再點一下縮回去。', 5.8);
         const s = p.stage, d3 = houses(s);
         d3.pos = V(150, 112);                                                          // 右上角留給叉
         const frame = SBox(s, V(0, 0), V(1, 1), 26, Al(W, 0.9)), dust = SNode(s); scatter(dust, V(0, 0), 460, 376, 31); const view = SNode(s); view.clip = true;
@@ -465,7 +465,7 @@ function buildPages() {
         const me = SDot(view, V(0, 0), 10, W), ra = SLine(view, 3, W), rb = SLine(view, 3, W);
         const r1 = SRing(s, V(0, 0), 40, W), f1 = SFinger(s), f2 = SFinger(s);
         p.tick = t => {
-            const mv = Ez(Ph(t, 5.2, 6.0)), cS = vl(V(-191, -145), V(191, -145), mv), zS = V(170, 102), cB = V(0, 0), zB = V(460, 376);
+            const cS = V(-191, -145), zS = V(170, 102), cB = V(0, 0), zB = V(460, 376);
             const big = Ez(Ph(t, 0.8, 1.25)) * (1 - Ez(Ph(t, 4.2, 4.6))), fc = vl(cS, cB, big), fz = vl(zS, zB, big);
             d3.alpha = 1 - Ph(big, 0, 0.4); dust.alpha = Ph(big, 0.5, 1); dust.scale = 0.6 + 0.4 * big;
             frame.pos = fc; frame.w = fz[0]; frame.h = fz[1]; frame.alpha = 1 - Ph(big, 0, 0.6);
@@ -480,8 +480,7 @@ function buildPages() {
             if (t < 1.4) { p1 = Mv(t, 0.2, 0.6, V(-40, -60), cS); a1 = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.0, 1.2)); dn = t > 0.65 && t < 0.78; }
             else if (t < 2.8) { const e = Ez(Ph(t, 1.7, 2.6)); p1 = va(cB, vl(V(-30, -20), V(-130, -90), e)); p2 = vm(p1, -1); a1 = a2 = Ph(t, 1.4, 1.6) * (1 - Ph(t, 2.6, 2.8)); dn = true; }
             else if (t < 3.9) { p1 = va(cB, vl(V(60, -20), V(-60, 40), Ez(Ph(t, 2.8, 3.7)))); a1 = Ph(t, 2.8, 2.9) * (1 - Ph(t, 3.7, 3.85)); dn = true; }
-            else if (t < 4.7) { p1 = V(40, -40); a1 = Ph(t, 3.85, 3.95) * (1 - Ph(t, 4.35, 4.55)); dn = t > 4.05 && t < 4.18; }
-            else { p1 = t < 5.15 ? Mv(t, 4.75, 5.05, V(-60, -40), cS) : cS; a1 = Ph(t, 4.75, 4.9) * (1 - Ph(t, 6.05, 6.25)); dn = t > 5.1 && t < 6.05; }
+            else { p1 = V(40, -40); a1 = Ph(t, 3.85, 3.95) * (1 - Ph(t, 4.35, 4.55)); dn = t > 4.05 && t < 4.18; }
             SetFg(f1, p1, a1, dn); SetFg(f2, p2, a2, true);
             SetRip(r1, t < 2 ? V(-191, -145) : V(40, -40), t < 2 ? Ph(t, 0.7, 1.25) : Ph(t, 4.1, 4.65));
         };

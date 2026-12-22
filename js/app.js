@@ -472,9 +472,10 @@ function camBasis() {
 // 畫幾份（一份約 26 萬顆，滿的是 13 份）：跑得動就一直是滿的。每秒不到 12 張才少畫，有餘力（超過 13.2 張）就補回來，最少也有 4 份；一點一點增減，看不出跳動
 //   0.72：粒子優先，畫得比較快省下來的時間拿去畫更多粒子（原本不到 15 張就少畫）。份數停穩了才量快慢，照差多少補多少：邊變邊量會減過頭。每次量的時候，最慢的那一張不算（偶爾卡一下不減粒子）；只慢一點點的，連兩次都慢才減
 //   busy＝剛走進來、走路、調顏色的波紋（那幾秒要算的比較多）：不補，慢到每秒不到 9 張才少畫，結束後馬上回到之前的份數
+//   demo＝0.73 DEMO：一直在波動，等不到結束 → 照忙的時候的標準（9 張），有餘力（超過 10.5 張）就補
 //   這支手機跑得動幾份會記下來，下次一走進街景就從那裡開始
 const COPY_MIN = 4, COPY_KEY = 'dz.copies2', copyStore = !Q.has('nosave') && !Q.has('shot');
-function adaptCopies(dt, busy) {
+function adaptCopies(dt, busy, demo = false) {
     if (st.fixedCopies > 0) { st.copyNow = st.fixedCopies; return; }
     if (st.copyNow < 0) { let v = 0; try { v = copyStore ? +localStorage.getItem(COPY_KEY) : 0; } catch (e) { } st.copyNow = st.copyAim = v >= COPY_MIN && v < K.COPIES ? v : K.COPIES; }
     const d = Math.min(dt, 0.25); st.copyDt += (d - st.copyDt) * 0.1;
@@ -488,7 +489,7 @@ function adaptCopies(dt, busy) {
             const fps = (st.copyCnt - 1) / (st.copyTick - st.copyMax), lim = busy ? 9 : 12, n = st.copyNow, a = st.copyAim; st.copyTick = st.copyCnt = st.copyMax = 0;
             st.copySlow = fps < lim ? st.copySlow + 1 : 0;
             if (fps < lim && (st.copySlow > 1 || fps < lim * 0.85)) st.copyAim = Math.max(COPY_MIN, Math.min(a, n * Math.min(Math.max(fps / lim, 0.8), 0.95)));
-            else if (!busy && fps > 13.2) st.copyAim = Math.min(K.COPIES, n * Math.min(fps / 12.6, 1.35));
+            else if (busy ? demo && fps > 10.5 : fps > 13.2) st.copyAim = Math.min(K.COPIES, n * Math.min(fps / (busy ? 10 : 12.6), 1.35));
             if (copyStore && !busy && st.copyAim !== a) try { localStorage.setItem(COPY_KEY, st.copyAim.toFixed(1)); } catch (e) { }
         }
     }
@@ -590,8 +591,8 @@ function frameAt(now) {
 
     if (pl) {
         st.fxIn += dt;
-        const enterMix = EnterMix(st.fxIn), fxT = tNow % 600;
-        adaptCopies(dt, (st.walkT < 1 && !!st.old) || enterMix > 0.02 || U._DzCwK[0] > 0.5);
+        const dm = ui.demo, enterMix = Math.max(EnterMix(st.fxIn), dm ? dm.fly : 0), fxT = tNow % 600;
+        adaptCopies(dt, !!dm || (st.walkT < 1 && !!st.old) || enterMix > 0.02 || U._DzCwK[0] > 0.5, !!dm);
         if (st.walkT < 1 && st.old) {
             st.walkT = Math.min(st.walkT + dt / st.walkDur, 1);
             // DzSkyMode.AppendWalk（立體粒子）：鏡頭直接從出發地穿過粒子飛到目的地，兩地的粒子在路上一顆一顆換手
@@ -680,6 +681,8 @@ function modelHit(o, d) {
     return best < 1e9 ? [(o[0] + d[0] * best) * 2500, (o[1] + d[1] * best - 0.008) * 2500, (o[2] + d[2] * best) * 2500] : null;   // y＝比平地（8 mm）高多少
 }
 function frameTable(tNow, dt) {
+    const dm = ui.demo, A = Plan.A, g = dm && dm.touch, at = (x, z) => [A.x0 + A.w * x, A.z0 + A.h * z];
+    TouchPlay.ghost(g ? { p: at(g.x, g.z), k: dm.k, rip: g.rip, r: at(g.rx, g.rz), c: at(g.tx, g.tz), a: 2.2 * g.twist * g.tw * dm.k, rad: 0.3 * Math.min(A.w, A.h) } : null);        // 0.73 DEMO：自己動的手指
     applyParams(); applyTableParams(); Modes.update(dt); TouchPlay.update(dt, tNow);
     U._DzBright = prm.bright * (1 - Plan.DFade);                // 0.55 規劃圖：光點淡掉，只看分區
     if (st.fixedTime < 0) ColorWave.Push(tNow, prm.temp, prm.hue, prm.sat);
@@ -751,7 +754,7 @@ function refreshUI() {
     const num = (v, unit, name) => '<div><b>' + v + (unit && '<small>' + unit + '</small>') + '</b>' + name + '</div>', row = (k, v) => '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>';
     ui.setInfo('<div class="hd"><b class="h">' + esc(placeText()) + '</b><span class="d">' + (lt.getMonth() + 1) + '/' + lt.getDate() + ' ' + when + '</span></div>'
         + '<div class="n">' + num(frame.sqm.toFixed(1), '', '天空暗度') + num(Nelm(frame.eyeSqm).toFixed(1), '等', '最暗看得到的星') + (st.stars ? num(st.visible, '顆', '看得到的星') : '') + '</div><dl>'
-        + (Plan.On ? row('我的設計', '照明分區＋全臺北夜空額度，往上的光約四成') : '')
+        + (Plan.On && !ui.demo ? row('我的設計', '照明分區＋全臺北夜空額度，往上的光約四成') : '')
         + (pl && pl.panoInfo ? row('實景照片', pl.panoInfo.who + '／Panoramax，CC\u00a0BY\u2011SA\u00a04.0') : '')
         + (win.name ? row('地面顏色', 'Copernicus Sentinel\u20112 衛星影像（10 公尺一格）') + row('樹高', 'Meta／World Resources Institute，CC\u00a0BY\u00a04.0') + row('地形、房子', '內政部') : row('空拍影像', '內政部國土測繪中心（NLSC）')) + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
 }

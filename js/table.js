@@ -387,8 +387,11 @@ export const TouchPlay = (() => {
         onHaptic: null,       // ('touch'｜'tick'｜'tap'｜'double')：震動，時機跟 App 的 DzTouchPlay 一樣
         onScene: null,        // ()：手指碰到模型（不是介面）：原本會把開著的滑桿卡收起來（ui.Close）
         hitTest: null,        // (sx, sy) → [x, z] 或 null：有給的話，漩渦中心用「兩指中間那一點」打到的地面（跟原本一樣）；沒給就用兩指各自那一點的中間
-        down, move, up, update, reset,
+        down, move, up, update, reset, ghost,
     };
+    // 0.73 DEMO：自己動的手指。每幀給一次 { p 手指在哪、k 用力幾成、rip 換一個數就炸開一圈、r 在哪炸開、c a rad 漩渦的中心、角度、半徑 }，null＝沒有；真的手指碰到模型就讓給真的
+    let gh = null, ghRip = -1;
+    function ghost(g) { gh = g; if (!g) ghRip = -1; }
     const planeY = () => 0.008 / Math.max(tablePrm.meter, 1e-6);
     function put(id, x, z, sx, sy) {
         const t = touches.get(id); if (!t) return null;
@@ -478,11 +481,18 @@ export const TouchPlay = (() => {
         for (const t of list) t.phase = t.began ? BEGAN : t.ended ? ENDED : MOVED;
         const n = list.length;
         if (n === 1) oneFinger(list[0], dt, time);
+        else if (n === 0 && gh) {
+            const p = [gh.p[0], planeY(), gh.p[1]]; if (!haveLast) { lastP = p; haveLast = true; }
+            vel = vel.map((v, i) => v + (clamp((p[i] - lastP[i]) / dt, -150, 150) - v) * 0.35); lastP = touchP = p; strength = moveTowards(strength, gh.k, dt / 0.3);
+            if (time - lastRipT > 0.5) { addRipple(p, 0.55 * gh.k, time); lastRipT = time; }                     // 沿路留下小波紋
+            if (gh.rip !== ghRip) { ghRip = gh.rip; addRipple([gh.r[0], 0, gh.r[1]], 1.4 * gh.k, time); }        // 每一拍炸開一圈大的
+        }
         else { haveLast = false; strength = moveTowards(strength, 0, dt / 0.6); const k = Math.exp(-dt * 4); vel = [vel[0] * k, vel[1] * k, vel[2] * k]; }
         if (n === 2) twoFingers(list[0], list[1]);
         else {
             mode2 = 0; scene2 = false; d0 = 0;
             twistAng *= Math.exp(-dt * 1.4);             // 放開後慢慢轉回來
+            if (n === 0 && gh) { twistAng = gh.a; twistC = gh.c; twistRad = gh.rad; }
         }
         push(time);
         for (const t of list) {                          // 這一幀看過了：放開的拿掉（同一幀內按下又放開的，下一幀才算放開）
