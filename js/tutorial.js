@@ -483,7 +483,7 @@ export const U = () => Math.min(Math.max(Math.min(innerWidth, innerHeight) / 108
 
 // 0.68 排版：標題和內文都靠左，跟插圖的左邊對齊；頁碼靠右、跟標題同一行（Adobe Fonts 的標題列就是這樣排）。字級見 dock.js
 const STW = 600, STH = 440, PAD = 42, TUT_R = 74;
-const TTL_H = 80, NUM_W = 140, BODY_H = 230, G2 = 20, G4 = 26, G5 = 29;   // G4、G5＝扣掉字上下本來就有的空，看得到的都是 42
+const TTL_H = 80, NUM_W = 140, BODY_H = 230, G2 = 20, G4 = 26, G5 = 34;   // G4、G5＝扣掉字上下本來就有的空，看得到的都是 42
 const CSS = `
 #dz-tbtn { left: calc(42 * var(--u) + env(safe-area-inset-left)); top: calc(42 * var(--u) + env(safe-area-inset-top)); width: calc(116 * var(--u)); height: calc(116 * var(--u)); display: grid; place-items: center; padding: 0; color: rgb(245,245,247); cursor: pointer; z-index: 39; }
 #dz-tut { inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: none; }

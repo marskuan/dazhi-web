@@ -115,7 +115,7 @@ const CSS = `
 .dz-th { position: absolute; top: 50%; width: calc(40 * var(--u)); height: calc(40 * var(--u)); margin: calc(-20 * var(--u)) 0 0 calc(-20 * var(--u)); border-radius: 50%; background: ${C.t}; border: calc(3 * var(--u)) solid ${C.s}; background-clip: padding-box; }
 /* 分頁（大小、特效）和六種動態：選到的都是同一種灰底 */
 .dz-tabs, .dz-modes { position: absolute; display: flex; left: calc(12 * var(--u)); right: calc(12 * var(--u)); gap: calc(6 * var(--u)); }
-.dz-tabs, .dz-modes { top: 0; bottom: 0; }
+.dz-tabs, .dz-modes { top: 1px; bottom: -1px; }                       /* 卡片的框線佔 1 px：灰底離上面才會跟左右一樣寬 */
 .dz-tab, .dz-mode { flex: 1; margin: 0; border: 0; background: none; color: ${C.d}; font: inherit; font-size: var(--t2); cursor: pointer; position: relative; padding: 0; border-radius: calc(${R - 12} * var(--u)); }
 .dz-tab.on, .dz-mode.on { background: ${C.tile}; color: ${C.t}; }
 .dz-tab b { position: absolute; left: 0; right: 0; top: calc(12 * var(--u)); line-height: var(--l2); font-weight: 400; white-space: nowrap; }
@@ -184,6 +184,7 @@ body[data-mode=street][data-from=table] #dz-exit { display: flex; }
 #dz-zl .ln { position: absolute; left: -.5px; width: 1px; bottom: 0; transform-origin: 50% 100%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
 #dz-zl .dt { position: absolute; left: calc(-5 * var(--u)); top: calc(-5 * var(--u)); width: calc(10 * var(--u)); height: calc(10 * var(--u)); border-radius: 50%; background: ${C.t}; box-shadow: 0 0 0 1px ${C.s}; }
 #dz-zl .pl { position: absolute; left: 0; top: 0; border-radius: calc(${R} * var(--u)); padding: calc(${M - 12} * var(--u)) calc(${M - 2} * var(--u)) calc(${M - 10} * var(--u)); text-align: left; white-space: nowrap; }
+#dz-zl.s .pl { padding: calc(14 * var(--u)) calc(${M - 2} * var(--u)) calc(15 * var(--u)); }
 #dz-zl .pl b { display: block; font-weight: 700; font-size: var(--t2); line-height: var(--l2); }
 #dz-zl .pl span { display: block; font-size: var(--t1); line-height: var(--l1); color: ${C.d}; }
 /* 0.59／0.60 小地圖＋0.61 小人 */
@@ -196,19 +197,20 @@ body[data-mode=street][data-from=table] #dz-exit { display: flex; }
 #dz-peg svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 body.shot .dz { display: none !important; }
 `;
+const hits = (p, q, b) => { let t0 = 0, t1 = 1; for (const a of [0, 1]) { const d = q[a] - p[a], l = b[a] + 1, h = b[a + 2] - 1; if (Math.abs(d) < 1e-6) { if (p[a] < l || p[a] > h) return false; } else { const x = (l - p[a]) / d, y = (h - p[a]) / d; t0 = Math.max(t0, Math.min(x, y)); t1 = Math.min(t1, Math.max(x, y)); } } return t0 < t1; };   // 線段有沒有穿過框
 
 // 規劃圖四個說明框的擺法：直拿＝模型上面一排、下面一排；橫拿＝模型左邊一直排、右邊一直排。
 //   框跟框、框跟模型都空 M；同一排對齊；線從點直直接到框（框推開太多才斜），不會穿過別的框、也不會互相交叉。
 //   sp＝四個點的位置（看不到的是 null）、wh＝框的寬高、mb＝模型在畫面上的範圍、safe＝可以放的範圍，都是 [左, 上, 右, 下]
 //   hole＝直拿時站在上面中間的小人 [左, 右, 下]（已經含空 M）：跟他同高的那一排分站兩邊
 //   stack（沒開相機、模型不會晃的時候）：點被框蓋住、線穿過別的框都要避開；直拿上下各一排放不下時，四個都排在模型的同一邊，疊兩排
-export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole = null) {
-    const g = M * u, E = 12 * u, r = R * u, i = pt ? 0 : 1, j = 1 - i;               // i＝一排裡面的方向，j＝離開模型的方向
+export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole = null, gap = M) {
+    const g = M * u, gi = gap * u, E = 12 * u, r = R * u, i = pt ? 0 : 1, j = 1 - i;               // i＝一排裡面的方向，j＝離開模型的方向
     const vis = [0, 1, 2, 3].filter(z => sp[z]), lo = safe[i], hi = safe[i + 2]; let win = null;
     const line = (ids, side, e) => {                                       // 一排：先各自對準自己的點，太近就推開到剛好 M
         const s = ids.map(z => wh[z][i]), a = ids.map((z, k) => clamp(sp[z][i] - s[k] / 2, lo, Math.max(lo, hi - s[k])));
-        if (ids.length === 2 && a[1] - a[0] - s[0] < g) {
-            const t = clamp((a[0] + a[1] - s[0] - g) / 2, lo, Math.max(lo, hi - s[0] - g - s[1])); a[0] = t; a[1] = t + s[0] + g;
+        if (ids.length === 2 && a[1] - a[0] - s[0] < gi) {
+            const t = clamp((a[0] + a[1] - s[0] - gi) / 2, lo, Math.max(lo, hi - s[0] - gi - s[1])); a[0] = t; a[1] = t + s[0] + gi;
         }
         return ids.map((z, k) => { const b = [0, 0, 0, 0]; b[i] = a[k]; b[i + 2] = a[k] + s[k]; b[j] = side ? e : e - wh[z][j]; b[j + 2] = side ? e + wh[z][j] : e; return [z, b]; });
     };
@@ -226,7 +228,6 @@ export function placeLabels(sp, wh, mb, safe, u, pt, prev, stack = false, hole =
         return c;
     };
     const cut = (p, a, q, b) => { const c = (o, v, w) => (v[0] - o[0]) * (w[1] - o[1]) - (v[1] - o[1]) * (w[0] - o[0]); return c(p, a, q) * c(p, a, b) < 0 && c(q, b, p) * c(q, b, a) < 0; };
-    const hits = (p, q, b) => { let t0 = 0, t1 = 1; for (const a of [0, 1]) { const d = q[a] - p[a], l = b[a] + 1, h = b[a + 2] - 1; if (Math.abs(d) < 1e-6) { if (p[a] < l || p[a] > h) return false; } else { const x = (l - p[a]) / d, y = (h - p[a]) / d; t0 = Math.max(t0, Math.min(x, y)); t1 = Math.min(t1, Math.max(x, y)); } } return t0 < t1; };   // 線段有沒有穿過框
     for (let m = 0; m < 1 << vis.length; m++) {
         const A = vis.filter((z, k) => !(m >> k & 1)), B = vis.filter((z, k) => m >> k & 1); if (A.length > 2 || B.length > 2) continue;
         for (let f = 0; f < 4; f++) {
@@ -510,7 +511,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA; if (toastA <= 0) { toastY = 0; return; }
         const u = U(), h = toastEl.offsetHeight / 2, mid = innerHeight / 2 - 60 * u, st = doc.body.dataset.mode === 'start' && doc.querySelector('.st-btns');
         const low = st ? st.getBoundingClientRect().top : innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapOn ? 2 * M + DH + mapSize(mapBig ? 1 : 0)[1] : M + DH) * u;
-        const top = saTop + (M + (skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h), to = y - h < top ? mid : y;   // 上面也沒位子（橫拿開大地圖）就留在中間
+        const top = saTop + (M + (st ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h), to = y - h < top ? mid : y;   // 上面也沒位子（橫拿開大地圖）就留在中間
         toastY = toastY ? toastY + (to - toastY) * Math.min(1, dt * 10) : to; toastEl.style.top = toastY + 'px';
     }
 
@@ -642,9 +643,9 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     for (const [e, s, f] of [[dline, '拉出下面的按鈕', () => setDockHidden(false)], [tline2, '拉出上面的標題', () => setTopHidden(false)]]) {   // 鍵盤也按得到
         e.tabIndex = 0; e.setAttribute('role', 'button'); e.setAttribute('aria-label', s); e.addEventListener('keydown', k => { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); f(); } });
     }
-    let dockHid = false, dockTuck = false, topHid = false, eatClick = false, dockHT = 0, topHT = 0;
+    let dockHid = false, dockTuck = false, topHid = false, eatClick = false, dockHT = 0, topHT = 0, modeFree = 1, chipFree = 1;
     const sm = x => x * x * (3 - 2 * x);
-    function setDockHidden(h) { if (!h && dockTuck) { D.target = 0; H.heavy(); return; } if (dockHid === h) return; dockHid = h; if (h) { if (open) close(); H.double(); } else H.heavy(); }
+    function setDockHidden(h) { if (!h && dockTuck) { if (mapOn) mapBig = false; else D.target = 0; H.heavy(); return; } if (dockHid === h) return; dockHid = h; if (h) { if (open) close(); H.double(); } else H.heavy(); }
     function setTopHidden(h) { if (topHid === h) return; topHid = h; if (h) H.double(); else H.heavy(); }
     const SW = { id: null, zone: 0, x: 0, y: 0, done: false };
     const swStart = zone => e => {
@@ -673,15 +674,18 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     addEventListener('pointerup', e => swEnd(e, false)); addEventListener('pointercancel', e => swEnd(e, true));
     function tickFold(dt) {
         const sp = dt / 0.28;
-        dockTuck = skyHide && !open && !mapOn && !dockHid && D.target > 0.5 && !roomy();
+        dockTuck = !open && !dockHid && (skyHide && !mapOn && D.target > 0.5 && !roomy() || mapOn && mapBig && innerWidth > innerHeight && mapRoom(0) < 1.6 * 230);   // 後半：橫拿又很矮，地圖放大時按鈕列先收成一條線，不然只大一點點
         dockHT = moveTo(dockHT, dockHid || dockTuck ? 1 : 0, sp); topHT = moveTo(topHT, topHid ? 1 : 0, sp);
         const kd = sm(dockHT), kt = sm(topHT);
+        // 畫面很矮（手機橫拿、有網址列）時，高的滑桿卡會碰到上面那一排：標題、狀態先淡掉，卡片收起來就回來
+        const ct = open ? (innerHeight - saTop - saB - open.card.offsetHeight) / U() - 2 * M - DH : 1e9, free = (v, low) => moveTo(v, ct < low + G ? 0 : 1, sp * 1.5);
+        modeFree = free(modeFree, M + HT); chipFree = free(chipFree, M + HT + modeA * (HT + M));
         dock.style.transform = `translate(-50%, calc(${kd * (DH + 60)} * var(--u)))`;
         dock.style.opacity = 1 - kd; dock.style.pointerEvents = kd < 0.5 ? '' : 'none'; dock.style.visibility = kd < 1 ? '' : 'hidden';   // 看不到的就不要讓鍵盤選到
         dline.style.opacity = kd; dline.style.pointerEvents = kd > 0.5 ? 'auto' : 'none'; dline.style.visibility = kd > 0 ? '' : 'hidden';
-        chip.style.opacity = chipA * (1 - kt); chip.style.pointerEvents = chip.style.opacity > 0.5 ? 'auto' : 'none';
+        chip.style.opacity = chipA * chipFree * (1 - kt); chip.style.pointerEvents = chip.style.opacity > 0.5 ? 'auto' : 'none';
         chip.style.transform = `translate(-50%, calc(${modeA * (HT + M) - kt * 300} * var(--u)))`;   // 上方那顆在的時候，狀態膠囊往下讓一排
-        modeEl.style.opacity = modeA * (1 - kt); modeEl.style.pointerEvents = +modeEl.style.opacity > 0.5 ? 'auto' : 'none';
+        modeEl.style.opacity = modeA * modeFree * (1 - kt); modeEl.style.pointerEvents = +modeEl.style.opacity > 0.5 ? 'auto' : 'none';
         modeEl.style.transform = `translate(-50%, calc(${-kt * 300} * var(--u)))`;
         const tl = skyHide ? 0 : kt; tline2.style.opacity = tl; tline2.style.pointerEvents = tl > 0.5 ? 'auto' : 'none'; tline2.style.visibility = tl > 0 ? '' : 'hidden';
     }
@@ -774,16 +778,18 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         const u = U(), pt = innerHeight > innerWidth, W = innerWidth, m = M * u, low = open ? open.card : mapA > 0.5 ? mapEl : null;
         const up = !topHid, tops = [up && modeA > 0.5 && modeEl, up && chip.classList.contains('on') && chip].filter(Boolean), mb = (sp.box || [W / 2, innerHeight / 2, W / 2, innerHeight / 2]).slice();
         const safe = [saL + m, saTop + m + (pt ? Math.max(1, tops.length) : 1) * (HT + M) * u, W - saR - m, innerHeight - saB - (2 * M + DH + (60 - 2 * M - DH) * sm(dockHT)) * u];
+        const tiny = !pt && safe[3] - saTop - m < (2 * 199 + M) * u; zlEl.classList.toggle('s', tiny);   // 橫拿又很矮（手機瀏覽器有網址列）：兩個框疊不下，就把框裡和框間都縮成小的那一種，四個才都看得到
         if (!pt && safe[3] - safe[1] < 2 * zls[2].pl.offsetHeight + m) { safe[1] = saTop + m; safe[0] += (HT + M) * u; }        // 橫拿又太矮：從「?」那一排開始排，左邊讓開「?」
         const hole = pt && mapA > 0.5 ? [W / 2 - (42 + M) * u, W / 2 + (42 + M) * u, safe[1] + (124 + M) * u] : null;           // 直拿：小人站在上面中間，框可以站他兩邊
         if (pt) { if (low) safe[3] -= low.offsetHeight + m; }                                                                  // 直拿：滑桿或小地圖在下面
         else for (const e of [low, ...tops]) if (e) { const h = e.offsetWidth / 2; mb[0] = Math.min(mb[0], W / 2 - h - (e === mapEl && pegX < -1 ? (M + 84) * u : 0)); mb[2] = Math.max(mb[2], W / 2 + h); }   // 橫拿：框排在標題、狀態、滑桿、小地圖（和站在地圖旁邊的小人）的兩邊
-        const at = placeLabels(zls.map((L, z) => sp[z] || null), zls.map(L => [L.pl.offsetWidth, L.pl.offsetHeight]), mb, safe, u, pt, zlKey, !chip.dataset.s, hole), dp = devicePixelRatio || 1, px = v => Math.round(v * dp) / dp, mid = v => (Math.floor(v * dp) + 0.5) / dp;   // mid＝對在一格像素的正中間：四條線才會一樣粗
+        const at = placeLabels(zls.map((L, z) => sp[z] || null), zls.map(L => [L.pl.offsetWidth, L.pl.offsetHeight]), mb, safe, u, pt, zlKey, !chip.dataset.s, hole, tiny ? G : M), dp = devicePixelRatio || 1, px = v => Math.round(v * dp) / dp, mid = v => (Math.floor(v * dp) + 0.5) / dp;   // mid＝對在一格像素的正中間：四條線才會一樣粗
         const turn = !!at && at.key !== zlKey; zlKey = at ? at.key : -1; const k = a < 0.05 ? 1 : Math.min(1, dt * 10);
         // 點被自己的框、滑桿卡、小地圖或按鈕列蓋住，或框超出範圍：這一個先淡掉，位子夠了再出來（邊界留一點，才不會一直閃）
         //   框碰到別的東西（「?」、標題、狀態、滑桿、地圖、小人、按鈕列）也一樣。換排法（上下、左右對調）時不滑過去，先淡掉、換好位子再出來，才不會互相穿過
         const rect = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }, busy = zls.some(L => L.hop && L.o > 0);
         const cov = [low, dockHT < 0.5 ? dock : null].filter(Boolean).map(rect), obs = [...cov, ...[tut.btn, ...tops, mapA > 0.5 && peg].filter(Boolean).map(rect)];
+        const man = mapA > 0.5 ? rect(peg) : null; if (man) { man[0] += 11 * u; man[2] -= 11 * u; man[1] -= 12 * u; }   // 小人：只算畫出來的寬度（框比他寬），頭上多留一點
         zls.forEach((L, z) => {
             const p = sp[z]; if (!p) { L.d = null; L.o = 0; L.hop = false; return; }
             const e0 = L.hid ? 14 * u : 4 * u, inR = q => p[0] > q[0] - e0 && p[0] < q[2] + e0 && p[1] > q[1] - e0 && p[1] < q[3] + e0;
@@ -791,7 +797,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
             if (!L.d || k === 1 || (L.hop && L.o <= 0)) { L.d = t; L.hop = false; } else if (turn && Math.hypot(t[0] - L.d[0], t[1] - L.d[1]) > 24 * u) L.hop = true;
             if (!L.hop) L.d = L.d.map((v, n) => v + (t[n] - v) * k);
             const d = [L.d[0] - p[0], L.d[1] - p[1], L.d[2] - p[0], L.d[3] - p[1]], w = b[2] - b[0], h = b[3] - b[1];
-            L.hid = L.hop || (busy && !(L.o > 0)) || !!at.bad?.[z] || inR(b) || cov.some(inR) || b[1] < safe[1] - 3 || b[3] > safe[3] + 3 || obs.some(q => L.d[0] < q[2] + 2 && L.d[0] + w > q[0] - 2 && L.d[1] < q[3] + 2 && L.d[1] + h > q[1] - 2);
+            L.hid = L.hop || (mapOn && mapBig && !pt && !open) || (busy && !(L.o > 0)) || !!at.bad?.[z] || inR(b) || cov.some(inR) || b[1] < safe[1] - 3 || b[3] > safe[3] + 3 || obs.some(q => L.d[0] < q[2] + 2 && L.d[0] + w > q[0] - 2 && L.d[1] < q[3] + 2 && L.d[1] + h > q[1] - 2) || !!man && hits([L.d[2], L.d[3]], p, L.hid ? [man[0] - 4 * u, man[1] - 4 * u, man[2] + 4 * u, man[3] + 4 * u] : man);   // 最後：引線會劃過小人也先淡掉（劃過標題、地圖不管：手拿著看時會太常不見）。橫拿看大地圖時全部先收起來：點都在地圖後面
             L.o = moveTo(L.o ?? 0, L.hid ? 0 : 1, k === 1 ? 1 : dt * (L.hop ? 10 : 6)); L.r.style.opacity = L.o;
             const x = mid(p[0]), y = mid(p[1]); L.r.style.transform = `translate(${x}px, ${y}px)`; L.pl.style.transform = `translate(${px(p[0] + d[0]) - x}px, ${px(p[1] + d[1]) - y}px)`;
             L.ln.style.height = Math.hypot(d[2], d[3]) + 'px'; L.ln.style.transform = `rotate(${Math.atan2(d[2], -d[3])}rad)`;
@@ -821,11 +827,15 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
         }).catch(e => { console.warn('小地圖圖層失敗', e); mapJob = null; });
     }
     const topRows = () => topHid ? 0 : (modeA > 0.5) + chip.classList.contains('on');   // 模型畫面上面中間有幾排（標題、狀態）
+    function mapRoom(t) {                                                    // 大地圖有多高可以用（t＝1：按鈕列收成線時多出來的也算）
+        const pt = innerHeight > innerWidth, b = 2 * M + DH + (t ? (60 - 2 * M - DH) * sm(dockHT) : 0);
+        return (innerHeight - saTop - saB) / U() - b - (M + (skyHide ? (pt ? 2 : 1) : topRows()) * (HT + M) + (pt ? 124 + M : 0));
+    }
     function mapSize(k) {                                                    // k＝0 小地圖、1 大地圖
         const pt = innerHeight > innerWidth, AR = (NX - 3) / (NY - 3), wOf = (h, m) => (h - 2 * m) * AR + 2 * m, hOf = (w, m) => (w - 2 * m) / AR + 2 * m, sh = pt ? 270 : 230;   // 框的寬高照模型的比例算：線到框四邊都空一樣多（小地圖 G、大地圖 M）
         const max = pt ? hOf(Math.min(1080, innerWidth / U()) - 2 * M, M) : 640 * clamp(innerHeight / U() / 1080, 1, 1.5);
         // 大地圖最高到哪：直拿＝上面那排按鈕和小人下面；橫拿＝上面那排的下面（上面沒東西就到邊緣留 42），小人站旁邊
-        const top = M + (skyHide ? (pt ? 2 : 1) : topRows()) * (HT + M) + (pt ? 124 + M : 0), room = (innerHeight - saTop - saB) / U() - 2 * M - DH - top;
+        const room = mapRoom(1);
         const h = sh + (Math.min(max, Math.max(sh, room)) - sh) * k, m = G + (M - G) * k; return [wOf(h, m), h, m];
     }
     function layoutMap() {

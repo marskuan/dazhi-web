@@ -12,7 +12,7 @@ html, body { margin: 0; height: 100%; background: #000; color: #f5f5f7; overflow
 /* 截圖對照用：?shot 把介面全部藏起來 */
 body.shot #start, body.shot #load { display: none !important; }
 
-/* 開始畫面：只有兩行字（使用者 12-20 說的：不要標題、說明、外框、底色），主要那行白、另一行灰（橘色只給「打開的」和「正在調的」） */
+/* 開始畫面：只有兩行字（使用者 12-20 說的：不要標題、說明、外框、底色），主要那行橘、另一行灰（12-20 看過說可以的樣子） */
 #start { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center;
   padding: 24px calc(24px + env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
   background: #000; }
@@ -21,7 +21,7 @@ body.shot #start, body.shot #load { display: none !important; }
 #start button { display: block; width: 100%; font: inherit; cursor: pointer; height: 48px; padding: 0 16px; border: 0; background: none; text-align: center; }
 #start button:focus-visible { outline: 2px solid #f5f5f7; outline-offset: -2px; border-radius: 24px; }
 #start button:active { opacity: 0.6; }
-#start .st-main { color: #f5f5f7; font-size: 16px; font-weight: 700; }
+#start .st-main { color: #ffb36b; font-size: 16px; font-weight: 700; }
 #start .st-alt { color: #a1a1a6; font-size: 14px; }
 
 /* 開始畫面和載入中：App 的介面先不出來（提示要看得到：啟動失敗時說明原因） */

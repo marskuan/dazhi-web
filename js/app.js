@@ -146,8 +146,8 @@ async function startTable(useCam) {
             if (!Q.has('shot')) toast('在模型上點兩下可以走進街景', 5000);
         }, e => {
             console.error(e); pend.stop(); TM.mark('辨識失敗');
-            const why = { NotAllowedError: '（沒有開相機的權限）', SecurityError: '（沒有開相機的權限）', NotFoundError: '（找不到相機）', OverconstrainedError: '（找不到相機）', NotReadableError: '（相機正被別的程式使用）' }[e.name] || '';
-            toast('相機開不起來，改成用手轉著看' + why, 5000);               // 細節在 console，畫面上只講原因和接下來會怎樣
+            const cam = { NotAllowedError: '（沒有開相機的權限）', SecurityError: '（沒有開相機的權限）', NotFoundError: '（找不到相機）', OverconstrainedError: '（找不到相機）', NotReadableError: '（相機正被別的程式使用）' }[e.name];
+            toast(cam ? '相機開不起來，改成用手轉著看' + cam : /相機/.test(e.message) ? '這個瀏覽器開不了相機，改成用手轉著看' : '辨識資料載不下來，先用手轉著看', 5000);               // 細節在 console，畫面上只講原因和接下來會怎樣
         }).finally(() => { st.arPending = null; prefetchStreet(); });
     } catch (e) {                                                  // 下載失敗：回到開始畫面，可以再按一次
         console.error(e); st.arPending?.stop(); st.arPending = null; loadTicker(false); status(''); $('load').classList.add('off'); $('start').classList.add('on');
