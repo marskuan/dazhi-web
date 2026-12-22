@@ -550,7 +550,7 @@ export class Table {
         const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, o.idx, gl.STATIC_DRAW);
         this.occ = { vao, vb, ib, n: o.nt * 3 };
         gl.bindVertexArray(null);
-        this.occData = o; this.zoneMesh = null; this.zoneAnchors = this.zoneHull = null;   // 規劃圖第一次打開時才算每棟的分區
+        this.model = model; this.occData = o; this.zoneMesh = null; this.zoneAnchors = this.zoneHull = null;   // 規劃圖第一次打開時才算每棟的分區
 
         this.ready = true;
         return { points: m.n, subs: m.total, segments: m.segments, occTris: o.nt };
@@ -694,6 +694,9 @@ export class Table {
         U._DzCrispPxK = 0.6 * pxAng;                     // 實心點至少 1.2 像素寬
         U._DzGlowPxK = 0.75 * 4 * pxAng;                 // 柔焦層的點至少 1.5 個（1/4 貼圖的）像素
         const ex = { uVP: cam.uVP, uCamPos: cam.uCamPos, uCamR: cam.uCamR, uCamU: cam.uCamU, uObjToWorld: objToWorld, uTime: time, _DzLineK: 1 };
+        if (this.model !== 'T21') {                      // 新四塊大一倍，要站遠看：離超過 0.55 m 就少畫一些點（每顆自己的亂數決定，走近又全部回來），不然整片擠成白的
+            const c = cam.uCamPos, d = Math.hypot(c[0] - 0.25, c[1], c[2] - 0.1); ex._DzDensity = U._DzDensity * clamp(0.55 / d, 0.35, 1);
+        }
         const lineOn = (U._DzLine ?? 0) > 0.001;         // 線條亮度 0 的時候畫了也是加 0，就不畫
 
         // ---- 主畫面：遮擋 → 光點 → 線條（Unity 是場景裡的三個物件）
