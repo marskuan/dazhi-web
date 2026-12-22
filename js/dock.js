@@ -927,7 +927,7 @@ export function makeUI({ store: useStore = true, onExit, onGyro, onClose, mapPos
     let m3 = null, m3Job = null, m3Bad = !map3D, m3Yaw = 0, m3Pitch = M3P, m3R = 150, m3C = [0, 0], m3V = null, m3Key = '', m3At = null, m3E = 0, m3Asp = 1;
     function ensure3D() {
         if (m3 || m3Job || m3Bad) return;
-        m3Job = map3D().then(b => { const m = makeMap3D(m3Cv); if (!m) { m3Bad = true; return; } m.load(b); m3 = m; }).catch(e => { console.warn('3D 位置圖失敗', e); m3Bad = !(e instanceof TypeError); }).finally(() => { m3Job = null; });
+        m3Job = map3D().then(b => { const m = makeMap3D(m3Cv); if (!m) { m3Bad = true; return; } m.load(b); m3 = m; }).catch(e => { console.warn('3D 位置圖失敗', e); m3Bad = e.final !== false; }).finally(() => { m3Job = null; });      // 網路斷掉（final＝false）：恢復後會再抓；檔案壞掉才放棄
     }
     const rows = () => topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : (modeA > 0.5) + chip.classList.contains('on');   // 上面中間有幾排（街景：刻度尺、回到模型；模型：標題、狀態）
     const topRows = () => topHid ? 0 : (modeA > 0.5) + chip.classList.contains('on');
