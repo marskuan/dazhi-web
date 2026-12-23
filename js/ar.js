@@ -26,10 +26,11 @@ export class AR {
         this.video = null; this.rec = null; this.worker = null; this.ready = false; this.busy = false; this.net = false;
         this.w = 0; this.h = 0; this.vw = 0; this.vh = 0; this.fx = 0; this.fy = 0; this.cx = 0; this.cy = 0;
         this.hfov = 68.4;                                         // 相機長邊的視角（度）。網頁拿不到真正的相機參數，用一般手機主鏡頭的數值；A22 量到的是 68.4
-        this.pose = null; this.last = null; this.shownSize = [1, 1]; this.id = 0; this.sent = new Map();
+        this.pose = null; this.alpha = 0; this.sure = true; this.last = null; this.shownSize = [1, 1]; this.id = 0; this.sent = new Map();
         this.ori = null; this.oriOk = false; this.stats = { fps: 0, engMs: 0, netMs: 0, state: 0, conf: 0, source: 0 }; this.lastDone = 0;
         this.c2d = document.createElement('canvas'); this.ctx = this.c2d.getContext('2d', { willReadFrequently: true });
         this.onStatus = () => { }; this.edges = null; this.showEdges = false; this.sensor = 'gyro';
+        this.pieces = 15; this.focT = 0;                          // pieces：新四塊現在看得到哪幾片（1 A1、2 A2、4 B1、8 B2）
     }
     // 顯示卡上的東西（被收回之後會再呼叫一次）
     initGPU() {
@@ -47,7 +48,8 @@ export class AR {
 
     // 開始：rec＝測試用的錄影資料夾網址（手機錄的那種：frames.u8、gyro.csv、meta.csv、intrinsics.txt）；沒給就開相機
     async start({ rec = null, base = 'data/ar/', mesh = null, model = 'T21' } = {}) {
-        this.worker = new Worker(new URL('./ar.worker.js', import.meta.url), { type: 'module' });
+        this.model = model; this.worker = new Worker(new URL('./ar.worker.js', import.meta.url), { type: 'module' });
+        const net = this.netWorker = new Worker(new URL('./ar.net.js', import.meta.url), { type: 'module' }), ch = new MessageChannel();      // AI 自己一條執行緒，兩條之間拉一條專線
         const ready = new Promise((res, rej) => {
             this.worker.onmessage = e => {
                 const m = e.data;
@@ -57,8 +59,10 @@ export class AR {
                 else if (m.type === 'error') { console.error('辨識執行緒：' + m.text); this.busy = false; if (!this.ready) rej(new Error(m.text)); }
             };
             this.worker.onerror = e => rej(new Error(e.message || '辨識執行緒啟動失敗'));
+            net.onerror = e => { const text = e.message || 'AI 執行緒停了'; this.worker?.postMessage({ type: 'netdown', text }); rej(new Error(text)); };
         });
-        this.worker.postMessage({ type: 'init', base: new URL(base, location.href).href, model });
+        const at = new URL(base, location.href).href;
+        net.postMessage({ type: 'init', base: at, model, port: ch.port1 }, [ch.port1]); this.worker.postMessage({ type: 'init', base: at, model, port: ch.port2 }, [ch.port2]);
         if (mesh) this._edges(mesh);
         if (rec) await this._openRec(rec); else await this.openCam();
         await ready;
@@ -82,7 +86,7 @@ export class AR {
     }
     stop() {
         if (this.dead) return; this.dead = true; removeEventListener('deviceorientation', this.oriFn);
-        this.stream?.getTracks().forEach(t => t.stop()); this.worker?.terminate(); this.video = null; this.rec = null; this.worker = null; this.ready = false; this.pose = null;
+        this.stream?.getTracks().forEach(t => t.stop()); this.worker?.terminate(); this.netWorker?.terminate(); this.video = null; this.rec = null; this.worker = null; this.ready = false; this.pose = null;
         for (const t of [this.texA, this.texB]) this.gl.deleteTexture(t);
     }
 
@@ -149,7 +153,14 @@ export class AR {
     _send(gray, T, vio, up, ts, size, frameNo = -1) {
         const id = ++this.id; this.busy = true;
         this.sent.set(id, { size, frameNo, t: performance.now() });
-        this.worker.postMessage({ type: 'frame', id, gray: gray.buffer, w: this.w, h: this.h, fx: this.fx, fy: this.fy, cx: this.cx, cy: this.cy, T, vio, up, ts }, [gray.buffer]);
+        this.worker.postMessage({ type: 'frame', id, gray: gray.buffer, w: this.w, h: this.h, fx: this.fx, fy: this.fy, cx: this.cx, cy: this.cy, f0: this._focal0(), T, vio, up, ts }, [gray.buffer]);
+    }
+    // 焦距（網頁問不到，引擎看著模型自己校正）：這支手機、這種畫面大小上次校正好的，下次從那裡開始
+    _focKey() { return 'dz_foc_' + Math.max(this.vw, this.vh) + 'x' + Math.min(this.vw, this.vh); }
+    _focal0() { if (this.rec) return 0; try { const k = +localStorage.getItem(this._focKey()); return k > 0.7 && k < 1.4 ? k * this.fx : 0; } catch (e) { return 0; } }
+    _focSave(f, now) {
+        if (this.rec || now - this.focT < 4000) return; this.focT = now;
+        try { localStorage.setItem(this._focKey(), (f / this.fx).toFixed(4)); } catch (e) { }
     }
     _result(m) {
         const s = this.sent.get(m.id); this.sent.delete(m.id); this.busy = false;
@@ -160,16 +171,22 @@ export class AR {
         Object.assign(this.stats, { engMs: m.engMs, netMs: m.netMs || this.stats.netMs, state: m.state, conf: m.conf, source: m.source, frameNo: s.frameNo, npts: m.npts });
         this.last = m;
         const had = !!this.pose;
-        this.pose = m.state !== 0 ? { R: m.R, t: m.t, state: m.state, conf: m.conf } : null;
+        // 新四塊：引擎說「不確定」（狀態 3）或跟丟了，附的位置是猜的（差 20～300 像素）→ 光點留在最後一個確定的位置、0.15 秒淡掉（fade），認回來再淡入
+        const p = m.state !== 0 ? { R: m.R, t: m.t, state: m.state, conf: m.conf, f: m.f || this.fx } : null;      // f：算這個位置時用的焦距，畫的時候要用同一個
+        this.sure = m.pieces === undefined || m.state === 1 || m.state === 2;
+        if (this.sure) this.pose = p; else if (this.alpha <= 0) this.pose = null;
+        if (m.pieces !== undefined && m.state !== 0) this.pieces = m.pieces || 15;
+        if (m.f && m.state === 1) { if (!had) this.focT = now; else this._focSave(m.f, now); } else this.focT = now;      // 連續追蹤 4 秒才算數
         if (this.pose || this.rec || had) { const t = this.texA; this.texA = this.texB; this.texB = t; this.shownSize = s.size; }   // 顯示剛算完的那一張
     }
+    fade(dt) { this.alpha = !this.pose ? 0 : this.last && this.last.pieces === undefined ? 1 : Math.min(1, Math.max(0, this.alpha + (this.sure ? dt : -dt) / 0.15)); if (!this.sure && this.alpha <= 0) this.pose = null; return this.alpha; }      // 每一格叫一次：光點現在幾成亮
     reset() { this.worker?.postMessage({ type: 'reset' }); this.pose = null; }
     // 對照測試用：固定一張圖＋一個已知的相機參數和姿態（不開相機、不跑辨識）
     setStill(img, k, R, t) {
         const gl = this.gl;
         if (img) { gl.bindTexture(gl.TEXTURE_2D, this.texA); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img); }
         Object.assign(this, { w: k.w, h: k.h, vw: k.w, vh: k.h, fx: k.fx, fy: k.fy, cx: k.cx, cy: k.cy }); this.shownSize = [k.w, k.h];
-        this.pose = { R, t, state: 1, conf: 1 };
+        this.pose = { R, t, state: 1, conf: 1 }; this.sure = true; this.alpha = 1;
     }
 
     // ---- 畫相機畫面（填滿畫布，多的裁掉），回傳裁切比例給投影用
@@ -186,9 +203,9 @@ export class AR {
     // 現在顯示的那一張的相機（給光點的著色器用；世界＝光點座標，x 東、y 上、z 北，單位＝實體公尺）
     camera(cw, ch, near = 0.01, far = 20) {
         const p = this.pose; if (!p) return null;
-        const R = p.R, t = p.t, [sx, sy] = this.cover(cw, ch);
+        const R = p.R, t = p.t, [sx, sy] = this.cover(cw, ch), k = p.f ? p.f / this.fx : 1, fx = this.fx * k, fy = this.fy * k;
         const Rc = [R[0], R[1], -R[2], R[3], R[4], -R[5], R[6], R[7], -R[8]];      // X_cam＝Rc·X_content＋t
-        const A = 2 * this.fx / (this.w * sx), B = (2 * (this.cx + 0.5) / this.w - 1) / sx, C = 2 * this.fy / (this.h * sy), D = (2 * (this.cy + 0.5) / this.h - 1) / sy;
+        const A = 2 * fx / (this.w * sx), B = (2 * (this.cx + 0.5) / this.w - 1) / sx, C = 2 * fy / (this.h * sy), D = (2 * (this.cy + 0.5) / this.h - 1) / sy;
         const a = (far + near) / (far - near), b = -2 * far * near / (far - near);
         // clip＝P·(Rc·X＋t)：P 的四列＝(A,0,B,0)、(0,−C,−D,0)、(0,0,a,b)、(0,0,1,0)
         const row = (k0, k1, k2, k3) => [k0 * Rc[0] + k1 * Rc[3] + k2 * Rc[6], k0 * Rc[1] + k1 * Rc[4] + k2 * Rc[7], k0 * Rc[2] + k1 * Rc[5] + k2 * Rc[8], k0 * t[0] + k1 * t[1] + k2 * t[2] + k3];

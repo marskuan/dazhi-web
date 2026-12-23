@@ -6,7 +6,7 @@
 //     不夠遠就彈回原位；第一頁再往右拉有阻力；頁點跟著滑動的進度變亮
 //   0.72 教學的字全部用手寫字：清松手寫體1（作者 游清松 Jason Yu Ching Sung，SIL Open Font License 1.1），裁成用到的字、改名 DzHand；改了文字、有新的字要重新裁一次（data/README.md）
 import { icon } from './icons.js';
-import { manLines, STAND, heldPose, runPose, goPose, jumpAt, JUMP_LEN, MAN_FPS } from './man.js';
+import { manLines, STAND, heldPose, goPose, jumpAt, JUMP_LEN, MAN_FPS, windDots, WIND_MAX } from './man.js';
 const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand2.woff', import.meta.url).href;
 const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -116,7 +116,10 @@ function ink(ctx, n, ca, rev) {
         pencil(ctx, n, [[0, 0.46], [0, -0.34]].map(q), 1, 3.8, 0.6, rev);
         pencil(ctx, n, [[-0.62, 0.02], [0, 0.30], [0.62, 0.02]].map(q), 2, 3.8, 0.6, rev);
         pencil(ctx, n, [[-0.42, -0.94], [0, -0.22], [0.42, -0.94]].map(q), 3, 3.8, 0.6, rev);
-    } else if (n.kind === 'man') { if (rev > 0.5) { ctx.globalAlpha = ca; manInk(ctx, n, manLines(n.pose || STAND), 6.5); } }
+    } else if (n.kind === 'man') {
+        if (rev > 0.5) { ctx.globalAlpha = ca; manInk(ctx, n, manLines(n.pose || STAND), 6.5); }
+        if (n.wind) { const m = windDots(n.wind, 0, 1, 1, windAt); for (let i = 0; i < m; i++) { ctx.beginPath(); ctx.arc(windAt[i * 3], windAt[i * 3 + 1], windAt[i * 3 + 2], 0, 6.2832); ctx.fill(); } }      // wind＝粒子吹了多遠（0＝沒有）
+    }
     ctx.globalAlpha = 1;
 }
 // ---------------------------------------------------------------- 小人（0.76 重做）：骨架和動作在 man.js，這裡只負責用鉛筆把線畫出來
@@ -143,7 +146,7 @@ function manInk(ctx, n, P, w) {
     limb(ctx, n, H, 0, w * 0.92, 0.8, 0); limb(ctx, n, [P.body[1], P.body[0]], 1, w, 1, 0.7);
     P.arms.forEach((q, i) => limb(ctx, n, q, 2 + i, w, 0.72, 0.8)); P.legs.forEach((q, i) => limb(ctx, n, q, 4 + i, w, 0.8, 0.8));
 }
-const manNode = { id: 3, seed: 3 * 7919 }, manNode2 = { id: 4, seed: 9 * 7919 };
+const windAt = new Float32Array(WIND_MAX * 3), manNode = { id: 3, seed: 3 * 7919 }, manNode2 = { id: 4, seed: 9 * 7919 };
 // 畫面上的小人：P＝manLines() 算好的線、no＝第幾張（線跟著重描；站著的時候一直給同一個數字＝完全不動）。白線畫一次、再淡淡描第二次（沒有黑邊）
 export function drawMan(ctx, P, no, white, dust = 0, s = 1) {      // dust 0…1：落地時腳邊噴出去的幾條短線（s＝人縮到多小，短線不跟著縮）
     const keep = frameNo; frameNo = no; ctx.globalAlpha = 1; ctx.lineJoin = 'round';
@@ -226,7 +229,7 @@ function buildPages() {
     const NewPage = (title, body, len) => { const p = { title, body, len, stage: SNode(null), tick: null }; pages.push(p); return p; };
     // 1 對準模型
     {
-        const p = NewPage('對準模型', '按右上角的相機，把手機對著實體模型，\n哪個角度都可以。\n上方出現「已對準」之後，\n光點就會貼在模型上。', 4.6);
+        const p = NewPage('對準模型', '按右上角的相機，把手機對著實體模型，\n' + (/[?&]m=21\b/.test(location.search) ? '' : '一片到四片都行，') + '哪個角度都可以。\n上方出現「已對準」之後，\n光點就會貼在模型上。', 4.6);
         const s = p.stage, gy = -150;
         SetSeg(SLine(s, 3, Al(W, 0.5)), V(-270, gy), V(270, gy));
         const rnd = Rng(3), dots = [];
@@ -481,9 +484,9 @@ function buildPages() {
             SetRip(r1, t < 2 ? cS : V(40, -40), t < 2 ? Ph(t, 0.7, 1.25) : Ph(t, 4.85, 5.4));
         };
     }
-    // 9 小人：拎起來會亂晃、放到地圖上會跳下去；在街景裡往前走，他背對我們跑
+    // 9 小人：拎起來會亂晃、放到地圖上會跳下去；在街景裡往前走，他站著、粒子從前面吹到後面
     {
-        const p = NewPage('拖小人', '打開地圖，螢幕上方會出現小人。\n把他拎起來，放到地圖或模型上，\n他就會跳下去，走進那裡的街景。\n在街景裡往前走，他會背對你跑。', 8.6);
+        const p = NewPage('拖小人', '打開地圖，螢幕上方會出現小人。\n把他拎起來，放到地圖或模型上，\n他就會跳下去，走進那裡的街景。\n在街景裡往前走，光點往他後面跑。', 8.6);
         const s = p.stage, mp = SNode(s), mc = V(0, -86), mh = 220;
         scatter(mp, mc, 440, mh + 30, 12);
         const rnd = Rng(4);
@@ -497,13 +500,14 @@ function buildPages() {
         const swing = t => heldPose(Math.floor(t * MAN_FPS), 34 * Math.sin((t - 2.6) * 4.6) * Ph(t, 2.6, 2.9), 16 * Math.sin((t - 2.6) * 4.6 - 0.8), 0.9), back = swing(T1);
         p.tick = t => {
             const go = t >= T2, held = t >= 2.6 && t < T1, a = va(home, V(0, 40)), b = vs(drop, V(0, LIFT)), c = V(190, 20); let fp, fa, dn = false;
+            man.wind = go ? 1 + (t - T2) * 0.9 : 0;
             if (t < 2.6) { fp = Mv(t, 2.0, 2.45, V(190, 60), a); fa = Ph(t, 1.95, 2.15); }
             else if (held) { const u = Ez(Ph(t, 2.7, T1 - 0.1)); fp = va(va(vm(a, (1 - u) * (1 - u)), vm(c, 2 * (1 - u) * u)), vm(b, u * u)); fa = 1; dn = true; }
             else { fp = b; fa = 1 - Ph(t, T1 + 0.1, T1 + 0.4); }
             SetFg(f, fp, fa, dn);
             if (held) { man.pose = swing(t); pg.pos = va(fp, V(0, LIFT * Ph(t, 2.6, 2.8))); pg.scale = 1.12; man.col = W.slice(); }
             else if (t >= T1 && !go) { const q = jumpAt(Math.min(t - T1, JUMP_LEN), back); man.pose = q.pose; pg.pos = va(drop, V(0, q.h)); pg.scale = 1.12 * q.s; man.col = Al(W, 1 - Ph(t, T1 + JUMP_LEN + 0.05, T1 + JUMP_LEN + 0.25)); }
-            else if (go) { const u = Ph(t, T2, 8.6); man.pose = runPose(Math.floor((t - T2) * MAN_FPS), 0); pg.pos = V(0, lerp(-170, -96, u)); pg.scale = lerp(1.7, 1.15, u); man.col = Al(W, Ph(t, T2, T2 + 0.2)); }
+            else if (go) { man.pose = null; pg.pos = V(0, -150); pg.scale = 1.4; man.col = Al(W, Ph(t, T2, T2 + 0.2)); }
             else { man.pose = null; pg.pos = home; pg.scale = 1; man.col = W.slice(); }
             mp.alpha = 1 - Ph(t, T2 - 0.35, T2); rd.alpha = Ph(t, T2 - 0.15, T2 + 0.15);
             for (let k = 0; k < 4; k++) { const d = 1 + (((k - (t - T2) * 0.9) % 4) + 4) % 4 * 1.3, x = 290 / d, al = 0.8 * Ph(d, 1, 1.4) * (1 - Ph(d, 4.6, 6.2)); SetSeg(ls[k], V(-x, 60 - 250 / d), V(-x, 60 + 150 / d)); SetSeg(ls[k + 4], V(x, 60 - 250 / d), V(x, 60 + 150 / d)); SetA(ls[k], al); SetA(ls[k + 4], al); }

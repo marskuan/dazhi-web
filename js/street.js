@@ -35,6 +35,7 @@
 const f = Math.fround;
 const sqrt = Math.sqrt, abs = Math.abs, floor = Math.floor, ceil = Math.ceil;
 
+import { FarOn, FarPoints, HILLTOP } from './far.js';
 // ---------------------------------------------------------------- 常數
 export const MM = 2.5;
 export const NX = 600, NY = 500;
@@ -73,6 +74,8 @@ export const cfg = {
 
 // ---------------------------------------------------------------- 狀態（C# 的 static 欄位）
 export let Loaded = false;
+let orgX = 0, orgZ = 0;                 // 這個視窗的原點在整區的哪裡（公尺，遠景用）
+export function SetOrigin(x, z) { orgX = x; orgZ = z; }
 export let IsWin = false;       // 載入的是新四塊的街景視窗（不是原本大直街那一塊）
 export let PlainMM = 0;
 export let LoadInfo = '';
@@ -470,6 +473,8 @@ function WinAt(p, n) {
 // 街燈：先排路邊（離房子 2.5–3.5 m、而且旁邊夠寬），再補窄巷（離房子 1.2–2.5 m）；用固定的亂數順序挑，太近的不要；最後補山路
 const HILL_ROAD = [469.5, 496.8, 476.1, 485.6, 478.0, 471.9, 485.5, 456.1, 488.5, 444.3, 500.1, 433.4, 508.8, 425.9, 506.7, 406.8,
     507.7, 394.8, 507.5, 379.8, 507.4, 366.7, 506.2, 352.8, 503.7, 338.5, 501.1, 328.0, 493.5, 320.2, 489.4, 304.9].map(f);
+// 新視窗的山路路燈（glow_50/roads/hill_lamps.py：照片裡看得到的燈照真的位置，其他沿劍南路、自強隧道引道每 28 公尺一盞）：整區座標 x、z，朝馬路的方向 x、z。DzStreet.cs 同一份
+const HILL_LAMPS = [1043.7, 514.1, -0.03, -1.00, 1111.2, 524.2, 0.70, -0.72, 1141.9, 555.6, 0.70, -0.72, 1158.6, 569.8, 0.60, -0.80, 1184.2, 585.9, 0.60, -0.80, 900.2, 737.5, -0.24, -0.97, 955.1, 411.0, 0.96, -0.27, 964.0, 438.0, 0.94, -0.35, 973.9, 464.2, 0.94, -0.35, 985.9, 492.7, 0.71, -0.70, 1012.6, 507.5, 0.43, -0.90, 1070.7, 511.2, -0.25, -0.97, 1094.2, 510.9, 0.36, -0.93, 1204.1, 596.0, 0.24, -0.97, 1235.1, 590.8, -0.63, -0.78, 1224.8, 660.3, 0.04, -1.00, 1196.8, 658.1, 0.04, -1.00, 1169.0, 658.0, 0.00, -1.00, 1139.5, 656.2, 0.33, -0.94, 1113.0, 647.0, 0.33, -0.94, 1087.7, 644.9, -0.06, -1.00, 1060.0, 647.3, -0.09, -1.00, 1033.7, 652.0, -0.30, -0.95, 1015.9, 669.9, -0.72, -0.69, 996.1, 689.8, -0.72, -0.69, 973.0, 708.8, -0.40, -0.92, 947.9, 720.1, -0.48, -0.88, 921.2, 732.1, -0.23, -0.97, 870.8, 750.8, -0.52, -0.86, 851.1, 779.4, -0.89, -0.46, 834.7, 803.7, -0.74, -0.67, 815.1, 823.8, -0.74, -0.67, 794.8, 843.8, -0.66, -0.76, 763.4, 840.3, 0.63, -0.78, 746.5, 833.0, -0.34, -0.94, 723.1, 842.7, -0.70, -0.71, 707.9, 862.1, -0.95, -0.30, 879.4, 868.2, -0.12, 0.99, 568.3, 496.9, -0.56, -0.83, 530.1, 494.5, 0.72, 0.69, 534.1, 531.0, -0.90, -0.44, 504.0, 549.6, 0.97, 0.24, 445.1, 544.5, 1.00, 0.08, 471.9, 520.6, -0.97, -0.24, 460.2, 486.6, 0.90, 0.43, 492.7, 471.2, -0.90, -0.44, 484.2, 435.9, 0.90, 0.44, 816.6, 444.8, -0.31, -0.95, 789.8, 453.0, -0.31, -0.95, 762.5, 461.1, -0.27, -0.96, 733.3, 468.2, -0.10, -1.00, 705.0, 470.1, -0.07, -1.00, 675.3, 448.1, 0.07, 1.00, 649.2, 476.1, -0.07, -1.00, 589.9, 454.9, 0.19, 0.98, 599.1, 398.1, 0.91, -0.40, 604.9, 419.6, 1.00, 0.05, 621.0, 453.2, -0.87, -0.50, 568.6, 464.8, 0.33, 0.94, 536.8, 459.2, -0.48, 0.88, 522.0, 444.7, -0.88, 0.47].map(f);
 function StreetLamps(dh, outP, outBase) {
     const GAP = 22, gx = ceil(f(NX / GAP)) + 1, gy = ceil(f(NY / GAP)) + 1;
     const cell = new Array(gx * gy).fill(null);
@@ -535,6 +540,13 @@ function StreetLamps(dh, outP, outBase) {
             acc = f(acc - len);
         }
     }
+    if (cfg.ROAD_LAMPS && IsWin)
+        for (let i = 0; i + 3 < HILL_LAMPS.length; i += 4) {
+            const x = f(HILL_LAMPS[i] - orgX), z = f(HILL_LAMPS[i + 1] - orgZ); if (x < 4 || z < 4 || x >= NX - 4 || z >= NY - 4) continue;
+            const q = (z | 0) * NX + (x | 0); if (dh[q] < 1 || Near(x, z, 18)) continue;
+            const cc = (f(z / GAP) | 0) * gx + (f(x / GAP) | 0); (cell[cc] || (cell[cc] = [])).push(x, z);
+            outP.push(V3(x, f(hG[q] + 8), z)); outBase.push(hG[q]); lampOut.push(V3(HILL_LAMPS[i + 2], 0, HILL_LAMPS[i + 3])); nRoadLamps++;
+        }
 }
 
 // 每格離最近的房子幾公尺（兩趟掃描的近似距離）
@@ -843,6 +855,11 @@ export function LoadPanos(txt) {
         }
     Panos = l;
 }
+// 新四塊的清單（M50_pmx.txt）是整區座標：挑出落在這個視窗裡的，換成視窗自己的座標
+export function PanosIn(txt, ox, oz) {
+    if (txt == null) return null;
+    return txt.split('\n').map(l => l.split('\t')).filter(s => s.length >= 9 && s[1] - ox > 3 && s[1] - ox < NX - 3 && s[2] - oz > 3 && s[2] - oz < NY - 3).map(s => [s[0], (s[1] - ox).toFixed(2), (s[2] - oz).toFixed(2), ...s.slice(3)].join('\t')).join('\n');
+}
 // 回傳 Panos 的索引（−1＝沒有）
 export function NearestPano(x, z, maxD) {
     x = f(x); z = f(z); maxD = f(maxD);
@@ -930,7 +947,7 @@ export function OpenAt(x, z, r) { x = f(x); z = f(z); return Inside(x, z) && Ope
 // 回傳 { stand, kind }（kind：0 Street、1 House、2 Hill）
 export function Place(hit, snap = true) {
     hit = inV3(hit);
-    const pk = snap ? NearestPano(hit.x, hit.z, PANO_SNAP) : -1;
+    const pk = snap ? NearestPano(hit.x, hit.z, FarOn() && Ground(hit.x, hit.z) > HILLTOP ? 14 : PANO_SNAP) : -1;      // 山上：點在路上才站到拍照點，其他地方找視野好的（far.js 的 Overlook）
     if (pk >= 0) {   // 點到有實景照片的那條街：站到最近的拍照點
         const s = V3(Panos[pk].x, 0, Panos[pk].z); s.y = Ground(s.x, s.z); return { stand: s, kind: Kind.Street };
     }
@@ -1436,7 +1453,7 @@ class SpList {
 }
 // 候選點的清單：每點 9 個 float（位置 3、法線 3、間距、地面高、邊緣）＋3 個 int（是不是房子、哪一棟、哪個三角形）
 class CdList {
-    constructor(cap = 8192) { this.f = new Float32Array(cap * 9); this.i = new Int32Array(cap * 3); this.n = 0; this.cap = cap; }
+    constructor(cap = 8192) { this.f = new Float32Array(cap * 9); this.i = new Int32Array(cap * 3); this.n = 0; this.bare = 0; this.cap = cap; }
     add(px, py, pz, nx, ny, nz, sp, gz, ef, bld, b, tri) {
         if (this.n >= this.cap) {
             const cap = this.cap * 2;
@@ -1562,7 +1579,8 @@ function Arrange(ord, n, LF, LCc, ex, ey, ez) {
             const sec = dx >= 0 ? (dz >= 0 ? k : 15 - k) : (dz < 0 ? 16 + k : 31 - k);
             const dh = Math.max(Math.hypot(dx, dz), 0.05), d0 = Math.hypot(dh, dy) * 1.03, inv = 1 / dh, dk = (0.6 + d0 * 0.015) * inv;
             const jit = 1.7 * (Math.hypot(LF[o + 3], LF[o + 4], LF[o + 5]) + Math.hypot(LF[o + 6], LF[o + 7], LF[o + 8])) * inv, sw = jit + (0.0516 + 0.0312 * d0) * inv;   // 平常的晃動＋13 份之間錯開多少
-            const h3 = hh[i * 2] / 65535, h4 = hh[i * 2 + 1] / 65535, edge = Math.floor(LF[o + 12] * 0.5 + 1e-3) / 15, la = (1.5 + 6 * h3) * dk;
+            const fr = t === T_WIN ? LF[o + 11] < 0 : t >= T_GS && LF[o + 12] < 0;             // 遠景（far.js）：著色器裡不太飄
+            const h3 = hh[i * 2] / 65535, h4 = hh[i * 2 + 1] / 65535, edge = fr ? 1 : Math.floor(LF[o + 12] * 0.5 + 1e-3) / 15, la = (1.5 + 6 * h3) * dk * (fr ? 0.2 : 1);
             const fk = clamp((d0 - 45) / 155, 0, 1), loose = LOOSE_MAX + LOOSE_FAR * fk * fk * (3 - 2 * fk) - LOOSE_HOLD * edge > h4, rr = la * FLY + sw, el = Math.atan2(dy, dh);
             const b = dh >= GRP_D[0] ? 0 : dh >= GRP_D[1] ? 1 : 2, E = GRP_R[b]; let g = E.length + 2;
             if (!loose && sw < 0.12) g = el < 0.17 ? 0 : 1; else if (loose) { let q = 0; while (q < E.length && rr >= E[q]) q++; g = q + 2; }
@@ -1597,11 +1615,37 @@ function LampDots(k, px, py, pz, ex, ey, ez, list) {
 // C# 的 Built：vbuf＝頂點資料（每個頂點 40 bytes，跟 Unity 的頂點緩衝區一模一樣）、idx＝索引、n＝潑濺數（每片 4 個頂點）、
 //   A＝間距係數
 // 站在 eye（真實座標）看出去：表面的點（看得到的才留，越遠越疏）＋樹＋燈＋往上竄的光
+// 從眼睛看這塊地面，中間有沒有樹冠擋著（每 2 公尺看一格；樹冠＝樹高的四成以上）
+function Behind(px, pz, ex, ez) {
+    const dx = f(px - ex), dz = f(pz - ez), r = f(sqrt(f(f(dx * dx) + f(dz * dz)))), m = f(f(Ground(px, pz) - bareY) / r);
+    for (let t = 7; t < r; t += 2) {
+        const x = floor(f(ex + f(f(dx / r) * t))), z = floor(f(ez + f(f(dz / r) * t))); if (x < 0 || z < 0 || x >= NX || z >= NY) return false;
+        const h = treeH[z * NX + x]; if (h <= 0) continue;
+        const y = f(f(bareY + f(m * t)) - hG[z * NX + x]); if (y > f(h * f(0.4)) && y < h) return true;
+    }
+    return false;
+}
+// 照片裡哪裡是天空：256×128、從下往上排、0…255。先抹開約 1 度，給著色器把樹的邊散成點用
+export function PanoSky(panoPix) {
+    const p = normPano(panoPix), w = p.mw, h = p.mh; let a = new Float32Array(w * h), b = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) a[y * w + x] = p.mask[((p.flip ? h - 1 - y : y) * w + x) * p.ms] > 200 ? 1 : 0;
+    for (let k = 0; k < 2; k++) {
+        for (let y = 0; y < h; y++) {      // 橫的：離地平線越遠，一格的角度越小，抹的格數要多一點
+            const R = Math.min(24, Math.round(1 / Math.max(Math.cos(((y + 0.5) / h - 0.5) * Math.PI), 0.05))), o = y * w; let s = 0;
+            for (let x = -R; x <= R; x++) s += a[o + (x + w) % w];
+            for (let x = 0; x < w; x++) { b[o + x] = s / (2 * R + 1); s += a[o + (x + R + 1) % w] - a[o + (x - R + w) % w]; }
+        }
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let s = 0; for (let q = -1; q <= 1; q++) s += b[Math.min(Math.max(y + q, 0), h - 1) * w + x]; a[y * w + x] = s / 3; }
+    }
+    const o = new Uint8Array(256 * 128), sx = w / 256, sy = h / 128;
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 256; x++) { let s = 0; for (let j = 0; j < sy; j++) for (let i = 0; i < sx; i++) s += a[(y * sy + j) * w + x * sx + i]; o[y * 256 + x] = Math.min(255, s / (sx * sy) * 255 + 0.5) | 0; }
+    return o;
+}
 export function BuildData(eye, budget = BUDGET, panoPix = null) {
     const t0 = now();
     eye = inV3(eye);
     const pano = normPano(panoPix);
-    curPano = pano; nPhoto = 0; nOrtho = 0;
+    curPano = pano; nPhoto = 0; nOrtho = 0; bareY = pano !== null && treeH !== null && FarOn() && Ground(eye.x, eye.z) > HILLTOP ? eye.y : null;
     const SCAN = cfg.SCAN;
     if (SCAN && cfg.EDGE_K > 0) EdgeInit();
     const H = Horizon(eye);
@@ -1612,7 +1656,7 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     if (gsOn) budget = Math.max(60000, budget - gsN);
     const most = f(budget * f(1.1)), treeMax = f(budget * f(0.4));      // 每個地點都排到滿：budget…budget × 1.1；樹最多佔四成
     const want = f(f(1.05) * budget);
-    let A = f(0.0118), cd = null, trees = null, nD = 0, nT = 0;
+    let A = f(0.0118), cd = null, trees = null, nD = 0, nT = 0, free = 0;       // free＝補在腳邊、樹底下的地面（Bare）：另外加，不從總數裡扣（最多 5%）
     const lay = ST => {                     // 用間距 A 排一次，回傳有幾顆（ST＞1：只排 1/ST，乘回來當估計）
         cd = new CdList(ST > 1 ? budget >> 2 : budget + (budget >> 1));
         const r0 = new NetRandom(20261215);
@@ -1621,7 +1665,7 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
         if (gsOn) { const F = cd.f; cd.removeAll((i) => Hz(F[i * 9], F[i * 9 + 2], GsSpot) < gsCut); }
         trees = SCAN ? Trees(eye, A, H, ST) : null;
         if (gsOn && trees !== null) { const F = trees.f; trees.removeAll((i) => Hz(F[i * 13], F[i * 13 + 2], GsSpot) < gsCut); }
-        nD = cd.n * ST; nT = trees !== null ? trees.n * ST : 0;
+        free = Math.min(cd.bare * ST, budget * 0.05); nD = cd.n * ST - free; nT = trees !== null ? trees.n * ST : 0;
         const cap = Math.max(treeMax, f(want - nD));      // 樹林深處看得到的房子和地面太少：剩下的份額給樹，總數還是滿的
         if (ST === 1 && nT > cap) {
             const kt = f(cap / trees.n); let ti = 0;
@@ -1642,7 +1686,7 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     const rng = new NetRandom(7);
     const list = new SpList(budget + 40000);
     seenWin.clear(); winGlow = new SpList(1024); dbgGf = 0;
-    const keep = mn(1, f(most / Math.max(nCand, 1)));
+    const keep = mn(1, f(f(most + free) / Math.max(nCand, 1)));
     for (let i = 0; i < cd.n; i++)
         if (keep >= 1 || rng.NextDouble() < keep) Dot(cd, i, eye, rng, list);
     const nDot = list.n;
@@ -1756,6 +1800,8 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
             nStreak++;
         }
     }
+    // 遠景（0.78）：視窗外面的山、房子、馬路、路燈。另外加的，不佔原本粒子的份額
+    const nBase = list.n, tF = now(), sky2 = bareY !== null ? PanoSky(panoPix) : null, fa = FarOn() ? FarPoints(eye, orgX, orgZ, NX, NY, H, HR, A, cfg.SG, list, pano !== null, sky2, pano !== null ? pano.p.yaw : 0) : null, tFar = Math.round(now() - tF);
     const n = list.n, LF = list.f, LCc = list.c;
     // 平均重疊幾層（整圈 360° 平均）→ 估手機要填多少像素（只寫在 info 裡）
     let cover = 0;
@@ -1798,9 +1844,9 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     }
     curPano = null;
     return {
-        vbuf, idx, n, nPt: arr.nPt, h: arr.h, seg: arr.seg, eye, A,
+        vbuf, idx, n, nPt: arr.nPt, h: arr.h, seg: arr.seg, eye, A, edge: fa ? fa.edge : null, sky2,
         stats: { nGs, nDot, nTree, nCand, nGlow, nLight, nLampDot, nStreak, nPhoto, nShell, nOrtho, nEdgeSeg, cover, horizonMs: tH, ms: Math.round(now() - t0) },
-        info: '潑濺 ' + n + '（真實 3DGS ' + nGs + '、點 ' + nDot + '、樹 ' + nTree + '／候選 ' + nCand + '、亮窗的光 ' + nGlow + '、燈 ' + nLight + '（光暈 ' + nLampDot + ' 顆）、往上的光 ' + nStreak
+        info: (fa ? '遠景 ' + (n - nBase) + '（面 ' + fa.nSurf + '、窗 ' + fa.nWin + '／' + fa.nWinAll + '、路燈 ' + fa.nLamp + '、' + tFar + ' ms）、' : '') + '潑濺 ' + n + '（真實 3DGS ' + nGs + '、點 ' + nDot + '、樹 ' + nTree + '／候選 ' + nCand + '、亮窗的光 ' + nGlow + '、燈 ' + nLight + '（光暈 ' + nLampDot + ' 顆）、往上的光 ' + nStreak
             + (pano !== null ? '、取到照片顏色 ' + nPhoto + '、照片補景 ' + nShell + '、空拍影像上色 ' + nOrtho : '') + '、折線 ' + nEdgeSeg + ' 段）間距係數 ' + A.toFixed(4) + '、整圈平均重疊 ' + cover.toFixed(2) + ' 層' + '、地平線 ' + tH + ' ms、共 ' + Math.round(now() - t0) + ' ms',
     };
 }
@@ -1989,6 +2035,14 @@ let _cx = 0, _cy = 0, _cz = 0;
 function dist3(px, py, pz, ex, ey, ez) { const x = f(px - ex), y = f(py - ey), z = f(pz - ez); return f(sqrt(f(f(f(x * x) + f(y * y)) + f(z * z)))); }
 function sqr3(x, y, z) { x = f(x); y = f(y); z = f(z); return f(f(f(x * x) + f(y * y)) + f(z * z)); }
 
+// 0.78 站在樹下（行道樹、山上的樹林）：站位周圍不放樹冠（Trees 的 7～22 公尺），那一圈的地面就要留著，不然腳下是一個黑洞
+//   山路上有照片的站位：再遠一點的，只要前面沒有樹冠擋著也留著（山坡到樹之間才不會空一條黑的），顏色用照片的
+let bareY = null;                      // 有值＝這次要這樣做（眼睛的高度）
+function Bare(px, pz, ex, ez) {
+    if (bareY !== null && !Behind(px, pz, ex, ez)) return true;
+    const dx = f(px - ex), dz = f(pz - ez), k = smoothStep(0, 1, inverseLerp(7, 22, f(sqrt(f(f(dx * dx) + f(dz * dz))))));
+    return HI(floor(f(px * 29)), floor(f(pz * 29)), 7, 170) >= k;
+}
 function Emit(px, py, pz, nx, ny, nz, s, bld, comp, tri, ex, ey, ez, H, list) {
     if (sqr3(px - ex, py - ey, pz - ez) < f(f(0.35) * f(0.35)) || !Inside(px, pz)) return;
     const gz = Ground(px, pz);
@@ -2014,7 +2068,7 @@ function Emit(px, py, pz, nx, ny, nz, s, bld, comp, tri, ex, ey, ez, H, list) {
             let keepW = f(SW + f(f(1 - SW) * f(Math.pow(t, f(f(0.9) + f(f(4.5 * rc) * f(sqrt(rc))))))));
             keepW = lerp(keepW, 1, ef);                 // 牆角、牆腳附近不往下散（輪廓要留著）
             if (HI(floor(f(px * 37)), floor(f(py * 37)), floor(f(pz * 37)), 92) > keepW) return;
-        } else if (!bld && TreeAt(px, pz) > 0) return;      // 樹底下的地面：換成樹冠的點（Trees）
+        } else if (!bld && TreeAt(px, pz) > 0) { if (!Bare(px, pz, ex, ez)) return; list.bare++; }      // 樹底下的地面：換成樹冠的點（Trees）
     }
     list.add(px, py, pz, nx, ny, nz, s, gz, ef, bld, comp, tri);
     if (ef <= 0) return;
@@ -2033,7 +2087,7 @@ function Emit(px, py, pz, nx, ny, nz, s, bld, comp, tri, ex, ey, ez, H, list) {
         if (!Inside(p2x, p2z)) continue;
         const g2 = Ground(p2x, p2z);
         if (bld ? p2y < f(g2 + f(0.08)) : p2y < f(g2 - f(0.3))) continue;
-        if (!bld && TreeAt(p2x, p2z) > 0) continue;
+        if (!bld && TreeAt(p2x, p2z) > 0) { if (!Bare(p2x, p2z, ex, ez)) continue; list.bare++; }
         list.add(p2x, p2y, p2z, nx, ny, nz, s, g2, ef, bld, comp, tri);
     }
 }
@@ -2098,7 +2152,7 @@ function Dot(cd, ci, eye, rng, list) {
         const em = f(fa.em * f(f(0.82) + f(f(0.36) * f(rng.NextDouble()))));
         const wkey = fa.keyHi * 4294967296 + fa.keyLo, isNew = !seenWin.has(wkey);
         if (isNew) seenWin.add(wkey);
-        if (isNew && curPano === null) {   // 這扇窗照出來的光：貼在牆上的一大片柔光（比窗大一圈）；一樓的窗再加一片鋪在窗前地上
+        if (isNew) {   // 這扇窗照出來的光：貼在牆上的一大片柔光（比窗大一圈）；一樓的窗再加一片鋪在窗前地上。實景照片的地方也要有（App 0.53 起就是），調亮度才看得到窗的光跟著變
             const gr = B8(tintx), gg = B8(tinty), gb = B8(tintz);
             const wc = fa.wc, wt = fa.wt, wn = fa.wn;
             const ka = f(f(fa.hw * f(2.4)) + f(0.7)), kb = f(f(fa.hh * f(2.4)) + f(0.7));
@@ -2120,7 +2174,7 @@ function Dot(cd, ci, eye, rng, list) {
     if (zone === 3) { const g = f(f(0.8) + f(f(0.4) * f(rng.NextDouble()))); cr = B8(f(f(0.030) * g)); cg = B8(f(f(0.036) * g)); cbl = B8(f(f(0.048) * g)); shade = f(f(0.6) + shade); }   // 玻璃：很暗、映一點天空
     else if (zone === 2) { const g = f(f(0.8) + f(f(0.4) * f(rng.NextDouble()))); cr = B8(f(f(0.15) * g)); cg = B8(f(f(0.15) * g)); cbl = B8(f(f(0.16) * g)); }                       // 窗框
     else if (pm === 0) { nPhoto++; cr = B8(pcx); cg = B8(pcy); cbl = B8(pcz); }
-    else if (pm === 1 && !cbld && ny > f(0.6) && cgz <= HILL) {   // 被拍照的車頂擋住的路面：用這張照片裡路面的顏色
+    else if (pm === 1 && !cbld && ny > f(0.6) && (cgz <= HILL || sqr3(cpx - ex, 0, cpz - ez) < 49)) {   // 被拍照的車頂擋住的路面：用這張照片裡路面的顏色（山路：腳邊 7 公尺內）
         const g = f(f(0.8) + f(f(0.4) * f(rng.NextDouble()))), rd = curPano.p.road;
         cr = B8(f(rd.x * g)); cg = B8(f(rd.y * g)); cbl = B8(f(rd.z * g));
     } else {

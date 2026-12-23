@@ -13,12 +13,16 @@ precision highp sampler2D;
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 float ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 `;
+const PIECES = `
+uniform vec4 _DzPieces;      // 對著實體模型看：四片（A1 西北、A2 東北、B1 西南、B2 東南）各亮幾成，桌上沒有那一片就不畫
+float PieceK(vec2 p) { vec4 q = _DzPieces; return p.y > 0.1 ? (p.x < 0.25 ? q.x : q.y) : (p.x < 0.25 ? q.z : q.w); }
+`;
 
 // ---------------------------------------------------------------- DzSplatCore.cginc（頂點程式；DZ_GLOW＝柔焦層、DZ_LINE＝線條）
 //   物件空間單位＝實體公尺；x 東、y 上、z 北。真實 1 m＝_DzMeter（1/2500）實體 m
 //   aUV1＝(段 0–3, phase)　aUV2＝流向 (E, N)　aUV3＝(種類 0/1/2, 亮度)　aUV4＝(往上飄 vz, 到最近亮樓的距離 m)
 //   線條另外有 aUV0＝(長度淡出, 密度用的亂數)；光點的 UV0（方片角 0/1）由 gl_VertexID 算
-const CORE = `
+const CORE = PIECES + `
 uniform float _DzDensity, _DzSize, _DzSizeVar, _DzBright, _DzWaveStr, _DzWavePeriod, _DzFlow;
 uniform float _DzCityLight, _DzTimeOverride, _DzPxK, _DzBR, _DzWL, _DzMeter;
 uniform vec4 _DzColHome, _DzColShop, _DzColTower;
@@ -133,8 +137,9 @@ void main()
 #endif
     float ph = aUV1.y;
     float rs = fract(sin(ph * 12.9898 + 1.7) * 43758.5453);
+    float pk = PieceK(aV.xz);
 #ifndef DZ_LINE
-    if ((_DzCityLight - aUV1.x * 0.25) <= 0.0)            // 這一段的燈關了 → 丟到畫面外，後面都不用算
+    if ((_DzCityLight - aUV1.x * 0.25) <= 0.0 || pk <= 0.0)            // 這一段的燈關了、桌上沒有這一片 → 丟到畫面外，後面都不用算
     {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 #ifdef DZ_SIM
@@ -336,7 +341,7 @@ void main()
         float lvl = aUV3.y / max(_DzPlanTyp, 0.1) * max(_DzBright, 0.0);     // 1＝現在一般的一盞
         planK = mix(1.0, min(1.0, cap / max(lvl, 1e-4)), _DzPlan);
     }
-    vec3 col = lc * planK * silkB * fade * k * aUV3.y * _DzBR * max(_DzBright, 0.0) * (0.6 + 1.3 * crest) / (0.6 + 0.4 * m0) * max(bm, 0.0) * vis;
+    vec3 col = lc * planK * silkB * fade * k * aUV3.y * _DzBR * max(_DzBright, 0.0) * (0.6 + 1.3 * crest) / (0.6 + 0.4 * m0) * max(bm, 0.0) * vis * pk;
 #ifdef DZ_SIM
 #ifdef DZ_LINE
     col *= uv0.x * 2.5;                                   // 越長的線越淡
@@ -478,6 +483,14 @@ void main() { gl_Position = uVP * (uObjToWorld * vec4(aV, 1.0)); }`;
 export const DEPTH_FS = HEAD + `
 out vec4 o;
 void main() { o = vec4(0.0, 0.0, 0.0, 0.0); }`;
+// 桌上只擺了幾片：沒擺的那幾片不能擋住後面（只有這時候才用，平常用上面那個比較快的）
+export const DEPTHP_VS = HEAD + `
+uniform mat4 uVP, uObjToWorld;
+layout(location = 0) in vec3 aV; out vec2 vP;
+void main() { gl_Position = uVP * (uObjToWorld * vec4(aV, 1.0)); vP = aV.xz; }`;
+export const DEPTHP_FS = HEAD + PIECES + `
+in vec2 vP; out vec4 o;
+void main() { if (PieceK(vP) < 0.5) discard; o = vec4(0.0); }`;
 
 // ---------------------------------------------------------------- DzGlowBlur.shader（整張畫面的處理；原本的第 0…3 道）
 export const BLIT_VS = `#version 300 es
@@ -532,20 +545,20 @@ uniform vec3 uCamPos;
 uniform float _DzDiagram, _DzMeter;
 layout(location = 0) in vec3 aV;
 layout(location = 1) in float aZ;
-out vec2 vR; out vec3 vOp; out vec3 vVd; out float vZb;
+out vec2 vR; out vec3 vOp; out vec3 vVd; out float vZb; out vec2 vPc;
 void main()
 {
     gl_Position = uVP * (uObjToWorld * vec4(aV, 1.0));
     float m = max(_DzMeter, 1e-6);
-    vR = aV.xz / m; vOp = aV / m;
+    vR = aV.xz / m; vOp = aV / m; vPc = aV.xz;
     vec3 camO = (inverse(uObjToWorld) * vec4(uCamPos, 1.0)).xyz;
     vVd = camO - aV;
     vZb = aZ;
     if (_DzDiagram <= 0.001) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
-export const ZONE_FS = HEAD + `
+export const ZONE_FS = HEAD + PIECES + `
 uniform float _DzDiagram; uniform sampler2D _DzZoneFine; uniform vec4 _DzZoneSize; uniform vec4 _DzZoneOrg; uniform vec4 _DzZoneCol[4]; uniform vec4 _DzZoneBW, _DzZoneBL;
-in vec2 vR; in vec3 vOp; in vec3 vVd; in float vZb;
+in vec2 vR; in vec3 vOp; in vec3 vVd; in float vZb; in vec2 vPc;
 out vec4 o;
 void main()
 {
@@ -569,5 +582,5 @@ void main()
     // 打開時從模型中央往外鋪開：硬邊
     float d = length(vR - _DzZoneOrg.xy - _DzZoneSize.xy * 0.5);
     float a = d < _DzDiagram * _DzZoneOrg.z ? 0.97 : 0.0;
-    o = vec4(c, a);
+    o = vec4(c, a * PieceK(vPc));
 }`;

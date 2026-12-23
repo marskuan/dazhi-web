@@ -55,6 +55,8 @@ async function get(url) {
     }
     throw last;
 }
+// 每個模型的資料檔開頭。內容有改就換名字（手機會把 data/ 存起來，同名的不會再下載）：M50b＝12-23 正在列印的那四片（山 10 公尺以上每 5 公尺一階）
+export const FILES = { T21: 'T21', M50: 'M50b' };
 export async function fetchBytes(url) { const r = await get(url); return r.buf.buffer; }
 export async function fetchBlob(url) { const r = await get(url); return new Blob([r.buf], { type: r.type }); }
 export async function fetchText(url) { const r = await get(url); return new TextDecoder().decode(r.buf); }

@@ -3,7 +3,7 @@
 //   這個檔案上半部（System.Random、半精度、生網格）不碰 WebGL，Node 也能直接 import 來測（test/table.test.mjs）
 import { U, prm } from './sky.js';
 import { Plan, planVertexZones } from './plan.js';
-import { fetchBytes } from './net.js';
+import { fetchBytes, FILES } from './net.js';
 import * as SH from './table-shaders.js';
 import { Flow } from './flow.js';
 
@@ -558,7 +558,7 @@ export class Table {
     constructor(gl, G, U, T, { once = true } = {}) {
         this.gl = gl; this.G = G; this.U = U; this.T = T;
         this.P = {
-            depth: G.program(gl, SH.DEPTH_VS, SH.DEPTH_FS, '桌上遮擋'),
+            depth: G.program(gl, SH.DEPTH_VS, SH.DEPTH_FS, '桌上遮擋'), depthP: G.program(gl, SH.DEPTHP_VS, SH.DEPTHP_FS, '桌上遮擋（只擺幾片）'),
             blur: G.program(gl, SH.BLIT_VS, SH.BLUR_FS, '柔焦模糊'),
             down: G.program(gl, SH.BLIT_VS, SH.DOWN_FS, '柔焦縮小'),
             comp: G.program(gl, SH.BLIT_VS, SH.COMP_FS, '柔焦疊回'),
@@ -579,6 +579,7 @@ export class Table {
         // 小圖優先用半精度浮點（Unity：ARGBHalf），不能畫進去就退回 8 位元
         this.half = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
         this.rt = null; this.splat = null; this.lines = null; this.occ = null; this.ready = false; this.cur = null; this.ring = 0;
+        this.fadeA = 1; this.pieces = [1, 1, 1, 1];       // 新四塊 A1、A2、B1、B2 各亮幾成（對著實體模型看的時候，桌上沒有的那幾片不畫）
         // 手指攪動的水流（TouchPlay.flow）：每格一點，線性取樣
         const F = TouchPlay.flow; this.flowTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.flowTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, F.N, F.N); F.dirty = true;
         for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
@@ -599,7 +600,7 @@ export class Table {
         const gl = this.gl;
         onStatus?.('載入桌上模型的光點…');
         const get = fetchBytes;
-        const [pts, mesh] = await Promise.all([get(base + model + '_pts.bytes'), get(base + model + (model === 'T21' ? '_mesh.bytes' : '_occ.bytes'))]);
+        const [pts, mesh] = await Promise.all([get(base + FILES[model] + '_pts.bytes'), get(base + FILES[model] + (model === 'T21' ? '_mesh.bytes' : '_occ.bytes'))]);
         onStatus?.('生成光點…');
         const m = buildTableMeshes(pts), o = parseOccluder(mesh), r = orderByRand(m); m.splat = m.lines = null;
         const buf = (data, use = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, use); return b; };
@@ -715,6 +716,9 @@ export class Table {
         gl.bindFramebuffer(gl.FRAMEBUFFER, keep);
     }
 
+    // 桌上有哪幾片（1 A1、2 A2、4 B1、8 B2）：0.6 秒淡入淡出；snap＝剛對到的那一刻，直接到位
+    setPieces(mask, dt, snap, a = 1) { this.fadeA = a; for (let i = 0; i < 4; i++) { const g = mask >> i & 1; this.pieces[i] = snap ? g : clamp01(this.pieces[i] + (g ? dt : -dt) / 0.6); } }
+
     // 一格開始時先叫一次（要在開始畫背景之前）：每顆光點、每條線的兩端各算一次，存在顯示卡裡。draw() 拿來畫；忘了叫也沒關係，draw() 會自己補
     sim(cam, objToWorld, time) {
         if (!this.ready) return;
@@ -727,7 +731,7 @@ export class Table {
         const a = (V[2] * V[3] + V[6] * V[7] + V[10] * V[11]) / (V[3] * V[3] + V[7] * V[7] + V[11] * V[11]);
         const F = TouchPlay.flow;
         if (F.dirty) { F.dirty = false; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.flowTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, F.N, F.N, gl.RGBA, gl.FLOAT, F.data); }
-        const ex = { _DzFlowTex: this.flowTex, _DzFlowCam: [cam.uCamPos[0] / U._DzMeter, cam.uCamPos[1] / U._DzMeter, cam.uCamPos[2] / U._DzMeter, 0.008 / U._DzMeter], uVP: V, uCamPos: cam.uCamPos, uCamR: cam.uCamR, uCamU: cam.uCamU, uObjToWorld: objToWorld, uTime: time, _DzLineK: 1, uScreen: [W, H], _DzLineW: LINE_PX * Math.max(Math.min(W, H) / 1080, 0.7) / 2, uZw: [a, V[14] - a * V[15]] };
+        const ex = { _DzFlowTex: this.flowTex, _DzFlowCam: [cam.uCamPos[0] / U._DzMeter, cam.uCamPos[1] / U._DzMeter, cam.uCamPos[2] / U._DzMeter, 0.008 / U._DzMeter], uVP: V, uCamPos: cam.uCamPos, uCamR: cam.uCamR, uCamU: cam.uCamU, uObjToWorld: objToWorld, uTime: time, _DzLineK: 1, uScreen: [W, H], _DzLineW: LINE_PX * Math.max(Math.min(W, H) / 1080, 0.7) / 2, uZw: [a, V[14] - a * V[15]], _DzPieces: this.fadeA < 1 ? this.pieces.map(k => k * this.fadeA) : this.pieces };
         if (this.model !== 'T21') {                      // 新四塊大一倍，要站遠看：離超過 0.55 m 就少畫一些點（每顆自己的亂數決定，走近又全部回來），不然整片擠成白的
             const c = cam.uCamPos, d = Math.hypot(c[0] - 0.25, c[1], c[2] - 0.1); ex._DzDensity = U._DzDensity * clamp(0.55 / d, 0.35, 1);
         }
@@ -767,7 +771,7 @@ export class Table {
         if (clear) { gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(clear === 2 ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT : gl.DEPTH_BUFFER_BIT); }
         // DzDepthOnly：ZWrite On、ColorMask 0、Cull Off
         gl.disable(gl.BLEND); gl.colorMask(false, false, false, false);
-        G.use(gl, P.depth, U, T, ex);
+        G.use(gl, this.pieces.some(k => k < 0.5) ? P.depthP : P.depth, U, T, this.fadeA < 1 ? { ...ex, _DzPieces: this.pieces } : ex);      // 遮擋看的是「那片在不在」，不跟著淡掉
         gl.bindVertexArray(this.occ.vao); gl.drawElements(gl.TRIANGLES, this.occ.n, gl.UNSIGNED_INT, 0);
         gl.colorMask(true, true, true, true);
         // DzSplat／DzSplatGlow／DzLines：Blend One One、ZWrite Off、ZTest LEqual、Cull Off

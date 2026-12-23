@@ -1,5 +1,5 @@
 // 大直光害・網頁版主程式（對應 Unity 版的 DzSkyMode.cs：每幀排繪製順序、街景走動、介面）
-import { fetchBytes, NETLOG, NETBYTES } from './net.js';
+import { fetchBytes, FILES, NETLOG, NETBYTES } from './net.js';
 import { U, K, St, prm, Paint, applyParams, SkyGlow, ColorWave, updateLight, frame, EnterMix, WalkDur, smooth, Nelm, CountVisible, test, Site, SimTime, EqToWorld, SqmFromLight } from './sky.js';
 import { Plan } from './plan.js';
 import * as G from './glx.js';
@@ -36,17 +36,17 @@ let link = null, table = null, ar = null;
 // 畫面有三種：start＝載入中、table＝桌上模型的光點（用手轉著看；按右上角的相機可以對著實體模型看）、street＝走進街景
 st.mode = 'start'; st.streetReady = false; st.tcam = null;
 const orb = { az: 0, el: 45, zoom: 1, va: 0, ve: 0, held: false };                      // 沒開相機時的觀看角度（跟 Unity 出圖用的一樣：從南邊斜 45° 看；距離看 seatNow）
-// 桌上是哪個模型（網址加 ?m=50＝新的四塊 50×50 公分；沒加＝原本的 T21）。座標同一套：原點在 T21 的西南角，所以新的往南多 15 公分
-const MODEL = Q.get('m') === '50' ? 'M50' : 'T21', BOX = MODEL === 'M50' ? { x0: 0, x1: 0.5, z0: -0.15, z1: 0.35 } : { x0: 0, x1: 0.24, z0: 0, z1: 0.2 };
+// 桌上是哪個模型（預設＝最新列印的四塊 A1 A2 B1 B2，共 50×50 公分；網址加 ?m=21＝原本的 T21）。座標同一套：原點在 T21 的西南角，所以新的往南多 15 公分
+const MODEL = Q.get('m') === '21' ? 'T21' : 'M50', BOX = MODEL === 'M50' ? { x0: 0, x1: 0.5, z0: -0.15, z1: 0.35 } : { x0: 0, x1: 0.24, z0: 0, z1: 0.2 };
 if (MODEL === 'M50') Plan.A = Plan.AREA50;
 // 新四塊的街景：1250×1250 公尺切成 9 個 600×500 公尺、互相重疊的視窗，站到哪裡才載哪一個。中間左邊那個就是原本大直街那一塊（有真的空拍圖和實景照片），資料不變
 const WIN = [];
-if (MODEL === 'M50') [-375, 0, 375].forEach((oz, j) => [0, 325, 650].forEach((ox, i) => WIN.push({ ox, oz, name: ox || oz ? 'W' + j + i : '', sky: [ox - Plan.A.x0, oz - Plan.A.z0] })));
+if (MODEL === 'M50') [-375, 0, 375].forEach((oz, j) => [0, 325, 650].forEach((ox, i) => WIN.push({ ox, oz, name: ox || oz ? 'W' + j + i : '', b: ['11', '12', '20', '21', '22'].includes(`${j}${i}`) ? 'b' : '', sky: [ox - Plan.A.x0, oz - Plan.A.z0] })));
 let win = MODEL === 'M50' ? WIN.find(w => !w.name) : { ox: 0, oz: 0, name: '' };
 // 站在 (x, z) 時離視窗邊緣多遠（視窗邊就是模型邊的不算）→ 挑最遠的那個；原本那一塊資料最好，多給 40 公尺
 const winEdge = (w, x, z) => { const A = Plan.A, e = (v, lo, hi, a, b) => Math.min(lo <= a ? (v < lo ? v - lo : 1e3) : v - lo, hi >= b ? (v > hi ? hi - v : 1e3) : hi - v); return Math.min(e(x, w.ox, w.ox + 600, A.x0, A.x0 + A.w), e(z, w.oz, w.oz + 500, A.z0, A.z0 + A.h)) + (w.name ? 0 : 40); };
 const winAt = (x, z) => WIN.length ? WIN.reduce((a, b) => winEdge(b, x, z) > winEdge(a, x, z) ? b : a) : win;
-const winFile = (w, n) => 'data/' + (w.name ? 'w/' + w.name : 'tex/T21') + '_' + n;
+const winFile = (w, n) => 'data/' + (w.name ? 'w/' + w.name : 'tex/T21') + '_' + n.replace('.', (w.b || '') + '.');      // b＝0.78 加了山路路燈、重新烘過光照的視窗（檔名換掉，瀏覽器才不會拿到舊的）
 const gpos = (pl, p) => [p[0] + pl.org[0], p[1], p[2] + pl.org[1]];              // 視窗裡的座標 → 整區的座標
 const BOARD = [(BOX.x0 + BOX.x1) / 2, 0.008, (BOX.z0 + BOX.z1) / 2], I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 if (Q.has('utc')) test.utcMs = Date.parse(Q.get('utc'));
@@ -146,7 +146,7 @@ async function startTable() {
         console.error(e); loadTicker(false); status('下載不完整，檢查網路後點這裡再試一次'); $('load').onclick = () => startTable();
     }
 }
-// ---- 右上角的相機：對著實體模型看（AR），再按一次關掉。辨識（AI＋辨識資料，約 16 MB）按了才下載，好了自動切到相機
+// ---- 右上角的相機：對著實體模型看（AR），再按一次關掉。辨識（AI＋辨識資料，約 9 MB）按了才下載，好了自動切到相機
 async function toggleCam() {
     if (ar || st.arPending) { const a = st.arPending || ar; ar = st.arPending = null; a.stop(); ui.setCam(false); H.double(); ui.setStatus(''); return; }
     const pend = st.arPending = new AR(gl, T), off = () => st.arPending !== pend; ui.setCam(true); H.heavy();
@@ -182,7 +182,7 @@ async function loadSkyTex() {
 function loadSky(lk) {
     return skyP ??= Promise.all([
         loadSkyTex(),
-        fetchBytes('data/' + Plan.A.name + '_up.bytes').catch(() => null),
+        fetchBytes('data/' + (Plan.A.name === 'M50' ? 'M50b' : Plan.A.name) + '_up.bytes').catch(() => null),
         fetchBytes('data/DzStars.bytes').catch(() => null),
         loadPlan().catch(e => console.warn('分區資料載入失敗（按「我的設計」時會再試一次）', e)),      // 天空要先知道每格是哪一區（我的設計）
     ]).then(async ([, up, stars]) => {
@@ -263,7 +263,7 @@ async function restoreGPU() {
     }
 }
 // 測試用：直接站到整區座標 (x, z)，需要的話先換視窗
-async function goTo(x, z) { const w = winAt(x, z); if (w !== win) commitWin(await openWin(w)); return link.go(x - win.ox, z - win.oz); }
+async function goTo(x, z, raw = false) { const w = winAt(x, z); if (w !== win) commitWin(await openWin(w)); return link.go(x - win.ox, z - win.oz, raw); }
 async function startStreetOnly() {
     $('load').classList.remove('off'); oriStart();
     try {
@@ -282,7 +282,7 @@ async function startStreetOnly() {
 // 進街景／在街景裡走路共用。find()＝問背景執行緒要站在哪裡（沒有就回傳 null）；在模型畫面＝走進街景、已經在街景＝走過去
 //   to＝目的地在哪個視窗（跟現在的不一樣就先載那一個）；find 收到的 lk、w＝目的地的背景執行緒和視窗
 //   dir＝往哪走（水平方向，小人跟著面向那邊）、done＝真的走過去了
-async function travel(find, { miss, say = () => '走過去…', fail = '進不去', to = win, dir = null, done = null, jump = '', drop = null }) {      // jump＝不用走的：原地散開、到新的地方再聚起來（DEMO 用；內容是等的時候顯示的字）；drop＝做好時已經不用去了
+async function travel(find, { miss, say = () => '走過去…', fail = '進不去', to = win, dir = null, done = null, jump = '', drop = null, over = false }) {      // jump＝不用走的：原地散開、到新的地方再聚起來（DEMO 用；內容是等的時候顯示的字）；drop＝做好時已經不用去了；over＝到了山上就轉過去看山下（從地圖丟小人）
     if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
     st.busy = true; let nw = null; if (!jump) oriStart();                                  // iPhone 要在手指點下去的當下問權限
     st.dir = st.mode !== 'street' ? null : dir && Math.hypot(dir[0], dir[2]) > 0.01 ? dir : headVec(); st.going = true;      // 小人從現在開始跑，到了（或走不成）才停：下載、生成要等多久都一樣
@@ -301,14 +301,15 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         if (nw) { commitWin(nw); nw = null; }
         if (walk) {
             st.old = st.place; st.place = np; { const d = sub(np.stand, st.old.stand); if (Math.hypot(d[0], d[2]) > 1) st.dir = d; }      // 真的走的方向
-            st.walkT = 0; st.walkDur = WalkDur(Math.hypot(...sub(np.eye, st.old.eye))); done?.();
+            st.walkT = 0; st.walkDur = WalkDur(Math.hypot(...sub(np.eye, st.old.eye))); if (over && pl.look) turnTo(...pl.look, st.walkDur); done?.();
             return;
         }
         TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
         freePlace(st.place); st.place = np; st.walkT = 1;
         ui.toastOff(); st.fxIn = jump ? K.FX_ENTER * 0.32 : 0; st.ready = true;      // DEMO 換地方：前面已經散開過了，少等一段
-        if (inS) { done?.(); return; }                                           // 走到下一區：方向不變
+        if (inS) { if (over && pl.look) face(...pl.look); done?.(); return; }      // 走到下一區：方向不變；小人丟到山上：看著山下
         const g = gpos(np, np.stand); cam.az = (Math.atan2(Plan.A.x0 + Plan.A.w / 2 - g[0], Plan.A.z0 + Plan.A.h / 2 - g[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
+        if (pl.look) face(pl.look[0], pl.look[1]);                                // 站到山上：一開始就看著山下的城市（手機拿著看的也一樣，轉到那邊再跟著手機轉）
         setMode('street');
     } catch (e) { console.error(e); toast(fail + '，檢查網路後再試一次', 4000); }
     finally { nw?.link.stop(); st.busy = st.going = false; }
@@ -320,7 +321,9 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
 const BEST = MODEL === 'M50' ? { x: 1063.5, z: 10.5, az: 264, alt: 9 } : { x: 551.5, z: 160.5, az: 175, alt: 9 };
 let demoBack = null, demoWant = '';                                          // 本來的地方和方向；等著要去的（best＝最好看的、back＝回去）
 function demoGo(on) { demoWant = on ? 'best' : demoBack ? 'back' : ''; }
-function face(az, alt) { if (cam.sensor) { look.yaw = wrap180(look.yaw + az - heading()); look.pitch = alt - elev(cam.sF); look.mid = null; } else { cam.az = (az + 360) % 360; cam.alt = alt; } look.vx = look.vy = look.ease = 0; look.oct = null; cam.zoom = 1; }
+function face(az, alt) { if (cam.sensor) { look.yaw = wrap180(look.yaw + az - heading()); look.pitch = alt - elev(cam.sF); look.mid = null; } else { cam.az = (az + 360) % 360; cam.alt = alt; } look.vx = look.vy = look.ease = 0; look.oct = look.to = null; cam.zoom = 1; }
+// 走過去的 T 秒裡慢慢轉到那個方向（小人丟到山上）；手指一碰就停
+function turnTo(az, alt, T) { look.to = { a: wrap180(az - heading()), p: alt - elev(cam.F), t: 0, T }; look.vx = look.vy = look.ease = 0; look.mid = null; }
 function demoTick() {                                                          // 每幀：手邊沒有在走路、載入時才出發
     if (!demoWant || st.busy || st.walkT < 1) return;
     if (st.mode !== 'street' || !st.place) { demoWant = ''; demoBack = null; return; }      // 已經回到模型了
@@ -342,7 +345,7 @@ function requestStreet(o, d) {
     return travel((lk, w) => lk.enterHit([h[0] - w.ox, h[1], h[2] - w.oz]), { to: winAt(h[0], h[2]), miss });
 }
 // 0.60 小人放到地圖上（DzSkyMode.RequestStreetAt）：真實公尺 (x, z)
-const requestStreetAt = (x, z) => { const p = mapPose(); return travel((lk, w) => lk.enterAt(x - w.ox, z - w.oz), { to: winAt(x, z), miss: '放在模型範圍裡再試一次', dir: p && [x - p.x, 0, z - p.z] }); };
+const requestStreetAt = (x, z) => { const p = mapPose(); return travel((lk, w) => lk.enterAt(x - w.ox, z - w.oz), { to: winAt(x, z), miss: '放在模型範圍裡再試一次', over: true, dir: p && [x - p.x, 0, z - p.z] }); };
 // 小地圖上「你在這裡」（DzControlUI.ArPose／DzSkyMode.MapPose）：真實公尺＋朝向（北＝0°、順時針）
 //   run＝在走的話，往畫面的哪邊走（0＝往前、90＝往右、180＝朝我們）；gait＝腳步 [一秒跑幾圈（兩步）、步子多大]：等載入的時候小步跑，畫面動多快就跑多快
 const GAIT_WAIT = [1.2, 0.7];
@@ -350,7 +353,7 @@ function mapPose() {
     if (st.mode === 'street' && st.place) {
         const wk = st.walkT < 1 && !!st.old, ws = p => s01(s01(clamp01(p))), v = wk ? (ws(st.walkT + 0.02) - ws(st.walkT - 0.02)) / 0.04 : 0;
         const e = st.walkT < 1 && st.old ? lerp3(st.old.eye, st.place.eye, s01(s01(st.walkT))) : st.place.eye;
-        const o = st.place.org; return { x: e[0] + o[0], y: e[1] - 1.6, z: e[2] + o[1], head: heading(), run: (st.going || wk) && st.dir ? wrap180(Math.atan2(st.dir[0], st.dir[2]) / D2R - heading()) : null, gait: wk ? [1.1 + 0.6 * v, 0.7 + 0.3 * Math.min(v, 1)] : GAIT_WAIT };       // y＝腳下的地面（眼睛高 1.6）
+        const o = st.place.org; const up = p => p.eye[1] - p.stand[1], lift = wk ? up(st.old) + (up(st.place) - up(st.old)) * s01(s01(st.walkT)) : up(st.place); return { x: e[0] + o[0], y: e[1] - lift, z: e[2] + o[1], head: heading(), run: (st.going || wk) && st.dir ? wrap180(Math.atan2(st.dir[0], st.dir[2]) / D2R - heading()) : null, gait: wk ? [1.1 + 0.6 * v, 0.7 + 0.3 * Math.min(v, 1)] : GAIT_WAIT };       // y＝腳下的地面（眼睛高 1.6，山上被樹擋住的地方會再高一點）
     }
     const c = st.tcam; if (st.mode !== 'table' || !c) return null;
     const d = add(c.uCamF, c.uCamU);                                         // 跟 App 一樣：前方＋上方（往下看的時候也有方向）
@@ -365,8 +368,9 @@ function zoneScreen() {
         if (w <= 0) return null;
         return [r.left + (x / w * 0.5 + 0.5) * r.width, r.top + (0.5 - y / w * 0.5) * r.height];
     };
-    const out = an.map(at), b = [];                                          // box＝整塊模型在畫面上看得到的範圍：說明框排在它外面
-    for (const p of table.zoneHull) { const q = at(p); if (q) b.push(q); }
+    const out = an.map(p => pieceOn(p[0], p[2]) ? at(p) : null), b = [];     // box＝整塊模型在畫面上看得到的範圍：說明框排在它外面
+    for (const p of table.zoneHull) { const q = pieceOn(p[0], p[2]) && at(p); if (q) b.push(q); }
+    if (table.pieces.some(k => k <= 0.5)) for (let i = 0; i < 4; i++) if (table.pieces[i] > 0.5) for (let j = 0; j < 4; j++) { const q = at([(i & 1) * 0.25 + (j & 1) * 0.25, 0.008, (i < 2 ? 0.1 : -0.15) + (j >> 1) * 0.25]); if (q) b.push(q); }      // 只擺幾片：加上那幾片的四個角
     if (b.length) out.box = [Math.min(...b.map(q => q[0])), Math.min(...b.map(q => q[1])), Math.max(...b.map(q => q[0])), Math.max(...b.map(q => q[1]))];
     return out;
 }
@@ -423,6 +427,16 @@ async function makePlace(b, w = win) {                                // w＝這
     gl.bindVertexArray(null); const ob = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ob); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, b.occ.index, gl.STATIC_DRAW);      // 房子底：照從這裡看的遠近和方向排好的
     const pl = { ...b, org: [w.ox, w.oz], buf, vao: instVAO(buf, 0, QUAD ? 1 : 0), occ: { ob, off: b.occ.off }, pano: null, panoM: null };       // skyT＝站在這裡時模型裡的光照亮天空多少（背景執行緒算好附上來）
     delete pl.inst;
+    pl.edgeK = 0; pl.hill = !!b.hill;
+    if (b.edge) {      // 遠方的天際線（far.js）：天空的著色器用，比它低的地方是山不是天
+        const e = new Float32Array(b.edge.length); for (let i = 0; i < e.length; i++) { const s = i & 1 ? b.edge[i] : Math.max(b.edge[i], 0); e[i] = s / Math.sqrt(1 + s * s); if (!(i & 1)) pl.edgeK = Math.max(pl.edgeK, e[i]); }
+        const t = pl.edgeT = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, e.length / 2, 1, 0, gl.RG, gl.FLOAT, e);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    }
+    if (b.sky2) {      // 山路的照片站位：照片裡哪裡是天空
+        const t = pl.skyT2 = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 256, 128, 0, gl.RED, gl.UNSIGNED_BYTE, b.sky2);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    }
     if (b.pano) {
         try {
             const [a, m] = await Promise.all([G.loadImage(b.pano.url), G.loadImage(b.pano.maskUrl)]);
@@ -431,7 +445,7 @@ async function makePlace(b, w = win) {                                // w＝這
     }
     return pl;
 }
-function freePlace(pl) { if (!pl) return; gl.deleteBuffer(pl.buf); gl.deleteBuffer(pl.occ.ob); gl.deleteVertexArray(pl.vao); if (pl.pano) gl.deleteTexture(pl.pano); if (pl.panoM) gl.deleteTexture(pl.panoM); }
+function freePlace(pl) { if (!pl) return; gl.deleteBuffer(pl.buf); gl.deleteBuffer(pl.occ.ob); gl.deleteVertexArray(pl.vao); if (pl.pano) gl.deleteTexture(pl.pano); if (pl.panoM) gl.deleteTexture(pl.panoM); if (pl.edgeT) gl.deleteTexture(pl.edgeT); if (pl.skyT2) gl.deleteTexture(pl.skyT2); }
 function makeWorld(w) {
     const vao = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, w.pos, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -442,11 +456,11 @@ function makeWorld(w) {
 // ---------------------------------------------------------------- 看四周（0.72，DzLook.cs 同一套）：手機轉到哪看到哪，手指也可以滑，兩個一起用
 //   手指滑＝把畫面抓著走（1 比 1），放開會慢慢停。手指滑出來的角度加在手機方向上面：左右的一直留著；
 //   上下的，手機自己抬起來或放下去超過 6 度就先還回去 → 從桌上拿起手機，手機指哪裡就是看哪裡
-const LOOK_STOP = 0.45, LOOK_PLAY = 6, look = { yaw: 0, pitch: 0, mid: null, vx: 0, vy: 0, t: 0, held: false, oct: null, ease: 0 };
+const LOOK_STOP = 0.45, LOOK_PLAY = 6, look = { yaw: 0, pitch: 0, mid: null, vx: 0, vy: 0, t: 0, held: false, oct: null, ease: 0, to: null };
 const headVec = (F = cam.F, u = cam.Up) => { const x = F[0] * u[1] - u[0] * F[1], z = F[2] * u[1] - u[2] * F[1], l = Math.hypot(x, z); return l > 1e-4 ? [x / l, 0, z / l] : [0, 0, 1]; };   // 面對的水平方向：正下方、正上方也算得出來
 const heading = () => { const h = headVec(); return (Math.atan2(h[0], h[2]) / D2R + 360) % 360; };
 let grabId = null;                                       // 這根手指是從刻度尺那一排開始的
-function lookReset() { Object.assign(look, { yaw: 0, pitch: 0, mid: null, vx: 0, vy: 0, held: false, oct: null, ease: 0 }); }
+function lookReset() { Object.assign(look, { yaw: 0, pitch: 0, mid: null, vx: 0, vy: 0, held: false, oct: null, ease: 0, to: null }); }
 const elev = F => Math.asin(Math.min(Math.max(F[1], -1), 1)) / D2R, wrap180 = a => a - 360 * Math.round(a / 360);
 function turn(da, dp) {
     if (cam.sensor) { look.yaw = (look.yaw + da) % 360; look.pitch += dp; }
@@ -459,6 +473,8 @@ function lookDrag(dx, dy, dt) {
     const q = Math.min(1, dt / 0.06); look.vx += (da / Math.max(dt, 0.004) - look.vx) * q; look.vy += (dp / Math.max(dt, 0.004) - look.vy) * q;
 }
 function lookTick(dt) {
+    if (look.to && look.held) look.to = null;
+    if (look.to) { const g = look.to, k = s01(clamp01(g.t / g.T)); g.t += dt; const d = s01(clamp01(g.t / g.T)) - k; turn(g.a * d, g.p * d); if (g.t >= g.T) look.to = null; }
     if (look.ease) { const d = Math.abs(look.ease) < 0.05 ? look.ease : look.ease * (1 - Math.exp(-dt / 0.2)); look.ease -= d; look.yaw -= d; }      // 方向感測器晚一點才來：從現在看的方向慢慢轉過去
     const go = !look.held && (look.vx || look.vy);
     if (go) {
@@ -576,7 +592,7 @@ function drawCloud(pl, obj) {
     const sc = canvas.height / 1080;
     const n = Math.max(1, st.copyNow > 0 ? Math.min(st.copyNow, K.COPIES) : K.COPIES);
     U._DzP3 = [K.P3_R, K.P3_RHO, K.P3_MINPX, pl.spacing]; U._DzP3b = [n, K.P3_GROW, K.P3_LOOSE, K.P3_MAXPX * sc];
-    U._DzP3c = [K.P3_SHADE, K.P3_AMB, K.P3_DIF, K.P3_WAVE]; U._DzP3d = [K.P3_FAR, K.P3_NEAR, 0, 0];
+    U._DzP3c = [K.P3_SHADE, K.P3_AMB, K.P3_DIF, K.P3_WAVE]; U._DzP3d = [K.P3_FAR, K.P3_NEAR, pl.hill ? 1 : 0, K.HILL_AMB];
     U._DzLook = [K.GRADE, K.SPEC, K.SPEC_N, K.TURB]; U._DzLook2 = [K.EDGE_GLOW, K.EDGE_HOLD, 0, 0];
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -620,6 +636,8 @@ function frameAt(now) {
     if (st.fixedTime < 0) ColorWave.Push(tNow, prm.temp, prm.hue, prm.sat);
     if (SkyGlow.texDirty) { SkyGlow.texDirty = false; gl.bindTexture(gl.TEXTURE_2D, T._DzSkyLocal); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, SkyGlow.AZ, SkyGlow.EL, gl.RGBA, gl.FLOAT, SkyGlow.tex); }
 
+    { const e = st.walkT < 0.5 && st.old ? st.old : pl; T._DzSkyEdge = e?.edgeT || T.__black; U._DzSkyEdgeK = e?.edgeT ? e.edgeK + 0.012 : -9;
+      const ph = e?.skyT2; T._DzSkyPhM = ph || T.__black; U._DzSkyPh = ph ? [e.panoInfo.yaw * D2R, 0, 0, 1] : [0, 0, 0, 0]; }
     // 天空：平滑的漸層先畫在 1/8 的小圖上，再放大鋪到原尺寸加星星（不能畫半精度小圖的裝置照原尺寸算）
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
     if (low) { gl.bindFramebuffer(gl.FRAMEBUFFER, low.fb); gl.viewport(0, 0, low.w, low.h); fsDraw(P.skyLow); }
@@ -705,12 +723,15 @@ function tableHit(px, py) {
     const t = (0.008 - ry.o[1]) / ry.d[1]; if (t <= 0) return null;
     return [(ry.o[0] + ry.d[0] * t) * 2500, (ry.o[2] + ry.d[2] * t) * 2500];
 }
-// 視線打到新四塊的哪裡（真實公尺）：山有 6 公分高，不能只當成一片平板
+// 對著實體模型看：桌上有沒有這一片（模型座標，公尺；x 東、z 北）。沒開相機時四片都算有
+const pieceOn = (x, z) => table.pieces[(z > 0.1 ? 0 : 2) + (x < 0.25 ? 0 : 1)] > 0.5;
+// 視線打到新四塊的哪裡（真實公尺）：山有 4 公分高，不能只當成一片平板
 function modelHit(o, d) {
     const m = table && table.occData; if (!m) return null;
-    const P = m.pos, I = m.idx; let best = 1e9;
+    const P = m.pos, I = m.idx, part = table.pieces.some(k => k <= 0.5); let best = 1e9;
     for (let t = 0; t < I.length; t += 3) {
         const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+        if (part && !pieceOn((P[a] + P[b] + P[c]) / 3, (P[a + 2] + P[b + 2] + P[c + 2]) / 3)) continue;
         const px = d[1] * vz - d[2] * vy, py = d[2] * vx - d[0] * vz, pz = d[0] * vy - d[1] * vx, det = ux * px + uy * py + uz * pz; if (Math.abs(det) < 1e-16) continue;
         const sx = o[0] - P[a], sy = o[1] - P[a + 1], sz = o[2] - P[a + 2], u = (sx * px + sy * py + sz * pz) / det; if (u < 0 || u > 1) continue;
         const qx = sy * uz - sz * uy, qy = sz * ux - sx * uz, qz = sx * uy - sy * ux, v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) continue;
@@ -728,8 +749,8 @@ function frameTable(tNow, dt) {
     if (st.fixedTime < 0) ColorWave.Push(tNow, prm.temp, prm.hue, prm.sat);
     if (!orb.held && Math.abs(orb.va) + Math.abs(orb.ve) > 0.05) { const k = Math.exp(-dt * 3.6); orb.az = (orb.az + orb.va * dt + 360) % 360; orb.el = Math.min(Math.max(orb.el + orb.ve * dt, 8), 89.5); orb.va *= k; orb.ve *= k; }
     if (ar) ar.tick();
-    const c = st.tcam = ar ? ar.camera(target.w, target.h) : orbitCam();
-    if (c) table.sim(c, I4, tNow);                              // 光點先算好再開始畫
+    const lit = ar ? ar.fade(dt) : 1, c = st.tcam = ar ? ar.camera(target.w, target.h) : orbitCam();
+    if (c) { table.setPieces(ar ? ar.pieces : 15, dt, !ar || !st.arSeen, lit); table.sim(c, I4, tNow); } st.arSeen = !!(ar && c);      // 桌上有哪幾片就畫哪幾片；光點先算好再開始畫
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h);
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
     if (ar) ar.drawVideo(target.w, target.h); else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
@@ -757,7 +778,7 @@ async function walkDir(d, dh, hint) {
     const gs = gpos(from, from.stand), dl = Math.hypot(dh[0], dh[2]), ax = gs[0] + dh[0] / dl * 60, az = gs[2] + dh[2] / dl * 60; let to = win;
     if (WIN.length) { const b = winAt(ax, az); if (winEdge(b, ax, az) > winEdge(win, ax, az) + 30 && winEdge(b, gs[0], gs[2]) > 20) to = b; }
     await travel(async (lk, v) => {
-        const loc = p => { const g = gpos(from, p); return [g[0] - v.ox, g[1], g[2] - v.oz]; }, w = await lk.walk(loc(from.eye), d, loc(from.stand), dh, v !== win); return w.ok ? w : null;
+        const loc = p => { const g = gpos(from, p); return [g[0] - v.ox, g[1], g[2] - v.oz]; }, w = await lk.walk(loc(from.eye), d, loc(from.stand), dh, v !== win, from.src.lift || 0); return w.ok ? w : null;
     }, { to,
         miss: '這個方向到模型邊緣了，' + hint, fail: '走不過去', dir: dh, done: () => ui.learnGo(),          // 點兩下走過去了：往前走的白色箭頭不用再出現
         say: w => '往這個方向走（' + Math.round(Math.hypot(w.stand[0] - from.stand[0], w.stand[2] - from.stand[2])) + ' 公尺）…',
@@ -774,7 +795,8 @@ function placeText() {
         const az = (Math.atan2(dx, dz) / D2R + 360) % 360;
         return '街景・房子旁（那棟在你' + COMPASS[Math.round(az / 45) % 8] + '邊 ' + Math.round(Math.hypot(dx, dz)) + ' 公尺）';
     }
-    if (pl.kind === 2) return '街景・山坡上（比平地高 ' + Math.round(pl.stand[1]) + ' 公尺）';
+    if (pl.kind === 2) return '街景・山坡上（比平地高 ' + Math.round(pl.stand[1]) + ' 公尺' + (pl.src?.lift ? '，視線抬高 ' + Math.round(pl.src.lift) + ' 公尺看過樹頂' : '') + '）';
+    if (pl.hill) return '街景・山路上（比平地高 ' + Math.round(pl.stand[1]) + ' 公尺）';
     return '街景・街道上';
 }
 // 上方中間的狀態膠囊（App 的 DiyMtApp.UpdateArHint）：對不到＝橘點「把手機對著模型…」，對到了＝綠點，4 秒後收起
@@ -782,7 +804,7 @@ function placeText() {
 function refreshUI() {
     if (st.mode === 'table') {
         if (ar && Q.has('debug')) ui.setStatus(`辨識 ${ar.stats.fps.toFixed(1)} 次／秒　引擎 ${ar.stats.engMs.toFixed(0)} ms　AI ${ar.stats.netMs.toFixed(0)} ms　信心 ${ar.stats.conf.toFixed(2)}`, ar.stats.state ? 1 : 0);
-        else if (ar) ui.setStatus(!ar.ready ? '辨識準備中…' : ar.stats.state ? '已對準　用手指撥撥看光點' : '把手機對著模型，哪個角度都可以', ar.ready && ar.stats.state ? 1 : 0);
+        else if (ar) ui.setStatus(!ar.ready ? '辨識準備中…' : ar.alpha > 0 ? '已對準　用手指撥撥看光點' : '把手機對著模型，哪個角度都可以', ar.ready && ar.alpha > 0 ? 1 : 0);
         else ui.setStatus(st.arPending ? '辨識準備中…先用手轉著看' : '');
         return;
     }
@@ -797,7 +819,7 @@ function refreshUI() {
         + '<div class="n">' + num(frame.sqm.toFixed(1), '', '天空暗度') + num(Nelm(frame.eyeSqm).toFixed(1), '等', '最暗看得到的星') + (st.stars ? num(st.visible, '顆', '看得到的星') : '') + '</div><dl>'
         + (Plan.On && !ui.demo ? row('我的設計', '照明分區＋全臺北夜空額度，往上的光約四成') : '')
         + (pl && pl.panoInfo ? row('實景照片', pl.panoInfo.who + '／Panoramax，CC\u00a0BY\u2011SA\u00a04.0') : '')
-        + (win.name ? row('地面顏色', 'Copernicus Sentinel\u20112 衛星影像（10 公尺一格）') + row('樹高', 'Meta／World Resources Institute，CC\u00a0BY\u00a04.0') + row('地形、房子', '內政部') : row('空拍影像', '內政部國土測繪中心（NLSC）')) + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
+        + (win.name ? row('地面顏色', 'Copernicus Sentinel\u20112 衛星影像（10 公尺一格）') + row('樹高', 'Meta／World Resources Institute，CC\u00a0BY\u00a04.0') + row('地形、房子', '內政部') : row('空拍影像', '內政部國土測繪中心（NLSC）')) + (WIN.length ? row('遠景', '內政部 20 公尺 DTM、©\u00a0OpenStreetMap 貢獻者（ODbL）') : '') + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
 }
 function bindUI() {
     // App 的調光介面（下方七顆鈕＋上方滑桿卡）：亮度、大小（光點大小／密度／線條）、特效、白平衡、彩度、色相、動態
@@ -811,7 +833,7 @@ function bindUI() {
         onForward: walkForward,
         // 從刻度尺那一排開始滑：wait＝先不轉頭；go＝是在轉頭（補上剛剛滑過的那一段）；fold＝是在收介面；tap＝點的是下面那一帶（展開按鈕），不算點兩下走路的其中一下
         onGrab: (s, id) => { if (s === 'wait') grabId = id; else if (s === 'go') { if (drag) drag.wait = false; } else if (s === 'tap') lastTap = 0; else { drag = null; look.held = false; look.vx = look.vy = 0; } },
-        map3D: () => fetchBytes('data/' + MODEL + '_map3d.bytes'),
+        map3D: () => fetchBytes('data/' + FILES[MODEL] + '_map3d.bytes'),
         mapLines: () => WIN.length ? fetchBytes('data/M50_maplines.bytes').then(b => { const [a, c, d, e] = new Uint32Array(b, 0, 4), f = 16 + a * 4, g = f + c * 4, h = g + d * 4; return { bp: new Float32Array(b, 16, a), bs: new Uint32Array(b, f, c), ep: new Float32Array(b, g, d), es: new Uint32Array(b, h, e) }; }) : st.streetReady ? link.mapLines() : Promise.resolve(null),   // 新四塊的線先算好（tools/m50_maplines.mjs）
     });
     const over = {}; for (const k of ['bright', 'density', 'temp', 'sat', 'hue']) if (Q.has(k)) over[k] = +Q.get(k);
@@ -829,7 +851,7 @@ function bindUI() {
         const h = tableHit(e.clientX, e.clientY), g = h && tableHit(e.clientX + 6, e.clientY), mpp = g ? Math.hypot(g[0] - h[0], g[1] - h[1]) / 6 : 0;
         TouchPlay[fn](e.pointerId, h ? h[0] : null, h ? h[1] : null, e.clientX * dpr(), e.clientY * dpr(), mpp);
     };
-    const onHill = (x, y) => { const r = tableRay(x, y); return !!r && !!modelHit(r.o, r.d); };      // 新四塊的山高 6 公分：點山頂時，平板那一面已經在模型外面了
+    const onHill = (x, y) => { const r = tableRay(x, y); return !!r && !!modelHit(r.o, r.d); };      // 新四塊的山高 4 公分：點山頂時，平板那一面已經在模型外面了
     const onBoard = h => h && h[0] > BOX.x0 * 2500 - 40 && h[0] < BOX.x1 * 2500 + 40 && h[1] > BOX.z0 * 2500 - 40 && h[1] < BOX.z1 * 2500 + 40;
     TouchPlay.hitTest = (sx, sy) => tableHit(sx / dpr(), sy / dpr());
     TouchPlay.onToast = m => toast(m, 900);
@@ -921,5 +943,5 @@ window.__go = async (x, z, az, alt) => {   // 測試用：直接站到模型座�
     const p = await goTo(x, z), np = await makePlace(await link.build(p));      // 先換好視窗才問 link
     freePlace(st.place); st.place = np; st.walkT = 1; if (az !== undefined) cam.az = az; if (alt !== undefined) cam.alt = alt; return np.info;
 };
-window.__st = st; window.__cam = cam; window.__prm = prm; window.__ui = () => ui; window.__link = () => link; window.__walk = walkForward; window.__drop = pegDrop; window.__head = heading;
+window.__st = st; window.__cam = cam; window.__prm = prm; window.__ui = () => ui; window.__link = () => link; window.__ar = () => ar; window.__table = () => table; window.__walk = walkForward; window.__drop = pegDrop; window.__head = heading;
 init().catch(e => { console.error(e); status(/WebGL2/.test(e.message) ? '這個瀏覽器不支援 WebGL2' : '啟動失敗，檢查網路後重新整理'); });

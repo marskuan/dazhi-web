@@ -1,9 +1,13 @@
-// 辨識引擎（C++ 編成的 WebAssembly，vendor/dzm/dzm.mjs）的 JS 介面。網頁的背景執行緒和 Node 測試共用
+// 辨識引擎（C++ 編成的 WebAssembly，vendor/dzm3/dzm.mjs）的 JS 介面。網頁的背景執行緒和 Node 測試共用
 //   座標慣例跟 diymt.h 一樣：相機＝OpenCV（x 右、y 下、z 往前）；姿態 X_cam＝R·X_model＋t（R 列優先）
 export const DZM = { NO_POSE: 0, TRACKED: 1, EXTENDED: 2, LIMITED: 3 };
 export const NET = 256, HM = 64;
-// 認得的模型：T21＝原本 24×20 公分那塊；M50＝大直＋劍南 50×50 公分四塊（座標跟 T21 同一套，光點不用搬）
-export const MODELS = { T21: { files: 'T21', net: 'kpnet', params: {} }, M50: { files: 'M50', net: 'kpnet50', params: { ai_agree: 10, ai_sure: 8, line_keep: 0.22, ref_orient: 0.9, ref_thr: 2.5, ref_wide: 16, near_n: 150, hm_fit: 1, free_auto: 0, max_tilt: 6, pnp_grav: 1, sure_co: 0.12 } } };
+// 認得的模型（檔名＝data/ar/ 裡的）：T21＝原本 24×20 公分那塊；M50＝大直＋劍南 50×50 公分四塊 A1、A2、B1、B2（座標跟 T21 同一套，光點不用搬）
+//   shade＝新的對位方法：看房頂、牆、路的明暗，不看稜線（透明塑膠的稜線幾乎看不到）；四片只擺一片也可以，焦距自己校正
+export const MODELS = {
+    T21: { track: 'T21_track', region: 'T21_region', height: 'T21_height', net: 'kpnet', params: {} },
+    M50: { track: 'M52_model', region: null, height: 'M50b_height', net: 'kpnet52', shade: true, params: { shade: 1, hm_fit: 1, pnp_grav: 1, sh_focal: 1, trust_n: 5, gyro_sec: 0.4 } },
+};
 
 export class Engine {
     // M＝Emscripten 模組；track／region／height＝三個資料檔的 Uint8Array
@@ -19,6 +23,7 @@ export class Engine {
         this.pGray = 0; this.nGray = 0;
         this.pT = M._malloc(64); this.pUp = M._malloc(12); this.pKps = M._malloc(NK * 3 * 4); this.pRes = M._malloc(72);
         this.pAff = M._malloc(24); this.pNet = M._malloc(NET * NET * 4); this.pHm = M._malloc(NK * HM * HM * 4);
+        this.pKps2 = M._malloc(NK * 3 * 4); this.pAff2 = M._malloc(24);
         this.pR = M._malloc(36); this.pt3 = M._malloc(12); this.pName = M._malloc(64); this.pI = M._malloc(4);
     }
     _f32(p, a) { this.M.HEAPF32.set(a, p >> 2); return p; }
@@ -52,11 +57,58 @@ export class Engine {
         const i = this.pRes >> 2, F = M.HEAPF32, I = M.HEAP32;
         return { state: I[i], conf: F[i + 1], R: Array.from(F.subarray(i + 2, i + 11)), t: Array.from(F.subarray(i + 11, i + 14)), ms: F[i + 14], npts: I[i + 15], source: I[i + 16], view: I[i + 17] };
     }
+    // ---- shade 模型：0＝不用看 AI、1＝這一張就要看、3＝在背景看就好
+    wantNet() { return this.M._dzm_want_net(this.h); }
+    affine() { return new Float32Array(this.M.HEAPF32.buffer, this.pAff, 6).slice(); }                 // 剛剛那次 makeNetInput 的
+    // 背景看完了：hm＝熱度圖、aff＝那張畫面的 affine()、R9／t3＝那張畫面當時的位置
+    netLate(hm, aff, R9, t3) {
+        const M = this.M; M.HEAPF32.set(hm, this.pHm >> 2);
+        M._dzm_decode_heatmaps(this.h, this.pHm, this.NK, HM, NET, this._f32(this.pAff2, aff), this.pKps2);
+        M._dzm_net_late(this.h, this.pKps2, this.NK, this._f32(this.pR, R9), this._f32(this.pt3, t3));
+    }
+    focal() { return this.M._dzm_focal(this.h); }                                                       // 現在用的焦距（像素，自己校正過的）
+    applyParams(md, useNet = true) { if (md.shade) for (const k in md.params) this.setParam(k, md.params[k]); else this.applyAppParams(useNet, md.params); }
     debugKeys() { const n = this.M._dzm_debug_keys(this.h, this.pI); return { keys: n, inliers: this.M.HEAP32[this.pI >> 2] }; }
     // App 的設定（DiyMtApp.ApplyParams）＋ guide view（南側斜 45°）
     applyAppParams(useNet = true, more = {}) {
         this.setGuide([1, 0, 0, 0, -0.70710678, 0.70710678, 0, -0.70710678, -0.70710678], [-0.12, 0.08131728, 0.23970563]);
         const P = { use_guide: 0, use_net: useNet ? 1 : 0, reg_track: 1, reg_below: 0.30, kp_track: 1, kp_detect: 1, guide_slice: 1, hold_ai: 1, trust_n: 5, gyro_sec: 0.4, fast: 1, fast_low: 0.25, big_cores: 1, ...more };
         for (const k in P) this.setParam(k, P[k]);
+    }
+}
+
+// 一張畫面怎麼走（手機 App 的 DiyMtApp 也是這樣）。ai(input)→Promise<{ hm, ms }>；沒有 AI 就 null
+//   T21：還沒認到時，先讓 AI 在這張找關鍵點，再連同關鍵點交給引擎；追蹤到了只跑引擎
+//   shade：引擎自己說要不要看 AI。追蹤得好好的 → 隔一陣子在背景核對一次（不擋畫面）；跟丟的那一張 → 同一張馬上重認
+export class Flow {
+    constructor(eng, md, ai) { this.eng = eng; this.md = md; this.ai = ai; this.last = 0; this.netT = -1e9; this.bg = null; this.nAi = this.nBg = 0; }
+    reset() { this.eng.reset(); this.last = DZM.NO_POSE; this.bg = null; }
+    async _ask(m) {
+        this.nAi++; const E = this.eng, a = await this.ai(E.makeNetInput(m.gray, m.w, m.up)); this.netMs += a.ms; this.netT = m.now;
+        return E.decodeHeatmaps(a.hm);
+    }
+    async frame(m) {
+        const E = this.eng, due = !!this.ai && Math.abs(m.now - this.netT) >= 0.1; let kps = null, r; this.netMs = 0;
+        E.setParam('now', m.now);
+        if (this.md.shade) {
+            const b = this.bg; if (b && b.hm) { E.netLate(b.hm, b.aff, b.R, b.t); this.bg = null; }
+            const want = E.wantNet();
+            if (want === 1 && due) { this.bg = null; kps = await this._ask(m); }
+            r = this._run(m, kps);
+            if (r.state !== DZM.TRACKED && !kps && due) { this.bg = null; kps = await this._ask(m); r = this._run(m, kps); }
+            else if (want === 3 && r.state === DZM.TRACKED && due && !this.bg) {
+                const q = this.bg = { R: r.R, t: r.t, hm: null, aff: null }, x = E.makeNetInput(m.gray, m.w, m.up); q.aff = E.affine(); this.netT = m.now; this.nBg++;
+                this.ai(x).then(a => { q.hm = a.hm; }, () => { if (this.bg === q) this.bg = null; });
+            }
+            r.f = E.focal(); r.pieces = r.view;
+        } else {
+            if (this.last !== DZM.TRACKED && due) kps = await this._ask(m);
+            r = this._run(m, kps);
+        }
+        this.last = r.state; r.netMs = this.netMs; r.kps = kps ? Array.from(kps) : null; return r;
+    }
+    _run(m, kps) {
+        const E = this.eng, a = performance.now(); E.setGravity(m.vio === 0 ? m.up : null);
+        const r = E.process(m.gray, m.w, m.T, m.vio, kps); r.engMs = performance.now() - a; return r;
     }
 }

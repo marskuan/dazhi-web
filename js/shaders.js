@@ -203,6 +203,8 @@ void main()
     float isLp = step(8.5, type) * step(type, 9.5);                          // 0.72 路燈的光暈：aE＝種類、亮度、離燈多遠（1＝光暈的邊）
     if (!(type < 3.5 || isWin + isLp > 0.5)) return;
     float isGS = step(2.5, type) * step(type, 3.5);
+    float nFar = isWin > 0.5 ? -aE.z : (isGS + isLp > 0.5 ? -aE.w : 0.0), isFar = step(0.5, nFar);      // 0.78 遠景（far.js）：畫 nFar 份、不太飄；沒亮的窗不畫
+    if (isFar > 0.5 && (gCopy > nFar - 0.5 || (isWin > 0.5 && (aE.w > _DzStreetWin.w || _DzBright < 1e-3)))) return;
     vec3 ov = aV;
     vec3 hp = ov + gCopy * vec3(17.31, 5.73, 11.17);
     if (gCopy > 0.5)
@@ -213,7 +215,7 @@ void main()
     vec3 wc = ov + uObj;
     float d0 = max(length(wc - uCamPos), 0.05);
     CwSet(d0);
-    float ek = floor(aE.w * 0.5 + 1e-3), ew = aE.w - 2.0 * ek, edge = ek / 15.0;
+    float ek = floor(max(aE.w, 0.0) * 0.5 + 1e-3), ew = aE.w - 2.0 * ek, edge = isFar > 0.5 ? 1.0 : ek / 15.0;
     float pxk1 = uScreen.y * 0.5 * abs(uP11);
     float t = _DzFx.y, tb = _DzLook.w, farK = ss(45.0, 200.0, d0), wsp = length(_DzFxV.xyz), dk = 0.6 + d0 * 0.015;
     // ---- 看不到的先停（0.74）：大部分的粒子不在畫面裡、現在也沒有在飄，先用最便宜的算式判斷，不用算亂數 ----
@@ -222,7 +224,7 @@ void main()
     vec4 e0 = Edges(wc - uCamPos);
     float gap = min(min(e0.x, e0.y), min(e0.z, e0.w)) + sm + rad * (d0 + sm);          // 小於 0＝不飄的話看不到，差這麼多公尺
     float gWm = sat((1.0 - _DzWalkFade) * 1.6), LX = (mix(2.5, 11.0, aH.x) * ss(0.0, 0.45, _DzFx.x) + gWm * gWm * mix(3.0, 9.0, aH.x)) * dk;      // 進場、走路時最多再飛多遠（下面的 LE、LW）
-    float lz = _DzP3b.z + 0.4 * farK + 0.25 * wsp + 0.30 * gEnv - _DzLook2.y * edge - aH.y, wk = mix(0.55, 1.1, sat(tb)), LM = mix(1.5, 7.5, aH.x) * dk, fm = (1.42 + 2.2817 * tb) * (1.0 + rad);      // fm＝飄 1 公尺最多移多遠（下面的 far）
+    float lz = _DzP3b.z + 0.4 * farK + 0.25 * wsp + 0.30 * gEnv - _DzLook2.y * edge - aH.y, wk = mix(0.55, 1.1, sat(tb)), LM = mix(1.5, 7.5, aH.x) * dk * (isFar > 0.5 ? 0.2 : 1.0), fm = (1.42 + 2.2817 * tb) * (1.0 + rad);      // fm＝飄 1 公尺最多移多遠（下面的 far）
     if (gap < 0.0 && gap + (LM * sat((lz + wk * _DzP3c.w) * 8.0) + LX) * fm < 0.0) return;       // 浪最高的時候也飄不進來
     float wave = sin(ov.x * 0.160 + ov.z * 0.070 + t * 0.31) + sin(ov.z * 0.210 - ov.y * 0.170 - t * 0.23 + 1.3) + sin(ov.x * 0.060 - ov.z * 0.090 + ov.y * 0.110 + t * 0.17 + 4.1)
                + 0.45 * (sin(ov.x * 0.83 + ov.y * 0.61 + t * 0.37) + sin(ov.z * 0.74 - ov.x * 0.52 - t * 0.29 + 2.0));
@@ -282,7 +284,7 @@ void main()
     vec3 sp = ov * 0.05 + gCopy * 0.37;
     vec3 flow = vec3(sin(sp.y * 1.7 + sp.z * 1.3 + t * 0.35), sin(sp.z * 1.9 + sp.x * 1.1 + t * 0.29 + 1.7), sin(sp.x * 1.5 + sp.y * 2.3 + t * 0.41 + 3.9));
     vec3 shim = vec3(sin(hp.y * 0.83 + t * 0.9 + h1 * 6.2832), sin(hp.z * 0.71 + t * 0.7 + h2 * 6.2832), sin(hp.x * 0.77 + t * 0.8 + h3 * 6.2832));
-    vec3 pc = wc + nrm * r0 + (P - ov) + flow * (0.016 + 0.012 * d0) + shim * (0.010 + 0.006 * d0);
+    vec3 pc = wc + nrm * r0 + (P - ov) + (flow * (0.016 + 0.012 * d0) + shim * (0.010 + 0.006 * d0)) * (isFar > 0.5 ? 0.12 : 1.0);
     if (gPulse + gEnv + abs(gRip) > 0.001)
     {
         vec3 ow = wc - uCamPos; ow.y = 0.0;
@@ -335,6 +337,7 @@ void main()
         vec3 Lrgb = LmParts(aE.xy, 0.7 + 0.6 * ew, lampR, winR, part, LrU);
         tn = vec4(clamp((LrU + 1e-4) / (Lrgb + 1e-4), 0.0, pw > 0.0 ? 8.0 : 3.0), sat(gGp.z));
         c = alb * Lrgb * ((1.0 + _DzLook2.x * edge) * mix(1.0, 0.6, sat(_DzLook.y)));
+        if (_DzP3d.z > 0.0) c += alb * _DzStreetAmb.rgb * (_DzP3d.z * _DzP3d.w * (0.4 + 0.6 * ew));      // 0.78 山上：天空的光照在樹頂，腳下的山才看得出形狀
         vec3 Ll = OctDir(aE.z);
         Ld = Ll * part.x + nrm * part.y + normalize(nrm + vec3(0.0, 0.8, 0.0)) * part.z + nrm * 1e-5;
         if (_DzLook.y > 0.001)
@@ -355,6 +358,7 @@ void main()
     float mx0 = max(tm.r, max(tm.g, tm.b));
     c *= 1.0 + 2.6 * gPulse + 1.0 * max(gRip, 0.0);   // 0.53：1.2／0.5 → 2.6／1.0
     float keep = min(kr, 1.0) * _DzPt.y * mix(_DzPt.w, 1.0, ss(0.004, 0.12, mx0)) * (gCopy > 0.5 ? gCopyA : 1.0);
+    if (_DzP3d.z > 0.0) rp *= 1.0 - _DzP3d.z * ss(0.15, 0.8, LA / dk) * (1.0 - ss(0.02, 0.10, mx0)) * (1.0 - isFar);      // 0.78 山上：沒被燈照到的樹葉飄起來就淡掉，不然天空前面都是黑點
     float rpOut = h5 >= keep ? 0.0 : rp;                                     // 太暗而不留的交給像素那邊丟掉：位置就不必等顏色算完（手機上位置和顏色是分開算的）
     float rw = (rp + 0.5) * dist / pxk1;
 #ifdef QUAD
@@ -475,17 +479,36 @@ vec3 SkyClear(vec3 w)
     return mix(dark, city, art) * max(L - _DzBlack, 0.25) + loc + _DzGlare.rgb * mix(1.0, 0.4, sat(w.y));
 }
 `;
+// 0.78 遠方的天際線：_DzSkyEdge＝每個方向（仰角的 sin）r 天空從哪裡開始，比它低的地方是暗的山，不是天空；g 近的坡和樹有多高，它前面沒有遠處的霧光
+//      _DzSkyPh＝(照片的方位, 0, 0, 1)：站在山路的照片站位時，照片裡是天空的地方才畫天空（_DzSkyPhM＝street.js 的 PanoSky）
+const SKY_EDGE = `uniform sampler2D _DzSkyEdge, _DzSkyPhM; uniform float _DzSkyEdgeK; uniform vec4 _DzSkyPh;
+float PhSky(vec3 d)      // 1＝天空。樹的邊緣散成一顆一顆的暗點：點照方向排（約 0.24 度一格），轉頭的時候跟著景走
+{
+    const float C = 0.0042; float el = asin(clamp(d.y, -1.0, 1.0)), az = fract((atan(d.x, d.z) - _DzSkyPh.x) / 6.2831853 + 0.5), j = floor(el / C), n = max(floor(6.2831853 * cos((j + 0.5) * C) / C), 1.0), a = az * n + fract(j * 0.618034), k = floor(a);
+    uint s = uint(int(j) + 4096) * 73856093u ^ uint(int(k)) * 19349663u; s = (s ^ (s >> 16)) * 2246822507u; s = (s ^ (s >> 13)) * 3266489909u; s ^= s >> 16;
+    vec4 h = vec4(s & 255u, (s >> 8) & 255u, (s >> 16) & 255u, s >> 24) / 255.0;
+    float V = textureLod(_DzSkyPhM, vec2((k + 0.5 - fract(j * 0.618034)) / n, 0.5 + (j + 0.5) * C / 3.1415927), 0.0).r, B = textureLod(_DzSkyPhM, vec2(az, 0.5 + el / 3.1415927), 0.0).r, r = 0.20 + 0.24 * h.z;
+    vec2 p = vec2(a - k, el / C - j) - 0.5 - (h.xy - 0.5) * (0.96 - 2.0 * r);
+    return ss(0.02, 0.36, B) * (1.0 - step(V, 0.06 + 0.58 * h.w) * (1.0 - ss(r - 0.12, r + 0.12, length(p))));
+}
+`;
 const SKY_END = `
-    float sa = d.y;
+    float sa = d.y, nE = -9.0, vis;
+    if (_DzSkyPh.w > 0.5) { vis = PhSky(d); nE = 9.0; }
+    else
+    {
+        if (sa < _DzSkyEdgeK) { vec2 E = textureLod(_DzSkyEdge, vec2(atan(d.z, d.x) / 6.2831853, 0.5), 0.0).rg; sa -= E.r; nE = E.g; }
+        vis = ss(-0.004, 0.006, sa);
+    }
     vec3 rad = vec3(0.0);
-    if (sa >= -0.004)
+    if (vis > 0.0)
     {
         float x3 = sat(sa * 3.0);
         rad = S + textureLod(_DzSkyMW, vec2(fract(atan(e.y, e.x) / 6.2831853), asin(clamp(e.z, -1.0, 1.0)) / 3.1415927 + 0.5), 0.0).rgb * (_DzSkyStarsK * x3 * sqrt(x3));   // NASA 的圖照原樣加進來；全關燈時畫面＝NASA 原圖
-        rad *= ss(-0.004, 0.006, sa);
+        rad *= vis;
     }
-    float gL = 1.0 - ss(-0.004, 0.006, sa);
-    if (gL > 0.0) rad += gL * (S * 0.32 * exp(min(sa, 0.0) * 22.0) + vec3(0.20, 0.20, 0.24));       // 地平線以下：S 就是地平線的亮度（SkyClear 只看高度大於 0 的部分）
+    float gL = 1.0 - vis;
+    if (gL > 0.0) rad += gL * (S * (0.32 * exp(min(d.y, 0.0) * 22.0) * ss(nE - 0.012, nE + 0.012, d.y)) + vec3(0.20, 0.20, 0.24));       // 地平線以下：S 就是地平線的亮度（SkyClear 只看高度大於 0 的部分）
     vec3 col = Tone(rad * _DzExp);
     float dz = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
     col = max(col + dz * 0.0025 * (0.3 + 4.0 * sqrt(col)), 0.0);
@@ -496,13 +519,13 @@ in vec2 vUV; out vec4 oC;
 vec3 Dir() { vec2 ndc = vUV * 2.0 - 1.0; return normalize(uCamF + uCamR * (ndc.x * uTan.x) + uCamU * (ndc.y * uTan.y)); }
 `;
 export const SKY_LOW_FS = HEAD + SKY_COM + SKY_DIR + `void main() { oC = vec4(SkyClear(Dir()), 1.0); }`;
-export const SKY_FS = HEAD + SKY_COM + SKY_DIR + `void main() { vec3 d = Dir(), e = transpose(_DzSkyM) * d, S = SkyClear(d);` + SKY_END;
+export const SKY_FS = HEAD + SKY_COM + SKY_EDGE + SKY_DIR + `void main() { vec3 d = Dir(), e = transpose(_DzSkyM) * d, S = SkyClear(d);` + SKY_END;
 export const SKY_FAST_VS = `#version 300 es
 precision highp float;
 uniform vec3 uCamR, uCamU, uCamF; uniform vec2 uTan; uniform mat3 _DzSkyM;
 out vec2 vUV; out vec3 vD, vE;
 void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)), n = p * 2.0 - 1.0; vUV = p; vD = uCamF + uCamR * (n.x * uTan.x) + uCamU * (n.y * uTan.y); vE = transpose(_DzSkyM) * vD; gl_Position = vec4(n, 0.0, 1.0); }`;
-export const SKY_FAST_FS = HEAD + `
+export const SKY_FAST_FS = HEAD + SKY_EDGE + `
 in vec2 vUV; in vec3 vD, vE; out vec4 oC;
 uniform float _DzSkyFade, _DzExp, _DzSkyStarsK; uniform sampler2D _DzSkyMW, uSkyLow;
 vec3 Tone(vec3 x) { return x * (1.0 + x / 16.0) / (1.0 + x); }
