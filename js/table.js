@@ -249,32 +249,36 @@ export function buildTableMeshes(ptsBuf) {
 }
 
 // 密度滑桿：每顆光點自己一個亂數，≤ 密度的才畫。照亂數排好 → 只要把前面那幾成交給顯示卡，畫不到的完全不用算；線條照兩端比較小的那個排
-//   回傳 splat、lines（重新排過的）、dotKey、segKey（排好的亂數，×2^20 的整數）
-const RQ = 1048576;
+//   新四塊（four）先照哪一片分組、每組裡面再照亂數：桌上沒擺的那幾片整組不送，不用算完才丟掉。線條的第五組＝兩端在不同片
+//   回傳 splat、lines（重新排過的）、dotKey、segKey（排好的亂數，×2^20 的整數）、dotAt、segAt（每一組從第幾個開始，最後一個＝總數）
+const RQ = 1048576, Z01 = f(0.1);
+const pieceOf = (x, z) => (z > Z01 ? 0 : 2) + (x < 0.25 ? 0 : 1);          // 跟著色器的 PieceK 一樣：0 A1、1 A2、2 B1、3 B2
 const rk = h => { const v = Math.sin(halfToFloat(h) * 78.233 + 3.1) * 24634.6345; return v - Math.floor(v); };
-export function orderByRand(m) {
-    const sort = (n, key) => {
-        const k = new Float64Array(n), idx = new Uint32Array(n), out = new Uint32Array(n);
-        for (let i = 0; i < n; i++) k[i] = Math.floor(key(i) * RQ) * RQ + i;
+export function orderByRand(m, four = false) {
+    const sort = (n, ng, grp, key) => {
+        const k = new Float64Array(n), idx = new Uint32Array(n), out = new Uint32Array(n), at = new Array(ng + 1).fill(0);
+        for (let i = 0; i < n; i++) { const g = grp(i); at[g + 1]++; k[i] = (g * RQ + Math.floor(key(i) * RQ)) * RQ + i; }
         k.sort();
-        for (let i = 0; i < n; i++) { out[i] = Math.floor(k[i] / RQ); idx[i] = k[i] - out[i] * RQ; }
-        return [idx, out];
+        for (let i = 0; i < n; i++) { const q = Math.floor(k[i] / RQ); out[i] = q % RQ; idx[i] = k[i] - q * RQ; }
+        for (let g = 0; g < ng; g++) at[g + 1] += at[g];
+        return [idx, out, at];
     };
     const take = (buf, stride, idx) => {
         const w = stride / 4, a = new Uint32Array(buf), b = new Uint32Array(idx.length * w);
         for (let i = 0, o = 0; i < idx.length; i++) for (let k = 0, s = idx[i] * w; k < w; k++) b[o++] = a[s++];
         return b;
     };
-    const sh = new Uint16Array(m.splat), lh = new Uint16Array(m.lines);
-    const [di, dotKey] = sort(m.total, i => rk(sh[i * 14 + 7]));
+    const sh = new Uint16Array(m.splat), lh = new Uint16Array(m.lines), sf = new Float32Array(m.splat), lf = new Float32Array(m.lines);
+    const gd = four ? i => pieceOf(sf[i * 7], sf[i * 7 + 2]) : () => 0, gl = four ? i => { const a = pieceOf(lf[i * 16], lf[i * 16 + 2]); return a === pieceOf(lf[i * 16 + 8], lf[i * 16 + 10]) ? a : 4; } : () => 0;
+    const [di, dotKey, dotAt] = sort(m.total, four ? 4 : 1, gd, i => rk(sh[i * 14 + 7]));
     for (let v = 0; v < m.segments * 2; v++) lh[v * 16 + 7] = floatToHalf(rk(lh[v * 16 + 9]));      // UV0.y＝這個端點的亂數
-    const [li, segKey] = sort(m.segments, i => Math.min(rk(lh[i * 32 + 9]), rk(lh[i * 32 + 25])));
-    return { splat: take(m.splat, SPLAT_STRIDE, di), lines: take(m.lines, LINE_STRIDE * 2, li), dotKey, segKey };
+    const [li, segKey, segAt] = sort(m.segments, four ? 5 : 1, gl, i => Math.min(rk(lh[i * 32 + 9]), rk(lh[i * 32 + 25])));
+    return { splat: take(m.splat, SPLAT_STRIDE, di), lines: take(m.lines, LINE_STRIDE * 2, li), dotKey, segKey, dotAt, segAt };
 }
-export function countUpTo(key, d) {                       // 亂數 ≤ d 的有幾個
-    const q = Math.floor(d * RQ); let a = 0, b = key.length;
+export function countUpTo(key, d, s = 0, e = key.length) {      // 從第 s 個到第 e 個（照亂數排好的一組）裡，亂數 ≤ d 的有幾個
+    const q = Math.floor(d * RQ); let a = s, b = e;
     while (a < b) { const c = (a + b) >> 1; if (key[c] <= q) a = c + 1; else b = c; }
-    return a;
+    return a - s;
 }
 
 // T21_mesh.bytes（追蹤器用的同一份網格）："DZMS"＋頂點數、三角形數、稜線數；頂點 float×3（z＝−北）、三角形 int×3
@@ -290,6 +294,14 @@ export function parseOccluder(buf) {
         idx[i * 3] = dv.getInt32(ob + i * 12, true); idx[i * 3 + 1] = dv.getInt32(ob + i * 12 + 8, true); idx[i * 3 + 2] = dv.getInt32(ob + i * 12 + 4, true);
     }
     return { nv, nt, pos, idx };
+}
+// 新四塊的遮擋網格照片分組：0…3＝整個在同一片裡、4＝跨過兩片的交界。只擺幾片的時候，沒擺的那幾組不送，跨交界的才一格一格看
+export function groupTris(o) {
+    const g = new Uint8Array(o.nt), at = [0, 0, 0, 0, 0, 0], P = o.pos, I = o.idx, idx = new Uint32Array(I.length), pc = v => pieceOf(P[v * 3], P[v * 3 + 2]);
+    for (let t = 0; t < o.nt; t++) { const a = pc(I[t * 3]); g[t] = a === pc(I[t * 3 + 1]) && a === pc(I[t * 3 + 2]) ? a : 4; at[g[t] + 1]++; }
+    for (let k = 0; k < 5; k++) at[k + 1] += at[k];
+    const w = at.slice(); for (let t = 0; t < o.nt; t++) { const q = w[g[t]]++ * 3; for (let k = 0; k < 3; k++) idx[q + k] = I[t * 3 + k]; }
+    o.idx = idx; return at;
 }
 
 // ================================================================ DzSplatParams：所有參數、風格、六種動態
@@ -602,7 +614,7 @@ export class Table {
         const get = fetchBytes;
         const [pts, mesh] = await Promise.all([get(base + FILES[model] + '_pts.bytes'), get(base + FILES[model] + (model === 'T21' ? '_mesh.bytes' : '_occ.bytes'))]);
         onStatus?.('生成光點…');
-        const m = buildTableMeshes(pts), o = parseOccluder(mesh), r = orderByRand(m); m.splat = m.lines = null;
+        const m = buildTableMeshes(pts), o = parseOccluder(mesh), four = model !== 'T21', r = orderByRand(m, four), triAt = four ? groupTris(o) : null; m.splat = m.lines = null;
         const buf = (data, use = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, use); return b; };
         const A = (loc, n, type, stride, off, div) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, false, stride, off); gl.vertexAttribDivisor(loc, div); };
         const VAO = f => { const v = gl.createVertexArray(); gl.bindVertexArray(v); f(); return v; };
@@ -619,17 +631,17 @@ export class Table {
         // 光點：每顆一筆（28 位元組）。原本的畫法＝一筆畫四個角（gl_VertexID 算角），所以 div＝1
         const div = this.once ? 0 : 1, vb = buf(r.splat);
         const vao = VAO(() => { A(0, 3, gl.FLOAT, SPLAT_STRIDE, 0, div); for (let k = 0; k < 4; k++) A(2 + k, 2, gl.HALF_FLOAT, SPLAT_STRIDE, 12 + k * 4, div); });
-        this.splat = { vao, vb, key: r.dotKey, out: this.once ? keep(m.total, [() => each(0, TF, 0, 0)]) : null };
+        this.splat = { vao, vb, key: r.dotKey, at: r.dotAt, out: this.once ? keep(m.total, [() => each(0, TF, 0, 0)]) : null };
 
         // 線條：每個端點一筆（32 位元組）；一條線段兩筆＝64 位元組，畫成細長方形
         const vbL = buf(r.lines), S2 = LINE_STRIDE * 2;
         const vaoL = VAO(() => { A(0, 3, gl.FLOAT, LINE_STRIDE, 0, 0); for (let k = 0; k < 5; k++) A(1 + k, 2, gl.HALF_FLOAT, LINE_STRIDE, 12 + k * 4, 0); });
         const vao2 = this.once ? null : VAO(() => { for (const [l, o] of [[0, 0], [6, LINE_STRIDE]]) { A(l, 3, gl.FLOAT, S2, o, 1); for (let k = 0; k < 5; k++) A(l + 1 + k, 2, gl.HALF_FLOAT, S2, o + 12 + k * 4, 1); } });
-        this.lines = { vao: vaoL, vao2, vb: vbL, key: r.segKey, out: this.once ? keep(m.segments * 2, [() => each(0, TF, 0, 0), () => { each(0, TF * 2, 0, 1); each(2, TF * 2, TF, 1); }]) : null };
+        this.lines = { vao: vaoL, vao2, vb: vbL, key: r.segKey, at: r.segAt, out: this.once ? keep(m.segments * 2, [() => each(0, TF, 0, 0), () => { each(0, TF * 2, 0, 1); each(2, TF * 2, TF, 1); }]) : null };
 
         // 遮擋（實體模型）
         const vbO = buf(o.pos), ib = gl.createBuffer(), vaoO = VAO(() => { A(0, 3, gl.FLOAT, 0, 0, 0); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, o.idx, gl.STATIC_DRAW); });
-        this.occ = { vao: vaoO, vb: vbO, ib, n: o.nt * 3 };
+        this.occ = { vao: vaoO, vb: vbO, ib, n: o.nt * 3, at: triAt };
         gl.bindVertexArray(null);
         this.model = model; this.occData = o; this.zoneMesh = null; this.zoneAnchors = this.zoneHull = null;   // 規劃圖第一次打開時才算每棟的分區
 
@@ -736,16 +748,19 @@ export class Table {
             const c = cam.uCamPos, d = Math.hypot(c[0] - 0.25, c[1], c[2] - 0.1); ex._DzDensity = U._DzDensity * clamp(0.55 / d, 0.35, 1);
         }
         const lineOn = (U._DzLine ?? 0) > 0.001;         // 線條亮度 0 的時候畫了也是加 0，就不畫
-        const dens = ex._DzDensity ?? U._DzDensity, nd = countUpTo(this.splat.key, dens), ns = lineOn ? countUpTo(this.lines.key, dens) : 0;
-        this.cur = { cam, ex, nd, ns, m11 };
+        // 要畫的那幾段（從第幾個開始、幾個）：桌上有的每一片各一段；跨交界的線（第五組）只要有一片在就要畫。算好的東西會緊緊排在一起，後面還是一次畫完
+        const dens = ex._DzDensity ?? U._DzDensity, on = ex._DzPieces, any = on.some(k => k > 0);
+        const cut = o => { const r = []; for (let g = 0; g < o.at.length - 1; g++) if (o.at.length === 2 || (g < 4 ? on[g] > 0 : any)) { const n = countUpTo(o.key, dens, o.at[g], o.at[g + 1]); if (n) r.push([o.at[g], n]); } return r; }, sum = r => r.reduce((a, q) => a + q[1], 0);
+        const rd = cut(this.splat), rs = lineOn ? cut(this.lines) : [], nd = sum(rd), ns = sum(rs);
+        this.cur = { cam, ex, nd, ns, rd, rs, m11 };
         if (!this.once) return;
         this.ring ^= 1;
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.tiny); gl.viewport(0, 0, 1, 1); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
         gl.enable(gl.RASTERIZER_DISCARD);
-        for (const [pr, o, n] of [[P.sim, this.splat, nd], [P.simL, this.lines, ns * 2]]) {
-            if (!n) continue;
+        for (const [pr, o, r, k] of [[P.sim, this.splat, rd, 1], [P.simL, this.lines, rs, 2]]) {
+            if (!r.length) continue;
             G.use(gl, pr, U, T, ex); gl.bindVertexArray(o.vao); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, o.out[this.ring].tf);
-            gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, n); gl.endTransformFeedback();
+            gl.beginTransformFeedback(gl.POINTS); for (const [a, n] of r) gl.drawArrays(gl.POINTS, a * k, n * k); gl.endTransformFeedback();
         }
         gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); gl.disable(gl.RASTERIZER_DISCARD); gl.bindVertexArray(null);
         if (!this.tried && nd) {                         // 第一次：看看這台的顯示卡是不是真的有寫進去（沒有就換回原本的畫法）
@@ -755,24 +770,28 @@ export class Table {
         }
     }
     _oldVao() {      // 換回原本的畫法：同一份資料改成一筆畫四個角
-        const gl = this.gl, A = (l, n, type, stride, off) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, type, false, stride, off); gl.vertexAttribDivisor(l, 1); }, S2 = LINE_STRIDE * 2;
+        const gl = this.gl;
         gl.bindVertexArray(this.splat.vao); for (const l of [0, 2, 3, 4, 5]) gl.vertexAttribDivisor(l, 1);
-        this.lines.vao2 = gl.createVertexArray(); gl.bindVertexArray(this.lines.vao2); gl.bindBuffer(gl.ARRAY_BUFFER, this.lines.vb);
-        for (const [l, o] of [[0, 0], [6, LINE_STRIDE]]) { A(l, 3, gl.FLOAT, S2, o); for (let k = 0; k < 5; k++) A(l + 1 + k, 2, gl.HALF_FLOAT, S2, o + 12 + k * 4); }
+        this.lines.vao2 = gl.createVertexArray(); this._from2(0);
         gl.bindVertexArray(null); this._freeOut();
     }
+    _A(l, n, type, stride, off) { const gl = this.gl; gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, type, false, stride, off); gl.vertexAttribDivisor(l, 1); }
+    _from1(a) { const gl = this.gl, S = SPLAT_STRIDE; gl.bindVertexArray(this.splat.vao); gl.bindBuffer(gl.ARRAY_BUFFER, this.splat.vb); this._A(0, 3, gl.FLOAT, S, a * S); for (let k = 0; k < 4; k++) this._A(2 + k, 2, gl.HALF_FLOAT, S, a * S + 12 + k * 4); }                      // 光點從第 a 顆開始
+    _from2(a) { const gl = this.gl, S = LINE_STRIDE * 2; gl.bindVertexArray(this.lines.vao2); gl.bindBuffer(gl.ARRAY_BUFFER, this.lines.vb); for (const [l, o] of [[0, a * S], [6, a * S + LINE_STRIDE]]) { this._A(l, 3, gl.FLOAT, S, o); for (let k = 0; k < 5; k++) this._A(l + 1 + k, 2, gl.HALF_FLOAT, S, o + 12 + k * 4); } }      // 線條從第 a 條開始
     _freeOut() { const gl = this.gl; for (const o of [this.splat, this.lines]) { for (const q of o?.out || []) { gl.deleteBuffer(q.b); gl.deleteTransformFeedback(q.tf); q.v.forEach(v => gl.deleteVertexArray(v)); } if (o) o.out = null; } }
 
     // 遮擋（只寫深度）＋光點＋線條，畫進目前綁定的畫面緩衝（高 h 像素）。soft＝柔焦層。clear：0＝不清、1＝只清深度、2＝顏色和深度都清
     _scene(soft, h, clear) {
-        const gl = this.gl, G = this.G, U = this.U, T = this.T, P = this.P, { ex, nd, ns, m11 } = this.cur;
+        const gl = this.gl, G = this.G, U = this.U, T = this.T, P = this.P, { ex, nd, ns, rd, rs, m11 } = this.cur;
         gl.disable(gl.CULL_FACE);
         gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.colorMask(true, true, true, true);
         if (clear) { gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.clear(clear === 2 ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT : gl.DEPTH_BUFFER_BIT); }
         // DzDepthOnly：ZWrite On、ColorMask 0、Cull Off
         gl.disable(gl.BLEND); gl.colorMask(false, false, false, false);
-        G.use(gl, this.pieces.some(k => k < 0.5) ? P.depthP : P.depth, U, T, this.fadeA < 1 ? { ...ex, _DzPieces: this.pieces } : ex);      // 遮擋看的是「那片在不在」，不跟著淡掉
-        gl.bindVertexArray(this.occ.vao); gl.drawElements(gl.TRIANGLES, this.occ.n, gl.UNSIGNED_INT, 0);
+        // 遮擋看的是「那片在不在」，不跟著淡掉。只擺幾片：在的那幾組照平常畫，跨交界的那一組一格一格看
+        const O = this.occ, part = O.at && this.pieces.some(k => k < 0.5), tri = (a, b) => { if (b > a) gl.drawElements(gl.TRIANGLES, (b - a) * 3, gl.UNSIGNED_INT, a * 12); };
+        gl.bindVertexArray(O.vao); G.use(gl, P.depth, U, T, ex);
+        if (!part) tri(0, O.n / 3); else { for (let g = 0; g < 4; g++) if (this.pieces[g] >= 0.5) tri(O.at[g], O.at[g + 1]); G.use(gl, P.depthP, U, T, { ...ex, _DzPieces: this.pieces }); tri(O.at[4], O.at[5]); }
         gl.colorMask(true, true, true, true);
         // DzSplat／DzSplatGlow／DzLines：Blend One One、ZWrite Off、ZTest LEqual、Cull Off
         gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
@@ -787,10 +806,10 @@ export class Table {
             return;
         }
         G.use(gl, soft ? P.glow : P.splat, U, T, ex);
-        gl.bindVertexArray(this.splat.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nd);
+        for (const [a, n] of rd) { this._from1(a); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); }
         if (ns) {
-            G.use(gl, soft ? P.lines : P.line2, U, T, { ...ex, _DzLineK: lineK }); gl.bindVertexArray(soft ? this.lines.vao : this.lines.vao2);
-            if (soft) gl.drawArrays(gl.LINES, 0, ns * 2); else gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, ns);
+            G.use(gl, soft ? P.lines : P.line2, U, T, { ...ex, _DzLineK: lineK }); if (soft) gl.bindVertexArray(this.lines.vao);
+            for (const [a, n] of rs) if (soft) gl.drawArrays(gl.LINES, a * 2, n * 2); else { this._from2(a); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); }
         }
     }
     // Graphics.Blit：整張 src 用某一道處理畫到 dst
