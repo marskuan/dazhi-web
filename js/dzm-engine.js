@@ -1,4 +1,4 @@
-// 辨識引擎（C++ 編成的 WebAssembly，vendor/dzm5/dzm.mjs）的 JS 介面。網頁的背景執行緒和 Node 測試共用
+// 辨識引擎（C++ 編成的 WebAssembly，vendor/dzm6/dzm.mjs）的 JS 介面。網頁的背景執行緒和 Node 測試共用
 //   座標慣例跟 diymt.h 一樣：相機＝OpenCV（x 右、y 下、z 往前）；姿態 X_cam＝R·X_model＋t（R 列優先）
 export const DZM = { NO_POSE: 0, TRACKED: 1, EXTENDED: 2, LIMITED: 3 };
 export const NET = 256, HM = 64;
