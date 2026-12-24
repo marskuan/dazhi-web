@@ -79,7 +79,9 @@ export class RealScene {
         const gl = this.gl, t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, f.w, f.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, f.px);
         for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); return { t, e0: f.e0, k: f.k };
     }
-    free(pl) { if (pl.real) { this.gl.deleteTexture(pl.real); pl.real = null; } if (pl.far) { this.gl.deleteTexture(pl.far.t); pl.far = null; } pl.gone = true; }
+    // 圖還給顯示卡，位置留著（回到模型的時候，一張 33 MB）；free＝這個位置不要了
+    drop(pl) { if (pl.real) { this.gl.deleteTexture(pl.real); pl.real = null; pl.realP = undefined; } if (pl.far) { this.gl.deleteTexture(pl.far.t); pl.far = null; pl.farP = undefined; } }
+    free(pl) { this.drop(pl); pl.gone = true; }
     // 上下緣壓暗一點：白色的細線（刻度、指南針、三角形）在亮的天空和路面上才看得清楚
     // 上緣、下緣壓暗一點：白色的細線和字在亮的天空上才看得到。top＝小人和小地圖 [看得到幾成, 到畫面多高]：開著的時候往下多壓一段
     scrim(a, cam, top, flat = 0) { const gl = this.gl; this.G.use(gl, this.prog('原貌：上下緣', DIR_VS, SCRIM_FS), this.U, this.T, { ...cam, uK: a, uFlat: flat, uTop: 0.18 + (Math.min(Math.max(1.9 * top[1], 0.18), 0.95) - 0.18) * top[0] }); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(this.vao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null); }

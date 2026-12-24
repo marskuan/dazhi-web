@@ -180,7 +180,7 @@ body[data-mode=street] .dz-sky, body.dz-demo[data-mode=table] #dz-dial { opacity
 #dz-info .d { display: block; }
 /* 橫拿：地名和時間同一行；下面數字在左、出處在右，中間一條直線（兩邊各留 42）→ 矮很多，不會壓到按鈕列 */
 #dz-info.side { display: grid; grid-template-columns: max-content 1fr; width: max-content; max-width: calc(100vw - ${2 * M} * var(--u) - env(safe-area-inset-left) - env(safe-area-inset-right)); }
-#dz-info.side .hd { grid-column: 1 / 3; display: flex; align-items: baseline; gap: calc(${G} * var(--u)); white-space: nowrap; }
+#dz-info.side .hd { grid-column: 1 / 3; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 calc(${G} * var(--u)); white-space: nowrap; }
 #dz-info.side .n { margin: calc(${G} * var(--u)) 0 0; align-self: center; gap: calc(${M} * var(--u)); }
 #dz-info.side .n div { flex: none; }
 #dz-info.side dl { margin: calc(${G} * var(--u)) 0 0 calc(${M} * var(--u)); padding: 0 0 0 calc(${M} * var(--u)); border: 0; border-left: 1px solid ${C.line}; align-content: center; }
@@ -448,7 +448,8 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         if (g.real) {   // 原貌：按一下＝打開（滑桿一起出來）、再按一下＝回到光點。畫面才是重點，所以不展開第二排
             if (demo) { demoLock(); H.tap(); return; }
             if (open && open !== g) { save(); onClose?.(); } wide = false;
-            if (Real.toggle()) { H.heavy(); open = g; g.card.style.display = 'block'; onReal?.(true); if (Plan.Diagram) { Plan.Diagram = false; modeOffAt = -1; modeNext = 0; } } else { H.double(); open = null; onReal?.(false); }
+            if ((Plan.Diagram && Real.on) || Real.toggle()) { H.heavy(); open = g; g.card.style.display = 'block'; onReal?.(true);      // 規劃圖蓋著的時候按：收掉規劃圖看原貌，不是把原貌關掉
+                if (Plan.Diagram) { Plan.Diagram = false; modeOffAt = -1; modeNext = 0; } } else { H.double(); open = null; onReal?.(false); }
             if (open && D.target > 0.5 && !roomy()) D.target = 0; refresh(); return;
         }
         if (Real.want > 0.6 && !g.map && !g.info && !g.diag) { Real.want = 0; onReal?.(false); }      // 原貌開到看不見光點的時候來調燈光：先回到光點，不然調了看不出來
@@ -580,7 +581,13 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA; if (toastA <= 0) { toastY = 0; return; }
         const u = U(), h = toastEl.offsetHeight / 2, mid = innerHeight / 2 - 60 * u;
         const low = innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapBig ? 2 * M + DH + bigH() + MAN_H : skyHide ? 3 * M + DH + GOH : M + DH) * u;
-        const top = saTop + (M + (topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h), to = y - h < top ? mid : y;   // 上面也沒位子（橫拿開大地圖）就留在中間
+        const top = saTop + (M + (topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h);
+        let to = y - h < top ? mid : y;                                      // 上面也沒位子（橫拿開大地圖）就留在中間
+        if (MAN.jump && Math.abs(pegX - innerWidth / 2) < toastEl.offsetWidth / 2 + 80 * u && to + h > pegSlot - 300 * u && to - h < pegSlot + G * u) {
+            // 小人正在跳，會蓋到他：讓到他頭上，頭上沒位子就讓到腳下（他跳到最高有 250，手舉起來 300）
+            const up = Math.max(top + h, pegSlot - 300 * u - h), dn = pegSlot + M * u + h;
+            if (up + h <= pegSlot - 255 * u) to = up; else if (dn + h <= innerHeight - saB - (2 * M + (dockHid || dockTuck ? 0 : DH)) * u) to = dn;
+        }
         toastY = toastY ? toastY + (to - toastY) * Math.min(1, dt * 10) : to; toastEl.style.top = toastY + 'px';
     }
 
@@ -657,7 +664,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         dialRot.setAttribute('transform', `rotate(${-T.shown})`);
     }
     // 說明框抽屜（DzDrawer）：平常收起來，只在左邊留一條白線；點一下或撥一下就彈出來；打開時往左撥收回去
-    const D = { open: 0, target: 0, vel: 0, dragging: false, moved: false, start: 0, dx: 0, x0: 0, baseX: M, baseY: M };
+    const D = { open: 0, target: 0, vel: 0, dragging: false, moved: false, start: 0, dx: 0, dy: 0, x0: 0, y0: 0, baseX: M, baseY: M };
     function drawerLayout() {
         const u = U(), w = info.offsetWidth / u, h = info.offsetHeight / u, sa = safeTop();
         const closedX = -w - 12, x = closedX + (D.baseX - closedX) * D.open;
@@ -671,10 +678,10 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         hit.style.height = `calc(${h + 40} * var(--u))`;
     }
     let saTop = 0, saR = 0, saB = 0, saL = 0; const safeTop = () => saTop;
-    hit.addEventListener('pointerdown', e => { hit.setPointerCapture(e.pointerId); H.touch(); D.dragging = true; D.moved = false; D.start = D.open; D.dx = 0; D.x0 = e.clientX; D.t0 = now(); D.vel = 0; });
+    hit.addEventListener('pointerdown', e => { hit.setPointerCapture(e.pointerId); H.touch(); D.dragging = true; D.moved = false; D.start = D.open; D.dx = D.dy = 0; D.x0 = e.clientX; D.y0 = e.clientY; D.t0 = now(); D.vel = 0; });
     hit.addEventListener('pointermove', e => {
         if (!D.dragging) return;
-        D.dx = (e.clientX - D.x0) / U();
+        D.dx = (e.clientX - D.x0) / U(); D.dy = (e.clientY - D.y0) / U();
         if (Math.abs(D.dx) > 8) D.moved = true;
         if (!D.moved) return;
         if (D.start < 0.5 && mapOn && leftHid && flat()) return;                       // 收著的是圖：往右拉＝把圖拉出來（放開的時候）
@@ -685,7 +692,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const dEnd = () => {
         if (!D.dragging) return; D.dragging = false;
         if (D.start < 0.5 && mapOn && leftHid && flat()) { if (!D.moved || D.dx > 30) setLeftHidden(false); return; }      // 左邊的圖收著：點線、往右拉＝先把圖拉回來；再點一次才是說明框
-        if (!D.moved || (D.start < 0.5 && Math.abs(D.dx) <= 30 && now() - D.t0 < 0.4)) { D.open = D.start; if (D.target < 0.5) { D.target = 1; H.heavy(); makeRoom(); } return; }   // 點白線也可以打開（手指按下去多少會滑一點，一樣算點）
+        if (!D.moved || (D.start < 0.5 && Math.abs(D.dx) <= 30 && now() - D.t0 < 0.4)) { D.open = D.start; if (D.target < 0.5) { D.target = 1; H.heavy(); makeRoom(); } else if (Math.abs(D.dy) > 90) H.swipe(); return; }   // 點白線也可以打開（手指按下去多少會滑一點，一樣算點）；打開著上下滑：一樣重重的一下
         const was = D.start > 0.5;
         const nw = !was ? (Math.abs(D.dx) > 30 || D.open > 0.35) : !(D.dx < -40 || D.open < 0.6);
         if (was && !nw && onLeft()) { setLeftHidden(true); return; }             // 往左撥收起：左邊的圖一起收

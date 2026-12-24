@@ -286,7 +286,7 @@ async function startStreetOnly() {
 //   hop＝小人跳下去（0.80）：不用走的。他往下掉、越來越小，街景一好就在半秒內縮到不見，同一時間原本的街景散開；落地的那一刻新的街景聚起來
 async function travel(find, { miss, say = () => '走過去…', fail = '進不去', to = win, dir = null, done = null, jump = '', drop = null, over = false, hop = false }) {      // jump＝不用走的：原地散開、到新的地方再聚起來（DEMO 用；內容是等的時候顯示的字）；drop＝做好時已經不用去了；over＝到了山上就轉過去看山下（從地圖丟小人）
     if (st.busy || (st.mode === 'street' && st.walkT < 1)) { toast(st.mode === 'street' ? '正在走過去…' : '街景準備中…'); return; }
-    st.busy = true; let nw = null, done1 = false; const t0 = performance.now(), key = hopKey(to); if (!jump) oriStart();                                  // iPhone 要在手指點下去的當下問權限
+    st.busy = true; let nw = null, done1 = false, came = false; const t0 = performance.now(), key = hopKey(to); if (!jump) oriStart();                                  // iPhone 要在手指點下去的當下問權限
     st.dir = st.mode !== 'street' ? null : dir && Math.hypot(dir[0], dir[2]) > 0.01 ? dir : headVec(); st.going = !hop;      // 小人從現在開始跑，到了（或走不成）才停：下載、生成要等多久都一樣
     try {
         if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或上次沒載成功）就現在載
@@ -307,14 +307,14 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
             return;
         }
         TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
-        freePlace(st.place); st.place = np; st.walkT = 1; st.dayIn = 0;
+        freePlace(st.place); st.place = np; st.walkT = 1; st.dayIn = 0; came = true;
         ui.toastOff(); st.fxIn = jump || (hop && inS) ? K.FX_ENTER * 0.32 : 0; st.ready = true;      // DEMO 換地方：前面已經散開過了，少等一段
         if (inS) { if (over && pl.look) face(...pl.look); else if (over) faceOpen(pl.open); done?.(); return; }      // 走到下一區：方向不變；小人丟到山上：看著山下
         const g = gpos(np, np.stand); cam.az = (Math.atan2(Plan.A.x0 + Plan.A.w / 2 - g[0], Plan.A.z0 + Plan.A.h / 2 - g[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         st.aim = { look: !!pl.look, open: pl.open }; if (pl.look) face(pl.look[0], pl.look[1]); else cam.az = openAz(pl.open, cam.az);      // 站到山上：一開始就看著山下的城市；正對著牆：轉到開闊的那邊。手機拿著看的也一樣（oriTick），轉到那邊再跟著手機轉
         setMode('street');
     } catch (e) { console.error(e); toast(fail + '，檢查網路後再試一次', 4000); }
-    finally { nw?.link.stop(); st.busy = st.going = false; if (hop && !done1) ui.land(false); }      // 沒去成：他還是掉完，回到原來站的地方
+    finally { nw?.link.stop(); st.busy = st.going = false; if (hop && !done1) ui.land(false); if (came && Real.on && st.mode === 'street') realWait(false); }      // 沒去成：他還是掉完，回到原來站的地方
 }
 // 小人要掉多久：照前幾次實際等了幾秒估（同一區、別的區分開記）→ 掉得快慢跟得上
 const hopKey = to => to !== win || !st.streetReady ? 'dz.hopN' : 'dz.hop', hopLen = {};
@@ -410,9 +410,13 @@ function pegDrop(r) {
     return requestStreet(ry.o, ry.d, true);
 }
 // 打開「原貌」：檔案還在下載就說一聲，載不下來也要說（不要按了沒反應）
-async function realWait() {
-    const inS = st.mode === 'street', at = inS ? st.place : null, p = inS ? real.prepare(st.place) : real.prepareModel(table); let slow = false;
-    const t = setTimeout(() => { slow = true; if (Real.on) toast('載入真實的樣子…', 20000); }, 500), ok = await p; clearTimeout(t);
+//   走到新的地方、回到模型的時候也看一次（換了一份要看的東西）；同時有兩次在等，只有最後一次說話
+let realNo = 0;
+async function realWait(press = true) {
+    const no = ++realNo, inS = st.mode === 'street', at = inS ? st.place : null, old = MODEL !== 'M50' && !(at && at.realK !== undefined), p = inS ? real.prepare(at) : real.prepareModel(table); let slow = false;
+    if (old) { ui.realOff(); if (press) toast('舊的那一塊沒有「原貌」，新的四塊才有', 3000); return; }
+    const t = setTimeout(() => { if (no === realNo && Real.on) { slow = true; toast('載入真實的樣子…', 20000); } }, 500), ok = await p; clearTimeout(t);
+    if (no !== realNo || (st.mode === 'street') !== inS) return;
     if (ok === false && Real.on && (!at || (st.place === at && !st.busy))) { ui.realOff(); toast('真實的樣子載不下來，檢查網路後再按一次', 4000); } else if (slow) ui.toastOff();      // 已經走到別的地方了＝那一張不用了，不算載不下來
 }
 function setMode(m) {
@@ -695,7 +699,7 @@ function frameAt(now) {
                 U._DzSkyFade = dots; appendStreet(st.old, sub(ve, oe), kOld, enterMix, fxT, v3, true);
                 if (kNew > 0.002) appendStreet(pl, sub(ve, ne), kNew, enterMix, fxT, v3, false);
             }
-            if (st.walkT >= 1) { freePlace(st.old); st.old = null; ui.toastOff(); }
+            if (st.walkT >= 1) { freePlace(st.old); st.old = null; ui.toastOff(); if (Real.on) realWait(false); }
         } else {
             if (day > 0) real.drawStreet(pl, [0, 0, 0], day, null, null, 0, camU);
             if (day > 0) real.scrim(day, camU, ui.mapTop);
@@ -787,6 +791,7 @@ function meshHit(m, { o, d, k: own }) {
 }
 function frameTable(tNow, dt) {
     const dm = ui.demo, A = Plan.A, g = dm && dm.touch, at = (x, z) => [A.x0 + A.w * x, A.z0 + A.h * z];
+    for (const p of [st.old, st.place]) if (p) real.drop(p);                     // 離開街景：實景照片還給顯示卡（還在載的，載好了也馬上還）
     TouchPlay.ghost(g ? { p: at(g.x, g.z), k: dm.k, rip: g.rip, r: at(g.rx, g.rz), c: at(g.tx, g.tz), a: 2.2 * g.twist * g.tw * dm.k, rad: 0.3 * Math.min(A.w, A.h) } : null);        // 0.73 DEMO：自己動的手指
     tablePrm.show = dm ? smooth(0, 1, dm.k) : 0; tablePrm.calm = smooth(0, 1, Plan.M) * (1 - tablePrm.show); tablePrm.cam = ar ? 1 : 0;      // DEMO 用自己的燈光；我的設計：飄出去的光絲收回原地
     Modes.update(dt); if (st.fixedTime >= 0) Modes.t = st.fixedTime * tablePrm.motSpeed;
@@ -876,9 +881,9 @@ function bindUI() {
     //   網址上的 ?bright= ?density= ?temp= ?sat= ?hue= 蓋過存下來的（對照截圖用）
     document.body.dataset.mode = 'start';
     ui = makeUI({
-        onReal: on => { if (on) realWait(); else ui.toastOff(); },
+        onReal: on => { if (on) realWait(); else { realNo++; ui.toastOff(); } },
         store: !Q.has('shot') && !Q.has('nosave'),
-        onExit: () => { demoWant = ''; demoBack = null; setMode('table'); },
+        onExit: () => { demoWant = ''; demoBack = null; setMode('table'); if (Real.on) realWait(false); },
         onDemo: demoGo, onCam: toggleCam,
         mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
         onForward: walkForward,
