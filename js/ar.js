@@ -30,7 +30,7 @@ export class AR {
         this.ori = null; this.oriOk = false; this.stats = { fps: 0, engMs: 0, netMs: 0, state: 0, conf: 0, source: 0 }; this.lastDone = 0;
         this.c2d = document.createElement('canvas'); this.ctx = this.c2d.getContext('2d', { willReadFrequently: true });
         this.onStatus = () => { }; this.edges = null; this.showEdges = false; this.sensor = 'gyro';
-        this.pieces = 15; this.focT = 0;                          // pieces：新四塊現在看得到哪幾片（1 A1、2 A2、4 B1、8 B2）
+        this.pieces = 15; this.pm = null; this.focT = 0;          // pieces：新四塊現在看得到哪幾片（1 A1、2 A2、4 B1、8 B2）
     }
     // 顯示卡上的東西（被收回之後會再呼叫一次）
     initGPU() {
@@ -176,8 +176,23 @@ export class AR {
         this.sure = m.pieces === undefined || m.state === 1 || m.state === 2;
         if (this.sure) this.pose = p; else if (this.alpha <= 0) this.pose = null;
         if (m.pieces !== undefined && m.state !== 0) this.pieces = m.pieces || 15;
+        if (this.sure) this._each(m);
         if (m.f && m.state === 1) { if (!had) this.focT = now; else this._focSave(m.f, now); } else this.focT = now;      // 連續追蹤 4 秒才算數
         if (this.pose || this.rec || had) { const t = this.texA; this.texA = this.texB; this.texB = t; this.shownSize = s.size; }   // 顯示剛算完的那一張
+    }
+    // 每一片自己的位置：主要那組（＝m.R／m.t）的幾片是 null，沒拼在一起的那幾片存「多出來的位置」（光點座標、直排 4×4，給 table.setPieces）。剛不見的那片留在最後的地方淡掉
+    _each(m) {
+        const e = m.each; if (!e) { this.pm = null; return; }
+        const old = this.pm || [null, null, null, null], pm = [...old], Rl = m.R, tl = m.t; let lead = -1;
+        for (let q = 0; q < 4; q++) if (e[q]) {
+            const { R, t } = e[q], d = [t[0] - tl[0], t[1] - tl[1], t[2] - tl[2]], r = new Float32Array(16); let far = 0; r[15] = 1;
+            for (let i = 0; i < 3; i++) { const si = i === 2 ? -1 : 1; for (let j = 0; j < 3; j++) r[j * 4 + i] = (Rl[i] * R[j] + Rl[3 + i] * R[3 + j] + Rl[6 + i] * R[6 + j]) * si * (j === 2 ? -1 : 1); r[12 + i] = (Rl[i] * d[0] + Rl[3 + i] * d[1] + Rl[6 + i] * d[2]) * si; }
+            for (let i = 0; i < 16; i++) far = Math.max(far, Math.abs(r[i] - (i % 5 ? 0 : 1)));
+            if (far < 1e-4) { lead = q; pm[q] = null; } else pm[q] = r;
+        }
+        const b = lead >= 0 ? old[lead] : null;                    // 主要那組換人了：沒看到的那幾片，記著的位置換成跟新的主要那組比
+        if (b) for (let q = 0; q < 4; q++) if (!e[q]) { const c = old[q], r = new Float32Array(16), v = c || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; r[15] = 1; for (let k = 0; k < 4; k++) { const x = k < 3 ? [v[k * 4], v[k * 4 + 1], v[k * 4 + 2]] : [v[12] - b[12], v[13] - b[13], v[14] - b[14]]; for (let i = 0; i < 3; i++) r[k * 4 + i] = b[i * 4] * x[0] + b[i * 4 + 1] * x[1] + b[i * 4 + 2] * x[2]; } pm[q] = r; }
+        this.pm = pm.some(x => x) ? pm : null;
     }
     fade(dt) { this.alpha = !this.pose ? 0 : this.last && this.last.pieces === undefined ? 1 : Math.min(1, Math.max(0, this.alpha + (this.sure ? dt : -dt) / 0.15)); if (!this.sure && this.alpha <= 0) this.pose = null; return this.alpha; }      // 每一格叫一次：光點現在幾成亮
     reset() { this.worker?.postMessage({ type: 'reset' }); this.pose = null; }

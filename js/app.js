@@ -363,8 +363,8 @@ function mapPose() {
 function zoneScreen() {
     const c = st.tcam, an = table && table.zoneAnchors; if (st.mode !== 'table' || !c || !an) return null;
     const r = canvas.getBoundingClientRect(), m = c.uVP;
-    const at = p => {
-        const x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+    const at = q => {
+        const p = table.at(q), x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
         if (w <= 0) return null;
         return [r.left + (x / w * 0.5 + 0.5) * r.width, r.top + (0.5 - y / w * 0.5) * r.height];
     };
@@ -717,18 +717,25 @@ function tableRay(px, py) {
     const c = st.tcam; if (!c) return null;
     return { o: c.uCamPos, d: norm(add(add(c.uCamF, mul(c.uCamR, (nx * 2 - 1) * c.tan[0])), mul(c.uCamU, (1 - ny * 2 - (c.up || 0)) * c.tan[1]))) };
 }
-// 視線打到板子上表面（y＝0.008）的哪裡 → 模型座標、真實公尺（x 東、z 北）；沒打到回傳 null（DzTouchPlay.Hit）
+// 視線打到板子上表面（y＝0.008）的哪裡 → 模型座標、真實公尺（x 東、z 北）；沒打到回傳 null（DzTouchPlay.Hit）。沒拼在一起的幾片：打到哪一片就用那一片自己的位置，都沒打到就用主要那組
 function tableHit(px, py) {
-    const ry = tableRay(px, py); if (!ry || Math.abs(ry.d[1]) < 1e-6) return null;
-    const t = (0.008 - ry.o[1]) / ry.d[1]; if (t <= 0) return null;
-    return [(ry.o[0] + ry.d[0] * t) * 2500, (ry.o[2] + ry.d[2] * t) * 2500];
+    const ry = tableRay(px, py); if (!ry) return null; let best = null;
+    for (const w of table.rays(ry.o, ry.d)) {
+        if (Math.abs(w.d[1]) < 1e-6) continue; const t = (0.008 - w.o[1]) / w.d[1]; if (t <= 0) continue;
+        const x = w.o[0] + w.d[0] * t, z = w.o[2] + w.d[2] * t, on = x >= 0 && x <= 0.5 && z >= -0.15 && z <= 0.35 && w.k[(z > 0.1 ? 0 : 2) + (x < 0.25 ? 0 : 1)] > 0.5;
+        if (!best || on && (!best.on || t < best.t)) best = { on, t, p: [x * 2500, z * 2500] };
+    }
+    return best && best.p;
 }
 // 對著實體模型看：桌上有沒有這一片（模型座標，公尺；x 東、z 北）。沒開相機時四片都算有
 const pieceOn = (x, z) => table.pieces[(z > 0.1 ? 0 : 2) + (x < 0.25 ? 0 : 1)] > 0.5;
 // 視線打到新四塊的哪裡（真實公尺）：山有 4 公分高，不能只當成一片平板
 function modelHit(o, d) {
-    const m = table && table.occData; if (!m) return null;
-    const P = m.pos, I = m.idx, part = table.pieces.some(k => k <= 0.5); let best = 1e9;
+    const m = table && table.occData; if (!m) return null; let r = null, near = 1e9;
+    for (const w of table.rays(o, d)) { const h = meshHit(m, w); if (h && h.t < near) { near = h.t; r = h.p; } } return r;      // 沒拼在一起的幾片：各用自己的位置
+}
+function meshHit(m, { o, d, k: own }) {
+    const P = m.pos, I = m.idx, part = own.some(k => k <= 0.5), pieceOn = (x, z) => own[(z > 0.1 ? 0 : 2) + (x < 0.25 ? 0 : 1)] > 0.5; let best = 1e9;
     for (let t = 0; t < I.length; t += 3) {
         const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
         if (part && !pieceOn((P[a] + P[b] + P[c]) / 3, (P[a + 2] + P[b + 2] + P[c + 2]) / 3)) continue;
@@ -737,7 +744,7 @@ function modelHit(o, d) {
         const qx = sy * uz - sz * uy, qy = sz * ux - sx * uz, qz = sx * uy - sy * ux, v = (d[0] * qx + d[1] * qy + d[2] * qz) / det; if (v < 0 || u + v > 1) continue;
         const k = (vx * qx + vy * qy + vz * qz) / det; if (k > 1e-6 && k < best) best = k;
     }
-    return best < 1e9 ? [(o[0] + d[0] * best) * 2500, (o[1] + d[1] * best - 0.008) * 2500, (o[2] + d[2] * best) * 2500] : null;   // y＝比平地（8 mm）高多少
+    return best < 1e9 ? { t: best, p: [(o[0] + d[0] * best) * 2500, (o[1] + d[1] * best - 0.008) * 2500, (o[2] + d[2] * best) * 2500] } : null;   // y＝比平地（8 mm）高多少
 }
 function frameTable(tNow, dt) {
     const dm = ui.demo, A = Plan.A, g = dm && dm.touch, at = (x, z) => [A.x0 + A.w * x, A.z0 + A.h * z];
@@ -750,7 +757,7 @@ function frameTable(tNow, dt) {
     if (!orb.held && Math.abs(orb.va) + Math.abs(orb.ve) > 0.05) { const k = Math.exp(-dt * 3.6); orb.az = (orb.az + orb.va * dt + 360) % 360; orb.el = Math.min(Math.max(orb.el + orb.ve * dt, 8), 89.5); orb.va *= k; orb.ve *= k; }
     if (ar) ar.tick();
     const lit = ar ? ar.fade(dt) : 1, c = st.tcam = ar ? ar.camera(target.w, target.h) : orbitCam();
-    if (c) { table.setPieces(ar ? ar.pieces : 15, dt, !ar || !st.arSeen, lit); table.sim(c, I4, tNow); } st.arSeen = !!(ar && c);      // 桌上有哪幾片就畫哪幾片；光點先算好再開始畫
+    if (c) { table.setPieces(ar ? ar.pieces : 15, dt, !ar || !st.arSeen, lit, ar ? ar.pm : null); table.sim(c, I4, tNow); } st.arSeen = !!(ar && c);      // 桌上有哪幾片就畫哪幾片；光點先算好再開始畫
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h);
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
     if (ar) ar.drawVideo(target.w, target.h); else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }

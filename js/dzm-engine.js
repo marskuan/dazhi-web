@@ -1,4 +1,4 @@
-// 辨識引擎（C++ 編成的 WebAssembly，vendor/dzm4/dzm.mjs）的 JS 介面。網頁的背景執行緒和 Node 測試共用
+// 辨識引擎（C++ 編成的 WebAssembly，vendor/dzm5/dzm.mjs）的 JS 介面。網頁的背景執行緒和 Node 測試共用
 //   座標慣例跟 diymt.h 一樣：相機＝OpenCV（x 右、y 下、z 往前）；姿態 X_cam＝R·X_model＋t（R 列優先）
 export const DZM = { NO_POSE: 0, TRACKED: 1, EXTENDED: 2, LIMITED: 3 };
 export const NET = 256, HM = 64;
@@ -6,7 +6,7 @@ export const NET = 256, HM = 64;
 //   shade＝新的對位方法：看房頂、牆、路的明暗，不看稜線（透明塑膠的稜線幾乎看不到）；四片只擺一片也可以，焦距自己校正
 export const MODELS = {
     T21: { track: 'T21_track', region: 'T21_region', height: 'T21_height', net: 'kpnet', params: {} },
-    M50: { track: 'M52_model', region: null, height: 'M50b_height', net: 'kpnet52m', shade: true, params: { shade: 1, hm_fit: 1, pnp_grav: 1, sh_focal: 1, trust_n: 5, gyro_sec: 0.4 } },
+    M50: { track: 'M52_model', region: null, height: 'M50b_height', net: 'kpnet52m', shade: true, params: { shade: 1, hm_fit: 1, pnp_grav: 1, sh_focal: 1, trust_n: 5, gyro_sec: 0.4, apart: 1 } },
 };
 
 export class Engine {
@@ -24,7 +24,7 @@ export class Engine {
         this.pT = M._malloc(64); this.pUp = M._malloc(12); this.pKps = M._malloc(NK * 3 * 4); this.pRes = M._malloc(72);
         this.pAff = M._malloc(24); this.pNet = M._malloc(NET * NET * 4); this.pHm = M._malloc(NK * HM * HM * 4);
         this.pKps2 = M._malloc(NK * 3 * 4); this.pAff2 = M._malloc(24);
-        this.pR = M._malloc(36); this.pt3 = M._malloc(12); this.pName = M._malloc(64); this.pI = M._malloc(4);
+        this.pR = M._malloc(36); this.pt3 = M._malloc(12); this.pName = M._malloc(64); this.pI = M._malloc(4); this.pPc = M._malloc(208);
     }
     _f32(p, a) { this.M.HEAPF32.set(a, p >> 2); return p; }
     _gray(g) {
@@ -57,6 +57,8 @@ export class Engine {
         const i = this.pRes >> 2, F = M.HEAPF32, I = M.HEAP32;
         return { state: I[i], conf: F[i + 1], R: Array.from(F.subarray(i + 2, i + 11)), t: Array.from(F.subarray(i + 11, i + 14)), ms: F[i + 14], npts: I[i + 15], source: I[i + 16], view: I[i + 17] };
     }
+    // 每一片自己的位置（apart＝1 時；沒拼在一起的幾片各追各的）：[A1, A2, B1, B2]，沒看到的是 null
+    pieces() { const M = this.M; if (!M._dzm_pieces(this.h, this.pPc)) return null; const i = this.pPc >> 2, F = M.HEAPF32, r = []; for (let q = 0; q < 4; q++) { const a = i + q * 13; r.push(F[a] ? { state: F[a], R: Array.from(F.subarray(a + 1, a + 10)), t: Array.from(F.subarray(a + 10, a + 13)) } : null); } return r; }
     // ---- shade 模型：0＝不用看 AI、1＝這一張就要看、3＝在背景看就好
     wantNet() { return this.M._dzm_want_net(this.h); }
     affine() { return new Float32Array(this.M.HEAPF32.buffer, this.pAff, 6).slice(); }                 // 剛剛那次 makeNetInput 的
@@ -100,7 +102,7 @@ export class Flow {
                 const q = this.bg = { R: r.R, t: r.t, hm: null, aff: null }, x = E.makeNetInput(m.gray, m.w, m.up); q.aff = E.affine(); this.netT = m.now; this.nBg++;
                 this.ai(x).then(a => { q.hm = a.hm; }, () => { if (this.bg === q) this.bg = null; });
             }
-            r.f = E.focal(); r.pieces = r.view;
+            r.f = E.focal(); r.pieces = r.view; r.each = E.pieces();
         } else {
             if (this.last !== DZM.TRACKED && due) kps = await this._ask(m);
             r = this._run(m, kps);
