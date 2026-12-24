@@ -69,17 +69,20 @@ void main()
     }
     vY = hk > 0.0 ? h + vA.y * hk : vW.y; gl_Position = Clip(vW);
 }`;
-const CITY_FS = HEAD + LIGHT + `
-in vec3 vW; in vec3 vA; in float vY; flat in ivec4 vT; flat in vec2 vN; out vec4 oC; uniform sampler2DArray uWall;
+const GATE = `
 // 0.83 往前走的直線穿過房子：擋在前面的牆散成圓點、開一個洞讓人走過去；不然鏡頭貼著牆，整個畫面會黑一下。uGo＝從哪裡出發、走多遠；uGoD＝往哪走、洞的半徑（公尺，0＝不用開）
 uniform vec4 uGo, uGoD;
 bool Gate()
 {
-    if (uGoD.w <= 0.0) return false; vec3 D = uGoD.xyz, q = vW - uGo.xyz; q -= D * clamp(dot(q, D), 0.0, uGo.w); 
-    float R = uGoD.w * mix(0.3, 1.0, smoothstep(15.0, 44.0, abs(dot(vN, D.xz))));      // 跟走的方向平行的牆：貼著路線（不到 1 公尺）的那一段才開（vN 是 −127～127）
+    if (uGoD.w <= 0.0) return false; vec3 D = uGoD.xyz, q = vW - uGo.xyz; float s = dot(q, D); q += D * (max(s - uGo.w, 0.0) * 2.0 - clamp(s, 0.0, uGo.w));
+    float R = uGoD.w * mix(0.3, 1.0, smoothstep(15.0, 44.0, abs(dot(vN, D.xz))));      // 跟走的方向平行的牆：貼著路線（不到 1 公尺）的那一段才開（vN 是 −127～127）；目的地再過去的牆不用開（過去的距離算三倍）
     float r = max(R * (1.0 - smoothstep(6.0, 16.0, distance(vW, uEye))), 1e-3), k = (length(q) - r * 0.6) / (r * 0.55); vec2 p = vec2(dot(vW.xz, vec2(D.z, -D.x)), vW.y) * 7.0;
     return k * 0.9 < length(fract(p) - 0.5) * (0.75 + 0.5 * fract(sin(dot(floor(p), vec2(12.9898, 78.233))) * 43758.5453));
 }
+`;
+const CITY_FS = HEAD + LIGHT + `
+in vec3 vW; in vec3 vA; in float vY; flat in ivec4 vT; flat in vec2 vN; out vec4 oC; uniform sampler2DArray uWall;
+` + GATE + `
 const vec4 WA[14] = vec4[14](${WALL.map(w => `vec4(${[w[0], w[1], w[2], w[3]].map(v => g(v, 2)).join(',')})`).join(', ')});
 const vec4 WB[14] = vec4[14](${WALL.map(w => `vec4(${[w[5], w[6], w[7], w[4]].map(v => g(v, 3)).join(',')})`).join(', ')});
 void main()
@@ -227,6 +230,11 @@ const TREED_FS = HEAD + `in vec3 vW; in vec2 vUV; in float vNear; flat in vec4 v
 ` + LEAF + `
 void main() { ${TREE_CUT} oC = vec4(0.0); }`;
 const DEPTH_FS = HEAD + `out vec4 oC; void main() { oC = vec4(0.0); }`;
+// 只寫深度、可是有些地方要空著的：桌上少幾片（切片）、往前走開的洞。不要拿上色的那一支來寫深度，被擋住的地方也會整個算一遍，手機會慢一倍
+const CUTD_FS = HEAD + LIGHT + `in vec3 vW; out vec4 oC; void main() { if (Piece(vW.xz) < 0.02) discard; oC = vec4(0.0); }`;
+const HOLED_FS = HEAD + `in vec3 vW; flat in vec2 vN; out vec4 oC; uniform vec3 uEye;` + GATE + `void main() { if (Gate()) discard; oC = vec4(0.0); }`;
+const CUTTREED_FS = HEAD + LIGHT + `in vec3 vW; in vec2 vUV; in float vNear; flat in vec4 vC; out vec4 oC; uniform sampler2D uLeaf;
+` + LEAF + `void main() { if (Piece(vW.xz) < 0.02) discard; ${TREE_CUT} oC = vec4(0.0); }`;
 // ---- 天空：漸層、薄雲；遠方（模型範圍以外的山和城市）是一張環景圖
 const SKY_VS = HEAD + `uniform vec3 uCamR, uCamU, uCamF; uniform vec2 uTan; out vec3 vD; void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)), n = p * 2.0 - 1.0; vD = uCamF + uCamR * (n.x * uTan.x) + uCamU * (n.y * uTan.y); gl_Position = vec4(n, 1.0, 1.0); }`;
 const SKY_FS = HEAD + LIGHT + `
@@ -288,7 +296,11 @@ export class DayScene {
         for (let c = 0; c < 100; c++) { for (let q = cell[c * 4]; q < cell[c * 4 + 1]; q++) { const v = q * 4; idx[p] = v; idx[p + 1] = v + 1; idx[p + 2] = v + 2; idx[p + 3] = v; idx[p + 4] = v + 2; idx[p + 5] = v + 3; p += 6; } for (let q = cell[c * 4 + 2]; q < cell[c * 4 + 3]; q++) idx[p++] = ri[q * 3], idx[p++] = ri[q * 3 + 1], idx[p++] = ri[q * 3 + 2]; at.push(p); }
         const vao = gl.createVertexArray(), b = gl.createBuffer(), ib = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, vb, gl.STATIC_DRAW);
         [[2, gl.UNSIGNED_SHORT, 0], [2, gl.SHORT, 4], [1, gl.UNSIGNED_SHORT, 8], [2, gl.SHORT, 10], [2, gl.UNSIGNED_BYTE, 14], [2, gl.BYTE, 16], [2, gl.UNSIGNED_BYTE, 18]].forEach(([k, t, off], l) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, k, t, false, 20, off); });
-        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); gl.bindVertexArray(null); this.B.city = { vao, at };
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); gl.bindVertexArray(null);
+        // 每一格的房子真正佔到哪裡（x0、z0、x1、z1，公尺）：大房子會超出自己那一格，最多 93 公尺。只看格子的話，轉頭的時候畫面邊緣的房子會突然不見
+        const box = new Float32Array(400); for (let c = 0; c < 100; c++) { let x0 = 9e9, z0 = 9e9, x1 = -9e9, z1 = -9e9; for (let i = at[c]; i < at[c + 1]; i++) { const o = idx[i] * 20, x = (vb[o] | vb[o + 1] << 8) * 0.02, z = (vb[o + 2] | vb[o + 3] << 8) * 0.02 - 375; if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z; } box.set([x0 - 0.5, z0 - 0.5, x1 + 0.5, z1 + 0.5], c * 4); }
+        const xz = new Uint16Array(nv * 2); for (let i = 0; i < nv; i++) { const o = i * 20; xz[i * 2] = vb[o] | vb[o + 1] << 8; xz[i * 2 + 1] = vb[o + 2] | vb[o + 3] << 8; }      // 平面上的位置（2 公分）
+        this.B.city = { vao, at, box, idx, xz };
         // 地形：高度（街景、模型）＋坡面朝哪；25×25 格一塊
         const nr = new Int8Array(n * n * 4), hs = (i, j, k) => ty[(Math.min(Math.max(j, 0), n - 1) * n + Math.min(Math.max(i, 0), n - 1)) * 2 + k] * 0.02;
         for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) for (let k = 0; k < 2; k++) { const a = (hs(i - 1, j, k) - hs(i + 1, j, k)) / 10, c = (hs(i, j - 1, k) - hs(i, j + 1, k)) / 10, l = Math.hypot(a, c, 1), q = (j * n + i) * 4 + k * 2; nr[q] = Math.round(a / l * 127); nr[q + 1] = Math.round(c / l * 127); }
@@ -309,13 +321,26 @@ export class DayScene {
         const x = s(2, Uint16Array), z = s(2, Uint16Array), a = s(2, Int16Array), b = s(2, Int16Array), h = s(1, Uint8Array), r = s(1, Uint8Array), v = s(1, Uint8Array), out = new Uint8Array(n * 12), w = new Uint16Array(out.buffer), at = new Int32Array(2501), key = i => Math.min((x[i] / 1250) | 0, 49) * 50 + Math.min((z[i] / 1250) | 0, 49);
         for (let i = 0; i < n; i++) at[key(i) + 1]++; for (let i = 0; i < 2500; i++) at[i + 1] += at[i]; const q = at.slice();
         for (let i = 0; i < n; i++) { const p = q[key(i)]++; w[p * 6] = x[i]; w[p * 6 + 1] = z[i]; w[p * 6 + 2] = a[i]; w[p * 6 + 3] = b[i]; out[p * 12 + 8] = h[i]; out[p * 12 + 9] = r[i]; out[p * 12 + 10] = v[i]; }
-        const vao = gl.createVertexArray(), vb = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, out, gl.STATIC_DRAW); for (const l of [0, 1, 2]) { gl.enableVertexAttribArray(l); gl.vertexAttribDivisor(l, 1); } gl.bindVertexArray(null); this.B.tree = { vao, vb, at, n };
+        const box = new Float32Array(10000); for (let c = 0; c < 2500; c++) box.set([9e9, 9e9, -9e9, -9e9], c * 4);      // 樹冠最多伸出自己那一格多遠（TREE_VS：那一片有多寬、往後仰多少）
+        for (let i = 0; i < n; i++) { const H = h[i] * 0.1, e = Math.max(r[i] * 0.025 * 1.6, H * 0.4) + H * 0.3, X = x[i] * 0.02, Z = z[i] * 0.02 - 375, c = key(i) * 4; if (X - e < box[c]) box[c] = X - e; if (Z - e < box[c + 1]) box[c + 1] = Z - e; if (X + e > box[c + 2]) box[c + 2] = X + e; if (Z + e > box[c + 3]) box[c + 3] = Z + e; }
+        const vao = gl.createVertexArray(), vb = gl.createBuffer(); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, out, gl.STATIC_DRAW); for (const l of [0, 1, 2]) { gl.enableVertexAttribArray(l); gl.vertexAttribDivisor(l, 1); } gl.bindVertexArray(null); this.B.tree = { vao, vb, at, n, box };
     }
 
     // ---------------------------------------------------------------- 哪幾格看得到（鏡頭的四個面；格子＝高 −30～175 公尺的盒子）→ [從, 到, 從, 到, …]
     planes(vp, org, so) { const P = []; for (const [r, s] of [[0, 1], [0, -1], [1, 1], [1, -1]]) { const a = [0, 1, 2, 3].map(c => vp[c * 4 + 3] + s * vp[c * 4 + r]); P.push([a[0] * so[0], a[1] * so[0], a[2] * so[0], a[3] + a[0] * (so[1] - org[0] * so[0]) + a[1] * (so[2] - org[1] * so[0]) + a[2] * (so[3] - org[2] * so[0])]); } return P; }
     seen(P, x0, z0, x1, z1) { for (const p of P) if (p[0] * (p[0] > 0 ? x1 : x0) + p[1] * (p[1] > 0 ? 175 : -30) + p[2] * (p[2] > 0 ? z1 : z0) + p[3] < 0) return false; return true; }
-    ranges(P, at, n, sz, xmajor) { const L = []; for (let k = 0; k < n * n; k++) { if (at[k + 1] <= at[k]) continue; const a = Math.floor(k / n), b = k % n, i = xmajor ? a : b, j = xmajor ? b : a, m = sz * 0.03; if (!this.seen(P, i * sz - m, j * sz - 375 - m, (i + 1) * sz + m, (j + 1) * sz - 375 + m)) continue; if (L.length && L[L.length - 1] === at[k]) L[L.length - 1] = at[k + 1]; else L.push(at[k], at[k + 1]); } return L; }
+    //   o＝{ at, box（每一格真正的範圍；沒有＝照格子）}；cut＝往前走會開洞的那幾小段 [從, 到, …]：切掉不畫，另外用會開洞的畫法
+    ranges(P, o, n, sz, cut) { const L = [], B = o.box, add = (a, b) => { if (L.length && L[L.length - 1] === a) L[L.length - 1] = b; else L.push(a, b); }; for (let k = 0; k < n * n; k++) { let a = o.at[k]; const b = o.at[k + 1]; if (b <= a) continue; const j = Math.floor(k / n), i = k % n, q = k * 4; if (!(B ? this.seen(P, B[q], B[q + 1], B[q + 2], B[q + 3]) : this.seen(P, i * sz - 1, j * sz - 376, (i + 1) * sz + 1, (j + 1) * sz - 374))) continue;
+        if (cut) for (let c = 0; c < cut.length && cut[c] < b; c += 2) if (cut[c + 1] > a) { if (cut[c] > a) add(a, cut[c]); a = Math.min(cut[c + 1], b); }
+        if (b > a) add(a, b); } return L; }
+    // 往前走的路線（go＝從哪裡、走多遠；d＝往哪）旁邊 5 公尺內的牆在索引裡是哪幾小段（最多 10 段）。洞的半徑 3.7 公尺；會開洞的畫法，手機沒辦法先略過被擋住的地方，所以只給這幾十個三角形用（一出發算一次）
+    holes(go, d) {
+        const key = go.join() + d.slice(0, 3).join(); if (this.hk === key) return this.hr; this.hk = key; const { at, box, idx, xz } = this.B.city, R = 5, H = [], X0 = go[0], Z0 = go[2], X1 = X0 + d[0] * go[3], Z1 = Z0 + d[2] * go[3], x = i => xz[idx[i] * 2] * 0.02, z = i => xz[idx[i] * 2 + 1] * 0.02 - 375;
+        const crs = (ox, oz, ax, az, bx, bz) => (ax - ox) * (bz - oz) - (az - oz) * (bx - ox), dist = (px, pz, ax, az, bx, bz) => { const u = bx - ax, w = bz - az, t = Math.min(Math.max(((px - ax) * u + (pz - az) * w) / Math.max(u * u + w * w, 1e-6), 0), 1); return (ax + u * t - px) ** 2 + (az + w * t - pz) ** 2; };
+        const near = (ax, az, bx, bz) => Math.min(dist(ax, az, X0, Z0, X1, Z1), dist(bx, bz, X0, Z0, X1, Z1), dist(X0, Z0, ax, az, bx, bz), dist(X1, Z1, ax, az, bx, bz)) < R * R || (crs(ax, az, bx, bz, X0, Z0) * crs(ax, az, bx, bz, X1, Z1) < 0 && crs(X0, Z0, X1, Z1, ax, az) * crs(X0, Z0, X1, Z1, bx, bz) < 0);
+        for (let k = 0; k < 100; k++) { const q = k * 4; if (Math.max(X0, X1) < box[q] - R || Math.min(X0, X1) > box[q + 2] + R || Math.max(Z0, Z1) < box[q + 1] - R || Math.min(Z0, Z1) > box[q + 3] + R) continue;
+            for (let i = at[k]; i < at[k + 1]; i += 3) { const ax = x(i), az = z(i), bx = x(i + 1), bz = z(i + 1), cx = x(i + 2), cz = z(i + 2); if (!near(ax, az, bx, bz) && !near(bx, bz, cx, cz) && !near(cx, cz, ax, az)) continue; if (H.length && H[H.length - 1] === i) H[H.length - 1] = i + 3; else H.push(i, i + 3); } }
+        while (H.length > 20) { let k = 1; for (let i = 3; i < H.length - 1; i += 2) if (H[i + 1] - H[i] < H[k + 1] - H[k]) k = i; H.splice(k, 2); } return this.hr = H; }      // 超過 10 段：把隔最近的兩段併起來
 
     // ---------------------------------------------------------------- 畫：先只寫深度，再上顏色（每個像素只蓋一次 → 半透明也不會疊兩層）
     //   V＝一個或好幾個 { uVP, uOrg, uSO, uModel, uEye, uDay, uPiece, uHill }（桌上沒拼在一起的幾片各有各的位置，一組一個）
@@ -323,19 +348,19 @@ export class DayScene {
     draw(V, gnd, sky) {
         const gl = this.gl, G = this.G, X = this.X, B = this.B, big = V[0].uModel > 0.5;
         const com = { uDayC: X.c, uDayD: big ? X.m : X.s, uLeaf: X.leaf, uHole: gnd ? [gnd.org[0] + 6, gnd.org[1] + 6, gnd.org[0] + gnd.size[0] - 6, gnd.org[1] + gnd.size[1] - 6] : [9e9, 9e9, -9e9, -9e9], uWin: gnd ? [gnd.org[0], 0, gnd.org[1], gnd.nb] : [0, 0, 0, 0], uWall: 0 };
-        const L = V.map(v => { const P = this.planes(v.uVP, v.uOrg, v.uSO); return { c: this.ranges(P, B.city.at, 10, 125, false), t: this.ranges(P, B.ter.at, 10, 125, false), r: this.ranges(P, B.tree.at, 50, 25, true) }; });
+        const L = V.map(v => { const P = this.planes(v.uVP, v.uOrg, v.uSO), H = v.uGoD[3] > 0 ? this.holes(v.uGo, v.uGoD) : null; return { c: this.ranges(P, B.city, 10, 125, H), h: H || [], t: this.ranges(P, B.ter, 10, 125), r: this.ranges(P, B.tree, 50, 25) }; });      // h＝往前走會開洞的那幾小段牆
         const use = (n, vs, fs, v, ex) => { const p = this.prog(n, vs, fs); G.use(gl, p, this.U, this.T, { ...com, ...v, ...ex }); const w = p.uni.find(u => u.name === 'uWall'); if (w) { gl.activeTexture(gl.TEXTURE0 + 15); gl.bindTexture(gl.TEXTURE_2D_ARRAY, X.wall); gl.uniform1i(w.loc, 15); gl.activeTexture(gl.TEXTURE0); } };
         const el = (o, L) => { gl.bindVertexArray(o.vao); for (let i = 0; i < L.length; i += 2) gl.drawElements(gl.TRIANGLES, L[i + 1] - L[i], gl.UNSIGNED_INT, L[i] * 4); };
         const tr = L => { gl.bindVertexArray(B.tree.vao); gl.bindBuffer(gl.ARRAY_BUFFER, B.tree.vb); for (let i = 0; i < L.length; i += 2) { const o = L[i] * 12; gl.vertexAttribPointer(0, 2, gl.UNSIGNED_SHORT, false, 12, o); gl.vertexAttribPointer(1, 2, gl.SHORT, false, 12, o + 4); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, false, 12, o + 8); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, L[i + 1] - L[i]); } };
         const side = () => { gl.bindVertexArray(B.side.vao); gl.drawArrays(gl.TRIANGLES, 0, B.side.n); }, foot = () => { gl.bindVertexArray(gnd.vao); gnd.tri(); if (gnd.sk) gl.drawArrays(gl.TRIANGLES, gnd.sk[0], gnd.sk[1]); };
         gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.BLEND); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 6);      // 往後推一點點：兩次算出來的深度差了最後一位時，上顏色才不會漏掉（黑點）
         V.forEach((v, i) => {
-            const cut = big && v.uPiece.some(k => k < 0.02);                 // 桌上只有幾片：深度也要照片子切掉（用上色那一支，裡面會切）。名字要不一樣：prog() 照名字記，同名會拿到不切的那一支，看不見的那幾片就擋住別片的地面
-            const D = cut ? '白天深度（切片）：' : '白天深度：', go = cut || v.uGoD[3] > 0; use((go ? '白天深度（切片）：' : D) + '房子', CITY_VS, go ? CITY_FS : DEPTH_FS, v); el(B.city, L[i].c); if (gnd) { use('白天深度：腳下', GND_VS, DEPTH_FS, v); foot(); } use(D + '地形', TER_VS, cut ? GND_FS : DEPTH_FS, v); el(B.ter, L[i].t); use(D + '樹', TREE_VS, cut ? TREE_FS : TREED_FS, v); tr(L[i].r); if (big) { use('白天：側面', SIDE_VS, SIDE_FS, v); side(); }
+            const cut = big && v.uPiece.some(k => k < 0.02);                 // 桌上只有幾片：深度也要照片子切掉。名字要不一樣：prog() 照名字記，同名會拿到不切的那一支，看不見的那幾片就擋住別片的地面
+            const D = cut ? '白天深度（切片）：' : '白天深度：'; use(D + '房子', CITY_VS, cut ? CUTD_FS : DEPTH_FS, v); el(B.city, L[i].c); if (L[i].h.length) { use('白天深度（開洞）：房子', CITY_VS, HOLED_FS, v); el(B.city, L[i].h); } if (gnd) { use('白天深度：腳下', GND_VS, DEPTH_FS, v); foot(); } use(D + '地形', TER_VS, cut ? CUTD_FS : DEPTH_FS, v); el(B.ter, L[i].t); use(D + '樹', TREE_VS, cut ? CUTTREED_FS : TREED_FS, v); tr(L[i].r); if (big) { use('白天：側面', SIDE_VS, SIDE_FS, v); side(); }
         });
         gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         V.forEach((v, i) => {
-            use('白天：房子', CITY_VS, CITY_FS, v); el(B.city, L[i].c); if (gnd) { use('白天：腳下', GND_VS, GND_FS, v); foot(); } use('白天：地形', TER_VS, GND_FS, v); el(B.ter, L[i].t); use('白天：樹', TREE_VS, TREE_FS, v); tr(L[i].r); if (big) { use('白天：側面', SIDE_VS, SIDE_FS, v); side(); }
+            use('白天：房子', CITY_VS, CITY_FS, L[i].h.length ? { ...v, uGoD: [0, 0, 0, 0] } : v); el(B.city, L[i].c); if (L[i].h.length) { use('白天：房子', CITY_VS, CITY_FS, v); el(B.city, L[i].h); } if (gnd) { use('白天：腳下', GND_VS, GND_FS, v); foot(); } use('白天：地形', TER_VS, GND_FS, v); el(B.ter, L[i].t); use('白天：樹', TREE_VS, TREE_FS, v); tr(L[i].r); if (big) { use('白天：側面', SIDE_VS, SIDE_FS, v); side(); }
         });
         if (sky) { use('白天：天空', SKY_VS, SKY_FS, V[0], sky); gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLES, 0, 3); }
         gl.bindVertexArray(null); gl.disable(gl.DEPTH_TEST);
@@ -355,7 +380,7 @@ export class DayScene {
         const H = (p, w) => { const l = p?.hill && p.src?.look, a = l ? l[0] * Math.PI / 180 : 0; return [p?.hill ? 1 : 0, l ? Math.sin(a) : 0, l ? Math.cos(a) : 0, w]; };
         const K = (f, k) => f ? [k, f.e0, f.k, 0] : [0, 0, 1, 0];
         const g = Math.min(e[1] - 1.6, 0.15), g0 = g - (g > -1.6 ? 0.08 * g : g > -3 ? 0.02 * g - 0.096 : 0);      // 眼睛離地 1.6 公尺 → 腳下的高度；壓平以後腳下那一點剛好還在原來的高度
-        let go = [0, 0, 0, 0], goD = go; if (B?.src?.thru) { const p = [A.eye[0] + A.org[0], A.eye[1], A.eye[2] + A.org[1]], d = [B.eye[0] + B.org[0] - p[0], B.eye[1] - p[1], B.eye[2] + B.org[1] - p[2]], L = Math.hypot(...d); if (L > 0.1) { go = [...p, L]; goD = [d[0] / L, d[1] / L, d[2] / L, 3.2]; } }
+        let go = [0, 0, 0, 0], goD = go; if (B?.src?.thru) { const p = [A.eye[0] + A.org[0], A.eye[1], A.eye[2] + A.org[1]], d = [B.eye[0] + B.org[0] - p[0], B.eye[1] - p[1], B.eye[2] + B.org[1] - p[2]], L = Math.hypot(...d); if (L > 0.1) { const t = ((e[0] - p[0]) * d[0] + (e[1] - p[1]) * d[1] + (e[2] - p[2]) * d[2]) / L, S = x => { x = Math.min(Math.max(x, 0), 1) ** 0.25; return x * x * (3 - 2 * x); }; go = [...p, L]; goD = [d[0] / L, d[1] / L, d[2] / L, 3.2 * S(t / 1.4) * S((L - t) / 1.5)]; } }      // 站的地方離牆至少 2 公尺：走第一公尺多的時候慢慢開、最後一公尺半慢慢合，不會撞到。四次方根＝走路是慢慢起步的（距離 ∝ 時間的四次方），這樣開合才會照時間均勻
         this.draw([{ uVP: cam.uVP, uOrg: e, uSO: [1, 0, 0, 0], uGo: go, uGoD: goD, uModel: 0, uEye: e, uDay: [a, 1 / 2700, 1.22, 0], uPiece: [1, 1, 1, 1], uHill: H(A, 0), uHill2: H(B, B ? w : 0), uFlat: [g0, g0 + 0.012, 1] }], gnd, { ...cam, uFar: far?.t, uFarK: K(far, 1), uFar2: far2?.t, uFarK2: K(far2, w) });
     }
 }
