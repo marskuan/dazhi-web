@@ -1105,10 +1105,10 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     pegHit.addEventListener('pointerup', e => pegUp(e, true)); pegHit.addEventListener('pointercancel', e => pegUp(e, false));
     for (const c of [mapCv, meCv, manCv]) c.addEventListener('contextrestored', () => { mapKey = posKey = MAN.key = ''; });      // 手機把畫布收回再還回來：全部重畫
     // 小人現在在做什麼。th＝身體被甩到哪（度，正＝腳往右）、lg＝腿；都是會晃的彈簧：手指往右拉，腳先落在左邊，停下來再晃幾下
-    const MAN = { t: 0, th: 0, om: 0, lg: 0, lo: 0, vx: 0, pose: STAND, jump: null, wk: newWalk(), was: '', key: '', vf: 0, vr: 0, foot: null, on: false, hd: null, vh: 0, turn: false };
+    const MAN = { t: 0, th: 0, om: 0, lg: 0, lo: 0, vx: 0, pose: STAND, jump: null, wk: newWalk(), was: '', key: '', vf: 0, vr: 0, foot: null, on: false, hd: null, vh: 0, turn: false, jog: false, hold: 0 };
     const wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
-    // 他現在該怎麼走 → { yaw 面向哪裡, rate 一秒幾圈（兩步）, run 0 走…1 跑, big 步子多大 }，沒有在動＝null
-    //   往前走、等載入：面對我們往前走；能站的地方偏左偏右，身體最多只轉 12°（再多腳就像側面走了）。轉頭看：往轉的那邊走，轉越快身體越側
+    // 他現在該怎麼走 → { yaw 面向哪裡, rate 一秒幾圈（兩步）, run 0 走／1 小跑步, big 步子多大 }，沒有在動＝null
+    //   往前走、等載入：面對我們往前走；能站的地方偏左偏右，身體最多只轉 12°（再多腳就像側面走了）。轉頭看：慢慢轉＝往那邊慢走，轉越快身體越側；轉快＝整個側過去小跑步（使用者 12-24：「依照速度變成現在慢走 跟小跑步的兩種樣子」）
     //   球：他站在球頂（看得到的最上緣），腳下那一點在地圖上走多快、往哪走，他就怎麼跑 → 球面往右轉，他就往左跑，腳才不會打滑；球轉到底停住、甩完慢下來，他也一起
     function gait(dt, pose) {
         const k = t => 1 - Math.exp(-dt / t), hd = pose ? pose.head : null;
@@ -1119,8 +1119,11 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
             if (dt > 0) { const x = (g[0] - q[0]) / dt / ballR, z = (g[1] - q[1]) / dt / ballR; MAN.vf += (x * s + z * c - MAN.vf) * k(0.07); MAN.vr += (x * c - z * s - MAN.vr) * k(0.07); }
         } else { MAN.foot = null; MAN.vf = MAN.vr = 0; }
         const w = Math.hypot(MAN.vf, MAN.vr); MAN.on = w > (MAN.on ? 0.05 : 0.10); MAN.turn = !mapBig && Math.abs(MAN.vh) > (MAN.turn ? 5 : 10);
+        // 走還是跑，只有兩種：過了線（轉頭一秒 45°、球面一秒 0.6 個半徑）就跑，掉到線的 0.65 倍以下超過 0.25 秒才走回來 → 在線的附近、左右來回甩都不會一直換
+        const q = MAN.on ? w / 0.6 : MAN.turn ? Math.abs(MAN.vh) / 45 : 0; if (q > (MAN.jog ? 0.65 : 1)) { MAN.jog = true; MAN.hold = 0.25; } else if ((MAN.hold -= dt) <= 0) MAN.jog = false; const run = MAN.jog ? 1 : 0;
         if (typeof pose?.run === 'number') return { yaw: 180 - 12 * Math.tanh(pose.run / 20), rate: pose.gait[0], run: 0, big: pose.gait[1] };
-        if (MAN.on) return { yaw: Math.atan2(MAN.vr, MAN.vf) * 180 / Math.PI, rate: clamp(0.85 + 0.75 * w, 0.9, 2.2), run: clamp01((w - 0.45) / 0.8), big: 0.7 + 0.3 * Math.min(w, 1) };
+        if (MAN.on) return { yaw: Math.atan2(MAN.vr, MAN.vf) * 180 / Math.PI, rate: clamp(0.85 + 0.75 * w, 0.9, 2.2), run, big: run ? clamp(0.55 + 0.35 * w, 0.7, 1) : 0.7 + 0.3 * Math.min(w, 1) };
+        if (MAN.turn && run) return { yaw: MAN.vh > 0 ? 90 : 270, rate: clamp(Math.abs(MAN.vh) / 80, 1.25, 2.2), run, big: clamp(0.45 + Math.abs(MAN.vh) / 300, 0.65, 0.9) };
         if (MAN.turn) return { yaw: 180 - 62 * Math.tanh(MAN.vh / 70), rate: Math.min(0.9 + Math.abs(MAN.vh) / 120, 1.6), run: 0, big: 0.7 };
         return null;
     }

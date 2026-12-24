@@ -318,8 +318,11 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
 }
 // 小人要掉多久：照前幾次實際等了幾秒估（同一區、別的區分開記）→ 掉得快慢跟得上
 const hopKey = to => to !== win || !st.streetReady ? 'dz.hopN' : 'dz.hop', hopLen = {};
-function hopSec(k, v) { if (v !== undefined) { const a = hopSec(k); hopLen[k] = a + (Math.min(v, 12) - a) * 0.5; if (copyStore) try { localStorage.setItem(k, hopLen[k].toFixed(2)); } catch (e) { } return hopLen[k]; }
-    if (hopLen[k] === undefined) { let s = 0; try { s = copyStore ? +localStorage.getItem(k) : 0; } catch (e) { } hopLen[k] = s > 0 && s < 13 ? s : k === 'dz.hop' ? 1.8 : 4; } return hopLen[k]; }
+function hopSec(k, v) {
+    if (hopLen[k] === undefined) { let s = 0; try { s = copyStore ? +localStorage.getItem(k) : 0; } catch (e) { } hopLen[k] = s > 0 && s < 13 ? s : 0; }      // 0＝還沒量過：先猜，量到第一次就直接用它
+    const a = hopLen[k] || (k === 'dz.hop' ? 1.8 : 4); if (v === undefined) return a;
+    v = Math.min(Math.max(v, 0.1), 12); hopLen[k] = hopLen[k] ? a + (v - a) * 0.5 : v; if (copyStore) try { localStorage.setItem(k, hopLen[k].toFixed(2)); } catch (e) { } return hopLen[k];
+}
 // 在桌上模型點兩下（DzSkyMode.RequestStreet）：o、d＝光點座標（實體公尺）裡的視線
 //   新四塊：先看打到模型的哪裡，再決定進哪個視窗
 // 0.74 DEMO：帶到最好看的那個街景，停的時候回到本來站的地方、本來看的方向

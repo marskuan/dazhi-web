@@ -500,7 +500,7 @@ function buildPages() {
             sm.alpha = 1 - Ph(big, 0, 0.4);
             const e = Ez(Ph(t, 1.7, 3.0)), z = Ez(Ph(t, 3.4, 4.2)), yaw = 14 - 95 * e, pit = 24 - 22 * Math.sin(Math.PI * e) + 10 * e;
             ball.g.pos = vl(cS, O, big); ball.g.scale = lerp(0.3, 0.8 + 0.14 * z, big); ball.g.alpha = Ph(big, 0.15, 0.7); ball.turn(yaw, pit);
-            const ra = Ph(t, 1.72, 1.9) * (1 - Ph(t, 2.8, 2.98)); pg.pos = V(0, O[1] + 150 * (0.8 + 0.14 * z) + 6); pg.scale = 0.86; man.col = Al(W, Ph(big, 0.5, 0.95)); man.pose = ra > 0 ? movePose(ra, (t - 1.72) * 1.5, 180 - 90 * Ez(ra), 0.8, 1) : null;      // 手指往左轉、球面往左跑，他往右跑
+            const ra = Ph(t, 1.72, 1.9) * (1 - Ph(t, 2.8, 2.98)); pg.pos = V(0, O[1] + 150 * (0.8 + 0.14 * z) + 6); pg.scale = 0.86; man.col = Al(W, Ph(big, 0.5, 0.95)); man.pose = ra > 0 ? movePose(ra, (t - 1.72) * 1.5, 180 - 90 * Ez(ra), 1, 0.9) : null;      // 手指往左轉、球面往左跑，他往右跑
             let p1 = cS, p2 = V(0, 0), a1 = 0, a2 = 0, dn = false;
             if (t < 1.4) { p1 = Mv(t, 0.2, 0.6, V(-40, -60), cS); a1 = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.0, 1.2)); dn = t > 0.65 && t < 0.78; }
             else if (t < 3.25) { p1 = va(O, V(110 - 215 * e, -20 + 46 * Math.sin(Math.PI * e))); a1 = Ph(t, 1.4, 1.6) * (1 - Ph(t, 3.05, 3.25)); dn = t > 1.62; }

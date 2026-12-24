@@ -36,9 +36,23 @@ export const STAND = { ft: 0, sw: 0, yaw: 180, x: 0, y: 0, hx: 0, hy: 0, ln: 0, 
 const WALK = { th: [10.9, 24.7, 1.7, -3.4, -5.0, -0.2, 2.8, -0.5, -0.3], bd: [31.4, 8.0, -17.2, -17.5, -3.1, -1.4, 6.7, -1.9, -0.2], ft: [-11.4, 17.1, 25.3, 19.1, -9.4, -1.1, -5.1, 2.8, 1.8], ua: [-3.4, -14.1, -1.9, 0.1, -0.2], eb: [26.7, -7.2, -5.5, 1.8, -0.9] };
 const RUN = { th: [8.0, 28.6, -13.3, -7.8, 1.5, -1.7, -0.6, 0.4, -0.2], bd: [49.3, -3.1, -34.4, -21.9, 11.2, -3.0, -2.2, -0.5, 0.1], ft: [-41.9, 44.6, 29.4, 3.7, -6.3, -1.3, -4.2, 2.7, 0.6], ua: [-28.3, -14.4, 7.6, -2.7, 0], eb: [100.8, -4.4, 9.3, 1.7, -4.5] };
 const wave = (c, p) => { let v = c[0]; for (let i = 1, k = 1; i < c.length; i += 2, k++) v += c[i] * Math.cos(TAU * k * p) + c[i + 1] * Math.sin(TAU * k * p); return v; };
-// ph＝走到第幾圈、run＝0 走路…1 跑步、big＝步子多大
-//   人這麼小，照真人的幅度從正面看不出在走 → 照動畫的畫法放大（b：1＝正面或背面、0＝側面）：抬起來的腳膝蓋往外、小腿往內，往前擺的手橫到身體前面，身體靠到站著的那隻腳上，髖和肩一高一低
+// 小跑步，從側面看：0.79 往左往右的那個樣子（使用者 12-24：「我喜歡之前往左往右的時候 人會小跑步」）。一圈 8 個姿勢，中間連成一條順的曲線；另一邊的手腳差半圈
+//   每張：身體高低、大腿往前擺、膝蓋彎、上臂往前擺。順序＝右腳著地、往下沉、蹬、騰空、收腳、提膝…
+const JOG = [[-1.5, 30, 14, -58], [-4, 14, 44, -36], [0, -16, 14, -4], [4, -34, 34, 32], [-1.5, -18, 92, 50], [-4, 18, 112, 32], [0, 56, 96, -6], [4, 60, 48, -46]];
+const jog = (k, p) => { p = (p % 1 + 1) % 1 * 8; const i = Math.floor(p), t = p - i, a = JOG[(i + 7) % 8][k], b = JOG[i % 8][k], c = JOG[(i + 1) % 8][k], d = JOG[(i + 2) % 8][k]; return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); };
+const EASY = { ft: 1, sw: 0, x: 0, y: 0, hx: 0, hy: 0, ln: 4, rl: 0, nod: 0, tl: 0, w: 0, hp: 0, sh: 0, gnd: 0, L: [0, 20, 14, 0], R: [0, 20, 14, 0], l: [0, 7, 0, 0, 80], r: [0, 7, 0, 0, 80] };      // 步子收到最小：手腳放下
+function jogPose(ph, yaw, big) {                                                // big＝步子多大（0.6 小步 … 1 全開）
+    const p = ph + 0.5, s = Math.cos(TAU * (p - 0.125)), arm = q => [jog(3, q), 28, 88, -34], leg = q => { const k = Math.max(0, jog(2, q)); return [jog(1, q), 6, k, -2, 80 - 0.6 * k]; };
+    return mixP({ ...EASY, yaw }, { ...EASY, yaw, hx: 2 * s, hy: jog(0, p), ln: 15, rl: -4 * s, nod: -4, tl: 3 * s, L: arm(p + 0.5), R: arm(p), l: leg(p + 0.5), r: leg(p) }, big);
+}
+// ph＝走到第幾圈、run＝0 走路…1 小跑步、big＝步子多大
 export function gaitPose(ph, yaw, run = 0, big = 1) {
+    if (run <= 0) return stride(ph, yaw, 0, big);
+    const b = Math.cos(yaw * D) ** 2, J = b > 0.999 ? stride(ph, yaw, 1, big) : mixP(jogPose(ph, yaw, big), stride(ph, yaw, 1, big), b);      // 側面＝小跑步、正面和背面＝動作捕捉的跑
+    return run >= 1 ? J : mixP(stride(ph, yaw, 0, big), J, run);
+}
+//   人這麼小，照真人的幅度從正面看不出在走 → 照動畫的畫法放大（b：1＝正面或背面、0＝側面）：抬起來的腳膝蓋往外、小腿往內，往前擺的手橫到身體前面，身體靠到站著的那隻腳上，髖和肩一高一低
+function stride(ph, yaw, run, big) {
     const b = Math.cos(yaw * D) ** 2, q = (k, p) => lerp(wave(WALK[k], p), wave(RUN[k], p), run), kt = lerp(1.1, 1.2, b) * big, kb = lerp(1.2, 1.55, b) * lerp(0.6, 1, big), m = 3 + 26 * run;
     const leg = p => { const th = q('th', p) * kt, bd = Math.max(0, (q('bd', p) - 12) * kb), u = clamp01(bd / 80) * b; return [th, 3 + 4 * b + 18 * u, bd, -34 * u, 90 + q('ft', p) - (th - bd)]; };
     const arm = p => { const s = (q('ua', p) + m) * lerp(1.5, 2, b) * big - m, f = ez((s + 12) / 34) * b; return [s, 15 + 14 * b - 4 * f, q('eb', p) * 1.2 + 8 + 10 * f, -8 - 34 * f]; };
@@ -51,12 +65,12 @@ export const newWalk = () => ({ w: 0, yaw: 180, vy: 0, ph: 0, rate: 1, run: 0, b
 export function stepWalk(m, dt, go) {
     if (!go && m.w <= 0) return false;
     if (go && m.w <= 0) { m.ph = 0.62; m.yaw = 180; m.vy = 0; m.rate = go.rate; m.run = go.run; m.big = go.big; }      // 從抬左腳開始
-    const e = Math.min(dt, 0.1) / 4, k = 1 - Math.exp(-dt / 0.15); for (let i = 0; i < 4; i++) { m.vy += (wrap((go ? go.yaw : 180) - m.yaw) * 130 - m.vy * 21) * e; m.yaw += m.vy * e; }
-    m.yaw = (m.yaw % 360 + 360) % 360; if (go) { m.rate += (go.rate - m.rate) * k; m.run += (go.run - m.run) * k; m.big += (go.big - m.big) * k; }
+    const e = Math.min(dt, 0.1) / 4, k = 1 - Math.exp(-dt / 0.15); for (let i = 0; i < 4; i++) { { const a = wrap((go ? go.yaw : 180) - 180), c = wrap(m.yaw - 180); m.vy += ((Math.abs(a) < 95 && Math.abs(c) < 95 ? a - c : wrap(a - c)) * 130 - m.vy * 21) * e; m.yaw += m.vy * e; } }
+    m.yaw = (m.yaw % 360 + 360) % 360; if (go) { m.rate += (go.rate - m.rate) * k; m.run = go.run > m.run ? Math.min(go.run, m.run + dt / 0.22) : Math.max(go.run, m.run - dt / 0.22); m.big += (go.big - m.big) * k; }
     m.w = go ? Math.min(1, m.w + dt / 0.24) : Math.max(0, m.w - dt / 0.36); m.ph = (m.ph + dt * m.rate) % 1; if (m.w <= 0) { m.yaw = 180; m.vy = 0; }
     return m.w > 0;
 }
-export const movePose = (w, ph, yaw, run, big) => w <= 0 ? STAND : mixP({ ...STAND, yaw: yaw + wrap(180 - yaw) }, gaitPose(ph, yaw, run, big), ez(w));      // w＝0 站著 … 1 走開了
+export const movePose = (w, ph, yaw, run, big) => w <= 0 ? STAND : mixP({ ...STAND, yaw: yaw + wrap(180 - yaw) }, gaitPose(ph, yaw, run > 0 && run < 1 ? ez(run) : run, big), ez(w));      // w＝0 站著 … 1 走開了
 export const walkPose = m => movePose(m.w, m.ph, m.yaw, m.run, m.big);
 
 // 被拎著：從後頸提起來（那一點不動），整個人掛著晃：肩膀被提高、上臂撐開、前臂甩來甩去，兩腳離地輪流亂蹬、腳尖往下垂
