@@ -9,7 +9,7 @@ export const Real = {
     want: 0, last: 1, k: 0, load: 0,                                  // load＝還在等幾個檔
     get on() { return this.want > 0.004; },
     set(v) { this.want = clamp01(v); if (this.want > 0.02) this.last = this.want; },
-    toggle() { if (this.on) this.want = 0; else this.want = this.last; return this.on; },
+    toggle() { this.want = this.on ? 0 : this.last < 0.3 ? 1 : this.last; return this.on; },      // 滑桿拉到底關掉的：下次按要看得出來，回到 100%
     // ok＝要畫的東西都載好了；還沒好就停在光點
     tick(dt, ok) { const to = ok ? this.want : 0, d = to - this.k, s = dt / 1.15; this.k = Math.abs(d) <= s ? to : this.k + Math.sign(d) * s; },
 };
@@ -72,7 +72,7 @@ export class RealScene {
     preload() { if (this.model === 'M50') this.day.load('street'); }      // 走到沒有照片的地方也接得上
     modelled(pl) {
         if (this.model !== 'M50') return Promise.resolve(false);
-        pl.farP ??= this.app.far([pl.eye[0] + pl.org[0], pl.eye[1], pl.eye[2] + pl.org[1]], navigator.maxTouchPoints > 1 ? 2560 : 4096).then(f => { if (f.px && !pl.gone) { pl.far = this.farTex(f); pl.farT = performance.now(); } }, () => { setTimeout(() => { pl.farP = undefined; }, 3000); });
+        pl.farP ??= this.app.far([pl.eye[0] + pl.org[0], pl.eye[1], pl.eye[2] + pl.org[1]], navigator.maxTouchPoints > 1 ? 2560 : 4096).then(f => { if (f.px && !pl.gone) { pl.far = this.farTex(f); pl.farT = performance.now(); } }, e => { setTimeout(() => { pl.farP = undefined; }, e?.message === '已停止' ? 0 : 3000); });
         return this.day.load('street');
     }
     farTex(f) {
@@ -90,7 +90,7 @@ export class RealScene {
         const w = B ? b / Math.max(a, 1e-4) : 0, gl = this.gl;
         if ((!A.real || (B && !B.real)) && this.day.ok.street) {      // 兩邊有一邊沒有照片：先畫 3D，鏡頭在裡面連續地走；有照片的那一邊再蓋上去（或淡掉）
             const e = [A.eye[0] + A.org[0] + wa[0], A.eye[1] + wa[1], A.eye[2] + A.org[1] + wa[2]], g = this.app.ground(), f = [A, B].map(p => p?.far);
-            this.day.drawStreet(camU, e, a, { vao: g.vao, nb: g.nb, org: A.org, size: [600, 500], tri: () => this.app.tris(A, !B) }, f[0] || f[1], f[0] && f[1] ? f[1] : null, w, (B || A).hill);
+            this.day.drawStreet(camU, e, a, { vao: g.vao, nb: g.nb, org: A.org, size: [600, 500], tri: () => this.app.tris(A, !B) }, f[0] || f[1], f[0] && f[1] ? f[1] : null, w, A, B);
             if (A.real && w < 1) this.photo(A, wa, a * (1 - w), camU, B ? wa : null);
             if (B?.real && w > 0) this.photo(B, wb, a * w, camU, wa);
             gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.depthMask(false); return;

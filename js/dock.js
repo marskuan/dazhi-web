@@ -42,6 +42,11 @@ let hzT = 0, hzP = 0, hzN = 0; const buzz = (ms, w) => { hzN++; const t = now();
 export const H = { touch() { buzz(12, 0); }, tick() { buzz(16, 1); }, tap() { buzz(30, 2); }, swipe() { buzz(42, 3); }, double() { buzz([30, 60, 30], 4); }, heavy() { buzz(60, 5); } };
 // 保底：按了任何一顆按鈕、碰了介面上任何一塊，自己沒有震的，這裡補一下 → 每一下都有感覺，以後新加的按鈕也不會漏
 for (const [n, q, f] of [['click', 'button, [role=button], #dz-dial, #load', () => H.tap()], ['pointerdown', '.dz:not(button):not(#dz-dial)', () => H.touch()]]) addEventListener(n, e => { const t = e.target.closest?.(q); if (!t || (n === 'pointerdown' && e.target.closest('button, [role=button], #dz-dial')) || (t.id === 'load' && !t.onclick)) return; const k = hzN; setTimeout(() => { if (hzN === k) f(); }, 0); }, true);
+// 在介面上滑（手指下面是「預設」、卡片的空白、任何一塊）：滑了一段還沒有任何一下，補重重的一下。滑桿自己一格一格震；說明框放開時自己會震
+{   let id = -1, x = 0, y = 0, k = 0; const off = e => { if (e.pointerId === id) id = -1; };
+    addEventListener('pointerdown', e => { if (!e.isPrimary) return; id = e.target.closest?.('.dz') && !e.target.closest('#dz-hit') ? e.pointerId : -1; x = e.clientX; y = e.clientY; setTimeout(() => { k = hzN; }, 0); }, true);
+    addEventListener('pointermove', e => { if (e.pointerId !== id || Math.hypot(e.clientX - x, e.clientY - y) < Math.min(innerWidth, innerHeight) / 12) return; id = -1; setTimeout(() => { if (hzN === k) H.swipe(); }, 0); }, true);
+    addEventListener('pointerup', off, true); addEventListener('pointercancel', off, true); }
 // 在畫面上滑：真的滑起來的那一刻一下，之後每滑一段一下（step＝幾個 u），兩下至少隔 0.17 秒，才是一下一下、不是一直嗡
 export function makeSwipe(step = 170) { let d = -1, at = -9; const hit = () => { const t = now(); if (t - at < 0.17) return false; at = t; H.swipe(); return true; }; return { begin() { d = -1; }, move(dist) { if (d < 0) { hit(); d = 0; } d += dist; if (d > step && hit()) d = 0; }, hit }; }
 
@@ -93,7 +98,7 @@ const CSS = `
   ${LH(v => `calc(${v} * var(--u))`)} }
 @supports (width: round(1.5px, 1px)) { :root { ${LH(v => `round(calc(${v} * var(--u)), 1px)`)} } }
 .dz, .dz * { box-sizing: border-box; }
-.dz { position: fixed; font-family: "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: ${C.t}; -webkit-user-select: none; user-select: none; text-spacing-trim: trim-start; text-autospace: normal; }
+.dz { position: fixed; font-family: "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif; color: ${C.t}; -webkit-user-select: none; user-select: none; touch-action: none; text-spacing-trim: trim-start; text-autospace: normal; }
 /* 所有的框都是同一種：純黑、一圈細線、沒有陰影 */
 .dz-panel { background: ${C.s}; border: 0; box-shadow: inset 0 0 0 1px ${C.line}; border-radius: calc(${R} * var(--u)); }
 #dz-dock { left: 50%; bottom: calc(${M} * var(--u) + env(safe-area-inset-bottom)); height: calc(var(--dh) * var(--u)); z-index: 42; transform: translateX(-50%); touch-action: none; overflow: hidden; }
@@ -443,7 +448,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         if (g.real) {   // 原貌：按一下＝打開（滑桿一起出來）、再按一下＝回到光點。畫面才是重點，所以不展開第二排
             if (demo) { demoLock(); H.tap(); return; }
             if (open && open !== g) { save(); onClose?.(); } wide = false;
-            if (Real.toggle()) { H.heavy(); open = g; g.card.style.display = 'block'; onReal?.(true); } else { H.double(); open = null; onReal?.(false); }
+            if (Real.toggle()) { H.heavy(); open = g; g.card.style.display = 'block'; onReal?.(true); if (Plan.Diagram) { Plan.Diagram = false; modeOffAt = -1; modeNext = 0; } } else { H.double(); open = null; onReal?.(false); }
             if (open && D.target > 0.5 && !roomy()) D.target = 0; refresh(); return;
         }
         if (Real.want > 0.6 && !g.map && !g.info && !g.diag) { Real.want = 0; onReal?.(false); }      // 原貌開到看不見光點的時候來調燈光：先回到光點，不然調了看不出來
@@ -729,7 +734,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const SW = { id: null, zone: 0, x: 0, y: 0, done: false };
     const swStart = (zone, go) => e => {                                      // go＝按在往前走的箭頭上
         if (SW.id !== null || tut.on) return;
-        eatClick = false; Object.assign(SW, { id: e.pointerId, zone, go: !!go, x: e.clientX, y: e.clientY, t: now(), was: wide || !!open, done: false, felt: false });
+        eatClick = false; Object.assign(SW, { id: e.pointerId, zone, go: !!go, x: e.clientX, y: e.clientY, t: now(), was: wide || !!open, done: false });
     };
     // 0.76 下面那一整條（按鈕列旁邊、箭頭那一帶，跟畫面一樣寬）：往上滑、點一下＝展開按鈕；收成一條線的時候＝先拉出來
     //   街景裡這一條也能轉頭：往上滑才算展開，往別的方向滑照樣轉（跟刻度尺那一排同一種做法）；模型畫面只有按鈕列四周那一圈
@@ -749,7 +754,6 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     addEventListener('pointermove', e => {
         if (e.pointerId !== SW.id || SW.done) return;
         const u = U(), dx = (e.clientX - SW.x) / u, dy = -(e.clientY - SW.y) / u;   // y 朝上（跟 App 一樣）
-        if (!SW.felt && SW.zone !== 6 && SW.zone !== 8 && Math.hypot(dx, dy) > 90) { SW.felt = true; const k = hzN; setTimeout(() => { if (hzN === k) H.swipe(); }, 0); }      // 在面板上滑：就算沒有東西可以收、可以展開，也要有一下
         if (SW.zone === 5) { if (dx < -40 && Math.abs(dx) > Math.abs(dy)) { setRightHidden(false); SW.done = true; } return; }
         if (SW.zone === 7) { if (dx > 40 && Math.abs(dx) > Math.abs(dy)) { setLeftHidden(false); SW.done = true; } return; }
         if (SW.zone === 6 && Math.hypot(dx, dy) > 50 && !(dy > 50 && dy > Math.abs(dx))) { onGrab?.('go'); SW.done = true; return; }       // 不是往上滑＝在轉頭
@@ -793,8 +797,9 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         // 左右的線：地圖在那一邊、收著的時候才有；兩條一樣高（街景左邊的線是說明框的，本來就在）
         const ly = `translateY(calc(${D.baseY + info.offsetHeight / U() / 2 - 100} * var(--u) + ${saTop}px))`;
         for (const [e, a] of [[rline, mapOn && !flat() ? sm(rightHT) : 0], [lline, mapOn && !skyHide ? sm(leftHT) : 0]]) { e.style.opacity = a; e.style.pointerEvents = a > 0.5 ? 'auto' : 'none'; e.style.visibility = a > 0 ? '' : 'hidden'; e.style.transform = ly; }
-        // 往前走的箭頭：街景裡才有；滑桿、大地圖開著、正在走的時候先不出來，跟按鈕列一起收。學會了就不再出現
-        goA = moveTo(goA, skyHide && canGo && !goKnow && !open && !(mapOn && mapBig) ? 1 : 0, dt * 5); const ga = goA * (1 - kd);
+        // 往前走的箭頭：街景裡才有；滑桿、大地圖開著、正在走、說明框長到碰到它的時候先不出來，跟按鈕列一起收。學會了就不再出現
+        const meet = D.target > 0.5 && D.baseY + info.offsetHeight / U() + G > (innerHeight - saTop - saB) / U() - 2 * M - DH - GOH;
+        goA = moveTo(goA, skyHide && canGo && !goKnow && !open && !(mapOn && mapBig) && !meet ? 1 : 0, dt * 5); const ga = goA * (1 - kd);
         goBtn.style.opacity = ga; goBtn.style.pointerEvents = ga > 0.5 ? 'auto' : 'none'; goBtn.style.visibility = ga > 0 ? '' : 'hidden'; goBtn.style.transform = `translateY(calc(${kd * (DH + 60)} * var(--u)))`;
     }
     // 0.72 往前走的箭頭：點一下＝說明怎麼用，點兩下＝往面對的方向走。0.80 每次從模型進街景都會出現，點兩下走過去之後，這一趟就不再出現；打開教學也會再出現
@@ -821,7 +826,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     // 我的設計＝自己固定的一整組（Plan.SET、Plan.MODE）：每一條滑桿跟著切換慢慢換過去，再按一次換回按之前的
     //   開著（和切換途中）所有面板都鎖住：之前調的（線條、特效、大小…）不會混進設計，設計也不會被滑桿帶走
     const designLock = () => { if (!snap) return false; lastTouch = now(); toast('先關掉「我的設計」再調', 2500); return true; };
-    const locked = p => demoLock() || (!p?.own && designLock());               // own＝原貌：跟燈光設定無關，我的設計開著也可以調
+    const locked = p => demoLock() || (p?.key !== 'real' && designLock());       // 原貌跟燈光設定無關，我的設計開著也可以調；其他（色相也是）都鎖
     const paintK = () => (demo ? 1 - sm(demo.k) : 1) * (1 - Plan.Mix * Plan.Mix * (3 - 2 * Plan.Mix));      // 換的顏色留幾成：DEMO、我的設計有自己的光色
     function tickDesign() {
         Paint.k = paintK(); if (!snap || demo) return;
@@ -1212,7 +1217,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const COL3 = { t: [245 / 255, 245 / 255, 247 / 255, 1], d: [161 / 255, 161 / 255, 166 / 255, 1] };
 
     // ---------------------------------------------------------------- 0.62–0.64 教學「?」
-    const tut = makeTutorial({ el, H, onOpen: () => { close(); setGoKnow(false); } });
+    const tut = makeTutorial({ el, H, makeSwipe, onOpen: () => { close(); setGoKnow(false); } });
     // 右上角的相機（對著實體模型看）：跟「?」一樣大、一樣高，左右對稱
     const camB = el('button', 'dz dz-panel dz-top dz-pad', null, icon(14)); camB.id = 'dz-cam'; camB.type = 'button'; camB.setAttribute('aria-label', '開相機對準模型'); camB.setAttribute('aria-pressed', 'false');
     camB.addEventListener('click', () => { lastTouch = now(); onCam?.(); }); camB.addEventListener('pointerdown', swStart(2)); eats(camB);
@@ -1292,7 +1297,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
 
     return {
         setCam(on) { camB.classList.toggle('on', on); camB.setAttribute('aria-pressed', on); },
-        load, save, close, toast, toastOff() { toastUntil = 0; }, setStatus, refresh, tut,
+        load, save, close, toast, toastOff() { toastUntil = 0; }, realOff() { Real.set(0); if (open?.real) close(); else refresh(); }, setStatus, refresh, tut,
         get man() { return { mode: MAN.was, ...MAN.wk, vh: MAN.vh, spin: Math.hypot(...spin), jump: MAN.jump && { t: MAN.jump.t, p: MAN.jump.p, end: MAN.jump.end } }; },      // 小人現在在做什麼（檢查用）
         // 小人正在往下掉：街景好了（ok）或去不成（false）都跟他說一聲 → 0.5 秒內縮到不見，落地才往下走。fall＝開始縮的那一刻要做的事
         land(ok, fall) { const J = MAN.jump; if (!J) { fall?.(); return Promise.resolve(false); } J.end = true; J.ok = ok; J.fall = fall; return new Promise(r => { J.done = () => r(true); setTimeout(() => { if (MAN.jump === J) landed(J); }, (JUMP_UP + JUMP_END) * 1000 + 600); }); },      // 分頁沒顯示的時候畫面不會動：過一下就當作落地

@@ -138,15 +138,21 @@ in vec3 vW; flat in vec3 vN; flat in float vK; out vec4 oC;
 void main() { float pk = vK < 0.5 ? uPiece.x : vK < 1.5 ? uPiece.y : vK < 2.5 ? uPiece.z : uPiece.w; if (pk < 0.02) discard; oC = Fin(Lit(vec3(0.36, 0.355, 0.345), vN, 1.0, 0.75), vW); oC.a *= pk; }`;
 // ---- 樹：一棵一片，永遠轉向鏡頭；從上面看換成只有樹冠的圖
 const TREE_VS = HEAD + VS_POS + `
-layout(location = 0) in vec2 aXZ; layout(location = 1) in vec2 aY; layout(location = 2) in vec4 aS; uniform vec3 uEye; uniform sampler2D uDayD; uniform float uHill;      // uHill＝站在山上：旁邊的樹壓低，看得到遠方
+layout(location = 0) in vec2 aXZ; layout(location = 1) in vec2 aY; layout(location = 2) in vec4 aS; uniform vec3 uEye; uniform sampler2D uDayD; uniform vec4 uHill, uHill2;      // 站在山上：旁邊的樹壓低，看得到遠方。x＝在山上、yz＝市區在哪個方向（0＝不知道）；uHill2＝走路時的目的地，w＝換過去幾成
+// k＝這棵樹最多長多高才不會擋到遠方。比腳下低很多的、很近的一律壓低；面向市區的那一邊（左右 28 度內，到 45 度慢慢放開）不管高低都壓低；其他邊（往坡上看）照原來的高度
+float Low(vec4 H, float h, float D, float k, vec2 to)
+{
+    if (H.x < 0.5) return D < 2.2 ? 0.0 : h;
+    float t = max(max(step(2.0, k), step(D, 7.0)), smoothstep(0.70, 0.88, dot(to, H.yz))), v = mix(h, min(h, max(mix(k, h, smoothstep(26.0, 60.0, D)), 0.0)), t); return v < 0.6 ? 0.0 : v;
+}
 out vec3 vW; out vec2 vUV; out float vNear; flat out vec4 vC; flat out vec3 vR; flat out vec3 vUp; flat out vec4 vK; flat out vec2 vS;
 void main()
 {
     vec3 b = vec3(aXZ.x * 0.02, mix(aY.x, aY.y, uModel) * 0.01, aXZ.y * 0.02 - 375.0); float h = aS.x * 0.1, r = aS.y * 0.025, rnd = aS.z / 255.0; vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
     if (uModel < 0.5)
     {
-        float D = distance(b.xz, uEye.xz), h0 = h, k = uEye.y - 1.4 - D * 0.14 - b.y;      // k＝這棵樹最多長多高才不會擋到遠方；往坡上看的那一邊本來就沒有遠方，照原來的高度
-        if (uHill > 0.5) { if (k > 2.0 || D < 7.0) h = min(h, max(mix(k, h, smoothstep(26.0, 60.0, D)), 0.0)); if (h < 0.6) h = 0.0; } else if (D < 2.2) h = 0.0;
+        float D = distance(b.xz, uEye.xz), h0 = h, k = uEye.y - 1.4 - D * 0.14 - b.y; vec2 to = (b.xz - uEye.xz) / max(D, 0.01);
+        h = Low(uHill, h0, D, k, to); if (uHill2.w > 0.0) h = mix(h, Low(uHill2, h0, D, k, to), uHill2.w);
         r = min(r * (clamp(h / h0, 0.0, 1.0) * 0.8 + 0.2), h * 0.62);
     }
     vec3 c = b + vec3(0.0, h * 0.62, 0.0), d = normalize(c - uEye); vec3 R = normalize(vec3(d.z, 0.0, -d.x) + vec3(1e-5, 0.0, 0.0)), U = cross(d, R); bool top = -d.y > 0.60; float flip = fract(rnd * 37.0) > 0.5 ? 1.0 : -1.0; int cell = int(rnd * 255.0);
@@ -196,7 +202,7 @@ void main()
 {
     vec3 d = normalize(vD), c = SkyC(d);
     if (d.y > 0.0) { vec2 p = d.xz / (d.y + 0.14); float a = Fbm(p * 0.85 + 11.0), b = Fbm(p * 2.3 - 5.0), k = smoothstep(0.50, 0.86, a * 0.78 + b * 0.30) * smoothstep(0.02, 0.22, d.y); vec3 w = mix(vec3(0.62, 0.70, 0.82), vec3(0.98, 0.97, 0.95), smoothstep(0.35, 0.75, b)); c = mix(c, w, k * 0.72); }
-    if (d.y < 0.0) c = Horizon(d) * 0.9;
+    if (d.y < 0.0) c *= mix(1.0, 0.9, smoothstep(0.0, 0.15, -d.y));
     if (uFarK.x > 0.0) { vec4 f = Far(uFar, uFarK, d); c = mix(c, f.rgb, f.a); }
     if (uFarK2.x > 0.0) { vec4 f = Far(uFar2, uFarK2, d); c = mix(c, f.rgb, f.a); }
     oC = vec4(c, uDay.x);
@@ -210,9 +216,10 @@ export class DayScene {
     load(kind) {
         return this.wait[kind] ??= (async () => {
             try {
-                const tex = (k, o) => this.X[k] ? null : this.G.loadImage(DIR + F_[k]).then(i => { this.X[k] = this.tex(i, o); i.close?.(); });
-                await Promise.all([tex('c', { srgb: true, mip: true }), tex(kind === 'model' ? 'm' : 's', {}), this.X.wall ? null : this.G.loadImage(DIR + F_.wall).then(i => this.walls(i)), this.X.leaf ? null : this.G.loadImage(DIR + F_.leaf).then(i => this.leaves(i)),
-                    this.B.city ? null : inflate(DIR + F_.city).then(b => this.city(b)), this.B.tree ? null : inflate(DIR + F_.tree).then(b => this.trees(b))]);
+                const one = (k, f) => (this.got ??= {})[k] ??= f().catch(e => { this.got[k] = undefined; throw e; });      // 模型和街景共用的檔：正在載的就等同一份，不要載兩次、不要做兩張圖
+                const tex = (k, o) => one(k, () => this.G.loadImage(DIR + F_[k]).then(i => { this.X[k] = this.tex(i, o); i.close?.(); }));
+                await Promise.all([tex('c', { srgb: true, mip: true }), tex(kind === 'model' ? 'm' : 's', {}), one('wall', () => this.G.loadImage(DIR + F_.wall).then(i => this.walls(i))), one('leaf', () => this.G.loadImage(DIR + F_.leaf).then(i => this.leaves(i))),
+                    one('city', () => inflate(DIR + F_.city).then(b => this.city(b))), one('tree', () => inflate(DIR + F_.tree).then(b => this.trees(b)))]);
                 return this.ok[kind] = true;
             } catch (e) { console.warn('原貌的白天場景載不下來', e); setTimeout(() => { this.wait[kind] = undefined; }, 3000); return false; }      // 3 秒後可以再試
         })();
@@ -304,14 +311,15 @@ export class DayScene {
         const V = G.filter(g => g.k.some(k => k >= 0.02)).map(({ m, k }) => {
             let vp = c.uVP, e = c.uCamPos;
             if (m) { vp = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let l = 0; l < 4; l++) vp[i * 4 + j] += c.uVP[l * 4 + j] * m[i * 4 + l]; const d = [e[0] - m[12], e[1] - m[13], e[2] - m[14]]; e = [0, 1, 2].map(i => d[0] * m[i * 4] + d[1] * m[i * 4 + 1] + d[2] * m[i * 4 + 2]); }
-            return { uVP: vp, uOrg: [0, 0, 0], uSO: [1 / s, 0, 0.008, 0], uModel: 1, uEye: [e[0] * s, (e[1] - 0.008) * s, e[2] * s], uDay: [a, 0, 1.12, 1], uPiece: k, uHill: 0 };
+            return { uVP: vp, uOrg: [0, 0, 0], uSO: [1 / s, 0, 0.008, 0], uModel: 1, uEye: [e[0] * s, (e[1] - 0.008) * s, e[2] * s], uDay: [a, 0, 1.12, 1], uPiece: k, uHill: [0, 0, 0, 0], uHill2: [0, 0, 0, 0] };
         });
         if (V.length) this.draw(V, null, null);
     }
-    // 街景：眼睛在 e（整區座標，公尺）。far、far2＝遠景環景圖（走路時第二張慢慢蓋上來，w＝幾成）
-    drawStreet(cam, e, a, gnd, far, far2, w, hill) {
+    // 街景：眼睛在 e（整區座標，公尺）。far、far2＝遠景環景圖（走路時第二張慢慢蓋上來，w＝幾成）；A、B＝出發地、目的地
+    drawStreet(cam, e, a, gnd, far, far2, w, A, B) {
+        const H = (p, w) => { const l = p?.hill && p.src?.look, a = l ? l[0] * Math.PI / 180 : 0; return [p?.hill ? 1 : 0, l ? Math.sin(a) : 0, l ? Math.cos(a) : 0, w]; };
         const K = (f, k) => f ? [k, f.e0, f.k, 0] : [0, 0, 1, 0];
-        this.draw([{ uVP: cam.uVP, uOrg: e, uSO: [1, 0, 0, 0], uModel: 0, uEye: e, uDay: [a, 1 / 2700, 1.22, 0], uPiece: [1, 1, 1, 1], uHill: hill ? 1 : 0 }], gnd, { ...cam, uFar: far?.t, uFarK: K(far, 1), uFar2: far2?.t, uFarK2: K(far2, w) });
+        this.draw([{ uVP: cam.uVP, uOrg: e, uSO: [1, 0, 0, 0], uModel: 0, uEye: e, uDay: [a, 1 / 2700, 1.22, 0], uPiece: [1, 1, 1, 1], uHill: H(A, 0), uHill2: H(B, B ? w : 0) }], gnd, { ...cam, uFar: far?.t, uFarK: K(far, 1), uFar2: far2?.t, uFarK2: K(far2, w) });
     }
 }
 async function inflate(url) {

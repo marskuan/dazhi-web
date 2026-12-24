@@ -411,9 +411,9 @@ function pegDrop(r) {
 }
 // 打開「原貌」：檔案還在下載就說一聲，載不下來也要說（不要按了沒反應）
 async function realWait() {
-    const inS = st.mode === 'street', p = inS ? real.prepare(st.place) : real.prepareModel(table); let slow = false;
+    const inS = st.mode === 'street', at = inS ? st.place : null, p = inS ? real.prepare(st.place) : real.prepareModel(table); let slow = false;
     const t = setTimeout(() => { slow = true; if (Real.on) toast('載入真實的樣子…', 20000); }, 500), ok = await p; clearTimeout(t);
-    if (ok === false && Real.on) toast('真實的樣子載不下來，檢查網路後再按一次', 4000); else if (slow) ui.toastOff();
+    if (ok === false && Real.on && (!at || (st.place === at && !st.busy))) { ui.realOff(); toast('真實的樣子載不下來，檢查網路後再按一次', 4000); } else if (slow) ui.toastOff();      // 已經走到別的地方了＝那一張不用了，不算載不下來
 }
 function setMode(m) {
     upAsk = m === 'street' && !Q.has('shot') ? performance.now() : 0; if (upOn) { upOn = 0; ui.look(false); }
@@ -681,7 +681,7 @@ function frameAt(now) {
         if (st.leave > 0) st.leave = Math.min(st.leave + dt / 0.5, 1);         // DEMO 換地方：先散開（0.5 秒），到了新的地方再聚起來
         const dm = ui.demo, enterMix = Math.max(EnterMix(st.fxIn), dm ? dm.fly : 0, st.leave > 0 ? s01(st.leave) : 0), fxT = tNow % 600;
         const go = (st.walkT < 1 && !!st.old) || enterMix > 0.02;              // 走路、散開的時候每一顆都在飛，最花時間：這幾秒最少 4 份（跟以前一樣），其他時候最少 8 份
-        adaptCopies(dt, !!dm || go || U._DzCwK[0] > 0.5, !!dm, go ? 4 : COPY_MIN);
+        if (dots > 0.5 || st.copyNow < 0) adaptCopies(dt, !!dm || go || U._DzCwK[0] > 0.5 || day > 0, !!dm, go ? 4 : COPY_MIN);      // 原貌蓋著、光點看不到的時候不量：白天那一層的快慢不能拿來減光點
         if (st.walkT < 1 && st.old) {
             st.walkT = Math.min(st.walkT + dt / st.walkDur, 1);
             // DzSkyMode.AppendWalk（立體粒子）：鏡頭直接從出發地穿過粒子飛到目的地，兩地的粒子在路上一顆一顆換手
@@ -801,7 +801,7 @@ function frameTable(tNow, dt) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h);
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
     if (ar) ar.drawVideo(target.w, target.h); else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
-    if (c && table.ready && day > 0) real.drawModel(c, table, day * lit);
+    if (c && table.ready && day > 0 && real.modelReady()) real.drawModel(c, table, day * lit);
     if (c && table.ready) table.draw(c, I4, tNow, target.fb);
     present();
     if (tNow > st.nextCount || tNow < st.nextCount - 1) { st.nextCount = tNow + 0.3; refreshUI(); }
@@ -863,19 +863,20 @@ function refreshUI() {
     const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
     // 說明框（DzSkyMode.RefreshUI）：在哪裡、時間／三個數字並排（數字大、說明小）／設計和出處（名稱一欄、內容一欄；網頁多標星空的出處）
     const num = (v, unit, name) => '<div><b>' + v + (unit && '<small>' + unit + '</small>') + '</b>' + name + '</div>', row = (k, v) => '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>';
+    const drawn = Real.on && !!pl && pl.realK === undefined;      // 原貌、這裡沒有照片：整個 1250 公尺都是畫的，兩種來源都用上了
     ui.setInfo('<div class="hd"><b class="h">' + esc(placeText()) + '</b><span class="d">' + (lt.getMonth() + 1) + '/' + lt.getDate() + ' ' + when + '</span></div>'
         + '<div class="n">' + num(frame.sqm.toFixed(1), '', '天空暗度') + num(Nelm(frame.eyeSqm).toFixed(1), '等', '最暗看得到的星') + (st.stars ? num(st.visible, '顆', '看得到的星') : '') + '</div><dl>'
         + (Plan.On && !ui.demo ? row('我的設計', '照明分區＋全臺北夜空額度，往上的光約四成') : '')
         + (pl && pl.panoInfo ? row('實景照片', pl.panoInfo.who + '／Panoramax，CC\u00a0BY\u2011SA\u00a04.0' + (Real.on ? '；車頂用電腦換成路面、暗的地方調亮' : '')) : '')
-        + (Real.on && win.name && !(pl && pl.realK !== undefined) ? row('原貌', '這裡沒有實景照片，是畫出來的：房子的輪廓高度、道路、樹是真的；牆面和店面剪自附近的實景照片（Irvin Chen、LisbethW1130／Panoramax，CC\u00a0BY\u2011SA\u00a04.0），不一定是那一棟的') : '')
-        + (win.name ? row('地面顏色', 'Copernicus Sentinel\u20112 衛星影像（10 公尺一格）') + row('樹高', 'Meta／World Resources Institute，CC\u00a0BY\u00a04.0') + row('地形、房子', '內政部') : row('空拍影像', '內政部國土測繪中心（NLSC）')) + (WIN.length ? row(Real.on ? '道路、遠景' : '遠景', '內政部 20 公尺 DTM、©\u00a0OpenStreetMap 貢獻者（ODbL）') : '') + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
+        + (drawn ? row('牆面剪自', 'Irvin Chen、LisbethW1130／Panoramax，CC\u00a0BY\u2011SA\u00a04.0') : '')
+        + (win.name || drawn ? row('地面顏色', 'Copernicus Sentinel\u20112 衛星影像（10\u00a0公尺一格）') + row('樹高', 'Meta／World Resources Institute，CC\u00a0BY\u00a04.0') + row('地形、房子', '內政部') : '') + (!win.name || drawn ? row('空拍影像', '內政部國土測繪中心（NLSC）') : '') + (WIN.length ? row(Real.on ? '道路、遠景' : '遠景', '內政部 20 公尺 DTM、©\u00a0OpenStreetMap 貢獻者（ODbL）') : '') + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
 }
 function bindUI() {
     // App 的調光介面（下方七顆鈕＋上方滑桿卡）：亮度、大小（光點大小／密度／線條）、特效、白平衡、彩度、色相、動態
     //   網址上的 ?bright= ?density= ?temp= ?sat= ?hue= 蓋過存下來的（對照截圖用）
     document.body.dataset.mode = 'start';
     ui = makeUI({
-        onReal: on => { if (on) realWait(); },
+        onReal: on => { if (on) realWait(); else ui.toastOff(); },
         store: !Q.has('shot') && !Q.has('nosave'),
         onExit: () => { demoWant = ''; demoBack = null; setMode('table'); },
         onDemo: demoGo, onCam: toggleCam,

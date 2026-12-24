@@ -607,7 +607,7 @@ const CSS = `
 #dz-tut .dots i { position: absolute; width: calc(11 * var(--u)); height: calc(11 * var(--u)); margin: calc(-5.5 * var(--u)) 0 0 calc(-5.5 * var(--u)); border-radius: 50%; background: rgb(245,245,247); }
 `;
 
-export function makeTutorial({ el, H, onOpen }) {
+export function makeTutorial({ el, H, makeSwipe, onOpen }) {
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     const pages = buildPages();
     const btn = el('button', 'dz dz-panel dz-top dz-pad', null, icon(11)); btn.id = 'dz-tbtn'; btn.type = 'button'; btn.setAttribute('aria-label', '教學');
@@ -677,12 +677,13 @@ export function makeTutorial({ el, H, onOpen }) {
     function close() { if (!on) return; on = false; shut(false); H.double(); }
     // 教學開著的時候，後面的按鈕不能按、鍵盤也選不到
     function shut(v) { document.body.classList.toggle('dz-tuton', v); for (const e of document.body.children) if (e !== ov && e.classList.contains('dz')) e.inert = v; }
+    const swp = makeSwipe(); let felt = false;                      // 一滑起來就重重一下；慢慢拖過去的，換頁再一下（甩過去的只有一下）
     function go(d, slide) {                                         // slide＝滑過去的（重一點）；按鈕＝一般的一下。每一下都要震
         if (anim === 1) { if (!slide) H.touch(); return; }
         const n = page + d;
         if (n >= pages.length) { close(); anim = 3; return; }       // 最後一頁往下一頁：看完了，關掉
         if (n < 0) { anim = 3; H.touch(); return; }                 // 第一頁再往前：彈回去
-        dir = d; anim = 1; slide ? H.swipe() : H.tap();
+        dir = d; anim = 1; slide ? swp.hit() : H.tap();
     }
     function step(d) { if (drag || now() - dragEnd < 0.15) return; go(d); }   // 剛剛是拖曳放開，不算按鈕
     btn.addEventListener('click', open);
@@ -701,12 +702,13 @@ export function makeTutorial({ el, H, onOpen }) {
     }
     pn.addEventListener('pointerdown', e => {
         if (fid !== null) return;
-        if (!e.target.closest('button')) H.touch(); fid = e.pointerId; sx = e.clientX; sy = e.clientY; lastX = e.clientX; lastT = now(); vel = 0; drag = false; edgeBuzz = false;
+        if (!e.target.closest('button')) H.touch(); fid = e.pointerId; sx = e.clientX; sy = e.clientY; lastX = e.clientX; lastT = now(); vel = 0; drag = felt = edgeBuzz = false;
     });
     addEventListener('pointermove', e => {
         if (e.pointerId !== fid || !on) return;
         const u = U(); let dx = (e.clientX - sx) / u; const dy = (e.clientY - sy) / u;
-        if (!drag && anim !== 1 && Math.abs(dx) > 14 && Math.abs(dx) > 1.2 * Math.abs(dy)) { drag = true; anim = 0; sx = e.clientX - off * u; dx = off; }
+        if (!drag && anim !== 1 && Math.abs(dx) > 14 && Math.abs(dx) > 1.2 * Math.abs(dy)) { drag = true; anim = 0; sx = e.clientX - off * u; dx = off; if (!felt) { felt = true; swp.hit(); } }
+        else if (!felt && Math.hypot(dx, dy) > 90) { felt = true; swp.hit(); }      // 上下滑、拖不動的時候也要有感覺
         if (drag) {
             const edge = dx > 0 && page === 0;                    // 第一頁往右拉：有阻力
             off = edge ? w * 0.25 * (1 - 1 / (1 + dx / w * 1.2)) * 2 : dx;
