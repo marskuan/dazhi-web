@@ -18,6 +18,10 @@ const VS_POS = `
 uniform mat4 uVP; uniform vec3 uOrg; uniform vec4 uSO; uniform float uModel;      // uOrg＝鏡頭在哪（街景）或 0（模型）；uSO＝縮小幾倍、再移多少；uModel＝0 街景的高度、1 印出來的高度
 invariant gl_Position;
 vec4 Clip(vec3 w) { return uVP * vec4((w - uOrg) * uSO.x + uSO.yzw, 1.0); }
+// 街景的平地：列印模型的街區比馬路高 0.6 公釐，放大成真的大小是一面 1.5 公尺的灰牆，房子底下還有 6 公尺深的洞 → 整片壓平成跟腳下一樣高，馬路和人行道只差 12 公分（路緣）；3 公尺以上（山坡）不動。桌上的模型不壓（z＝0）
+uniform vec3 uFlat;
+float Flat(float h) { return uFlat.z < 0.5 || h > 3.0 || h < -9.0 ? h : h > 0.15 ? mix(uFlat.y, 3.0, (h - 0.15) / 2.85) : uFlat.x + (h > -1.6 ? 0.08 * h : 0.02 * h - 0.096); }
+float ShY(float h) { return uFlat.z < 0.5 ? h : max(h, -1.5); }      // 影子照原來的高度算
 `;
 // 光、霧、天空、色調：每一種東西都一樣
 const LIGHT = `
@@ -49,20 +53,22 @@ float Sh(float S, float y) { return smoothstep(-0.9, 0.9, y - (S * 178.5 - 5.0) 
 // ---- 房子：牆、屋頂、女兒牆、屋頂上的小屋
 const CITY_VS = HEAD + VS_POS + `
 layout(location = 0) in vec2 aXZ; layout(location = 1) in vec2 aY; layout(location = 2) in float aU; layout(location = 3) in vec2 aH; layout(location = 4) in vec2 aT; layout(location = 5) in vec2 aN; layout(location = 6) in vec2 aG;
-out vec3 vW; out vec3 vA; flat out ivec4 vT; flat out vec2 vN;
+out vec3 vW; out vec3 vA; out float vY; flat out ivec4 vT; flat out vec2 vN;
 uniform vec3 uEye;
 void main()
 {
-    vW = vec3(aXZ.x * 0.02, mix(aY.x, aY.y, uModel) * 0.02, aXZ.y * 0.02 - 375.0); vA = vec3(aU / 2048.0, aH.x * 0.02, (aH.x + aH.y) * 0.02); vT = ivec4(aT + 0.5, aG + 0.5); vN = aN;
+    vW = vec3(aXZ.x * 0.02, mix(aY.x, aY.y, uModel) * 0.02, aXZ.y * 0.02 - 375.0); vA = vec3(aU / 2048.0, aH.x * 0.02, (aH.x + aH.y) * 0.02); vT = ivec4(aT + 0.5, aG + 0.5); vN = aN; float h = 0.0, hk = 0.0;
     if (aT.x < 13.5)
-    {   // 背對我們的牆看不到，只留女兒牆的內側（往裡縮 15 公分）：不然會跟隔壁棟貼在一起的牆搶同一個位置，變成一片網點
-        vec2 n = normalize(aN); float par = vA.z > 6.0 ? 0.9 : 0.25, dn = aH.y * 0.02;
+    {
+        if (uFlat.z > 0.5) { float b = vW.y - vA.y, top = b + vA.z, f = Flat(b); if (vA.y < 0.0) vW.y = Flat(vW.y) - 1.0; vA.y = vW.y - f; vA.z = max(top - f, 0.5); h = ShY(b); hk = (top - h) / vA.z; }      // 一樓從壓平的地面開始長，屋頂的高度不變
+        // 背對我們的牆看不到，只留女兒牆的內側（往裡縮 15 公分）：不然會跟隔壁棟貼在一起的牆搶同一個位置，變成一片網點
+        vec2 n = normalize(aN); float par = vA.z > 6.0 ? 0.9 : 0.25, dn = vA.z - vA.y;
         if (dot(n, uEye.xz - vW.xz) < 0.0) { if (dn > par) { vW.y += dn - par; vA.y += dn - par; } vW.xz -= n * 0.15; }
     }
-    gl_Position = Clip(vW);
+    vY = hk > 0.0 ? h + vA.y * hk : vW.y; gl_Position = Clip(vW);
 }`;
 const CITY_FS = HEAD + LIGHT + `
-in vec3 vW; in vec3 vA; flat in ivec4 vT; flat in vec2 vN; out vec4 oC; uniform sampler2DArray uWall;
+in vec3 vW; in vec3 vA; in float vY; flat in ivec4 vT; flat in vec2 vN; out vec4 oC; uniform sampler2DArray uWall;
 const vec4 WA[14] = vec4[14](${WALL.map(w => `vec4(${[w[0], w[1], w[2], w[3]].map(v => g(v, 2)).join(',')})`).join(', ')});
 const vec4 WB[14] = vec4[14](${WALL.map(w => `vec4(${[w[5], w[6], w[7], w[4]].map(v => g(v, 3)).join(',')})`).join(', ')});
 void main()
@@ -95,24 +101,25 @@ void main()
     }
     vec3 D = textureLod(uDayD, Muv(at), 0.0).rgb; S = D.r; ao = D.g;
     if (n.y < 0.5) { float h = vA.y; ao = t == 254 ? 0.9 : mix(ao * 0.8, 1.0, smoothstep(0.0, 26.0, h)) * (h < 4.0 ? 0.80 + 0.05 * max(h, 0.0) : 1.0); }
-    vec3 c = Lit(alb, n, Sh(S, vW.y), ao);
+    vec3 c = Lit(alb, n, Sh(S, vY), ao);
     if (t == 11 && vA.y > 4.0) { vec3 v = normalize(vW - uEye), r = reflect(v, n); float f = 0.10 + 0.55 * pow(1.0 - max(dot(-v, n), 0.0), 4.0); c = mix(c, r.y > 0.0 ? SkyC(r) : vec3(0.12, 0.13, 0.13), f); }      // 玻璃大樓：映出天空
     oC = Fin(c, vW); oC.a *= pk;
 }`;
 // ---- 地面：整區的地形（5 公尺一格）；街景腳下那一塊用街景自己的地面（跟站的高度一模一樣）
 const TER_VS = HEAD + VS_POS + `
 layout(location = 0) in vec2 aY; layout(location = 1) in vec4 aN; uniform vec4 uHole;      // uHole＝街景視窗蓋到的範圍：整區的地形在那裡往下藏
-out vec3 vW; out vec3 vN;
+out vec3 vW; out vec3 vN; out float vY;
 void main()
 {
     vW = vec3(float(gl_VertexID % 251) * 5.0, mix(aY.x, aY.y, uModel) * 0.02, float(gl_VertexID / 251) * 5.0 - 375.0); vec2 n = uModel > 0.5 ? aN.zw : aN.xy; vN = vec3(n.x, sqrt(max(1.0 - dot(n, n), 0.01)), n.y);
+    vY = ShY(vW.y); if (uFlat.z > 0.5) { if (vW.y < 0.15) vN = vec3(0.0, 1.0, 0.0); vW.y = Flat(vW.y); }
     if (vW.x > uHole.x && vW.x < uHole.z && vW.z > uHole.y && vW.z < uHole.w) vW.y -= 40.0; gl_Position = Clip(vW);
 }`;
 const GND_VS = HEAD + VS_POS + `
-layout(location = 0) in vec3 aP; uniform vec4 uWin; out vec3 vW; out vec3 vN;      // uWin：xz＝這個視窗的原點、w＝前面幾個頂點是房子（不畫）
-void main() { vW = aP + vec3(uWin.x, 0.0, uWin.z); vN = vec3(0.0); gl_Position = gl_VertexID < int(uWin.w) ? vec4(2.0, 2.0, 2.0, 1.0) : Clip(vW); }`;
+layout(location = 0) in vec3 aP; uniform vec4 uWin; out vec3 vW; out vec3 vN; out float vY;      // uWin：xz＝這個視窗的原點、w＝前面幾個頂點是房子（不畫）
+void main() { vW = aP + vec3(uWin.x, 0.0, uWin.z); vY = ShY(vW.y); vW.y = Flat(vW.y); vN = vec3(0.0); gl_Position = gl_VertexID < int(uWin.w) ? vec4(2.0, 2.0, 2.0, 1.0) : Clip(vW); }`;
 const GND_FS = HEAD + LIGHT + `
-in vec3 vW; in vec3 vN; out vec4 oC;
+in vec3 vW; in vec3 vN; in float vY; out vec4 oC;
 void main()
 {
     float pk = Piece(vW.xz); if (pk < 0.02) discard;
@@ -128,7 +135,7 @@ void main()
         alb = mix(alb, alb * (0.55 + 0.9 * N1(vW.xz * vec2(22.0, 17.0))), grn * nn);
     }
     if (n.y < 0.55) alb = mix(vec3(0.27, 0.26, 0.235) * (0.8 + 0.4 * N1(vec2(vW.x + vW.z, vW.y) * 1.7)), alb, smoothstep(0.35, 0.55, n.y));      // 擋土牆
-    oC = Fin(Lit(alb, n, Sh(D.r, vW.y), D.g), vW); oC.a *= pk;
+    oC = Fin(Lit(alb, n, Sh(D.r, vY), D.g), vW); oC.a *= pk;
 }`;
 // ---- 模型的側面：四片各一圈（0.8 公分的底板），淺灰、像模型底座
 const SIDE_VS = HEAD + VS_POS + `
@@ -148,7 +155,7 @@ float Low(vec4 H, float h, float D, float k, vec2 to)
 out vec3 vW; out vec2 vUV; out float vNear; flat out vec4 vC; flat out vec3 vR; flat out vec3 vUp; flat out vec4 vK; flat out vec2 vS;
 void main()
 {
-    vec3 b = vec3(aXZ.x * 0.02, mix(aY.x, aY.y, uModel) * 0.01, aXZ.y * 0.02 - 375.0); float h = aS.x * 0.1, r = aS.y * 0.025, rnd = aS.z / 255.0; vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    vec3 b = vec3(aXZ.x * 0.02, mix(aY.x, aY.y, uModel) * 0.01, aXZ.y * 0.02 - 375.0); float h = aS.x * 0.1, r = aS.y * 0.025, rnd = aS.z / 255.0; vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)); float dY = ShY(b.y) - Flat(b.y); if (uFlat.z > 0.5) b.y = Flat(b.y); else dY = 0.0;
     if (uModel < 0.5)
     {
         float D = distance(b.xz, uEye.xz), h0 = h, k = uEye.y - 1.4 - D * 0.14 - b.y; vec2 to = (b.xz - uEye.xz) / max(D, 0.01);
@@ -158,7 +165,7 @@ void main()
     vec3 c = b + vec3(0.0, h * 0.62, 0.0), d = normalize(c - uEye); vec3 R = normalize(vec3(d.z, 0.0, -d.x) + vec3(1e-5, 0.0, 0.0)), U = cross(d, R); bool top = -d.y > 0.60; float flip = fract(rnd * 37.0) > 0.5 ? 1.0 : -1.0; int cell = int(rnd * 255.0);
     if (top) { vW = c + (R * (q.x - 0.5) + U * (q.y - 0.5)) * r * 2.25; vUV = vec2((float(cell % 6) + 0.5 + (q.x - 0.5) * flip * 0.99) / 6.0, 0.25 * (0.005 + q.y * 0.99)); vUp = U; vC = vec4(float(cell % 6) / 6.0, 0.0, 1.0 / 6.0, 0.25); }
     else { vec3 V = normalize(mix(vec3(0.0, 1.0, 0.0), U, 0.35)); float hh = h * 1.04; bool tall = h > r * 2.7; vW = b + R * (q.x - 0.5) * max(r * 2.3, tall ? 0.0 : h * 0.8) + V * (q.y * hh - 0.05); vUV = vec2((float(cell & 3) + 0.5 + (q.x - 0.5) * flip * 0.99) * 0.25, (tall ? 0.25 : 0.625) + 0.375 * (0.004 + q.y * 0.992)); vUp = V; vC = vec4(float(cell & 3) * 0.25, tall ? 0.25 : 0.625, 0.25, 0.375); }
-    vNear = uModel > 0.5 ? 0.0 : 1.0 - smoothstep(9.0, 34.0, distance(c, uEye)); vR = R * flip; vec3 D = textureLod(uDayD, vec2(b.x, b.z + 375.0) / 1250.0, 0.0).rgb; vK = vec4(rnd, top ? 1.0 : 0.0, b.y, h); vS = D.rg; gl_Position = Clip(vW);
+    vNear = uModel > 0.5 ? 0.0 : 1.0 - smoothstep(9.0, 34.0, distance(c, uEye)); vR = R * flip; vec3 D = textureLod(uDayD, vec2(b.x, b.z + 375.0) / 1250.0, 0.0).rgb; vK = vec4(rnd, top ? 1.0 : 0.0, b.y, h); vS = vec2(D.r - dY / 178.5, D.g); gl_Position = Clip(vW);
     if (uModel < 0.5) { vec4 q = Clip(c); if (q.w > 0.5) gl_Position.z = q.z / q.w * gl_Position.w; }      // 整棵樹用同一個遠近：兩棵樹的平面不會互相切出一條直線
 }`;
 // 很近的樹：葉子再疊一層小四倍的葉子（同一張圖的樹冠中間，左右上下對著鋪），放大時才不會像高麗菜
@@ -311,7 +318,7 @@ export class DayScene {
         const V = G.filter(g => g.k.some(k => k >= 0.02)).map(({ m, k }) => {
             let vp = c.uVP, e = c.uCamPos;
             if (m) { vp = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let l = 0; l < 4; l++) vp[i * 4 + j] += c.uVP[l * 4 + j] * m[i * 4 + l]; const d = [e[0] - m[12], e[1] - m[13], e[2] - m[14]]; e = [0, 1, 2].map(i => d[0] * m[i * 4] + d[1] * m[i * 4 + 1] + d[2] * m[i * 4 + 2]); }
-            return { uVP: vp, uOrg: [0, 0, 0], uSO: [1 / s, 0, 0.008, 0], uModel: 1, uEye: [e[0] * s, (e[1] - 0.008) * s, e[2] * s], uDay: [a, 0, 1.12, 1], uPiece: k, uHill: [0, 0, 0, 0], uHill2: [0, 0, 0, 0] };
+            return { uVP: vp, uOrg: [0, 0, 0], uSO: [1 / s, 0, 0.008, 0], uModel: 1, uEye: [e[0] * s, (e[1] - 0.008) * s, e[2] * s], uDay: [a, 0, 1.12, 1], uPiece: k, uHill: [0, 0, 0, 0], uHill2: [0, 0, 0, 0], uFlat: [0, 0, 0] };
         });
         if (V.length) this.draw(V, null, null);
     }
@@ -319,7 +326,8 @@ export class DayScene {
     drawStreet(cam, e, a, gnd, far, far2, w, A, B) {
         const H = (p, w) => { const l = p?.hill && p.src?.look, a = l ? l[0] * Math.PI / 180 : 0; return [p?.hill ? 1 : 0, l ? Math.sin(a) : 0, l ? Math.cos(a) : 0, w]; };
         const K = (f, k) => f ? [k, f.e0, f.k, 0] : [0, 0, 1, 0];
-        this.draw([{ uVP: cam.uVP, uOrg: e, uSO: [1, 0, 0, 0], uModel: 0, uEye: e, uDay: [a, 1 / 2700, 1.22, 0], uPiece: [1, 1, 1, 1], uHill: H(A, 0), uHill2: H(B, B ? w : 0) }], gnd, { ...cam, uFar: far?.t, uFarK: K(far, 1), uFar2: far2?.t, uFarK2: K(far2, w) });
+        const g = Math.min(e[1] - 1.6, 0.15), g0 = g - (g > -1.6 ? 0.08 * g : 0.02 * g - 0.096);      // 眼睛離地 1.6 公尺 → 腳下的高度；壓平以後腳下那一點剛好還在原來的高度
+        this.draw([{ uVP: cam.uVP, uOrg: e, uSO: [1, 0, 0, 0], uModel: 0, uEye: e, uDay: [a, 1 / 2700, 1.22, 0], uPiece: [1, 1, 1, 1], uHill: H(A, 0), uHill2: H(B, B ? w : 0), uFlat: [g0, g0 + 0.012, 1] }], gnd, { ...cam, uFar: far?.t, uFarK: K(far, 1), uFar2: far2?.t, uFarK2: K(far2, w) });
     }
 }
 async function inflate(url) {
