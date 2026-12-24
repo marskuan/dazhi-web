@@ -309,9 +309,9 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         TM.span(`進街景（實景照片 ${(tm.pano / 1000).toFixed(1)}、生成粒子 ${(tm.build / 1000).toFixed(1)}、整理 ${(tm.inst / 1000).toFixed(1)}、上傳顯示卡 ${((TM.now() - tc) / 1000).toFixed(1)}）`, tb);
         freePlace(st.place); st.place = np; st.walkT = 1; st.dayIn = 0;
         ui.toastOff(); st.fxIn = jump || (hop && inS) ? K.FX_ENTER * 0.32 : 0; st.ready = true;      // DEMO 換地方：前面已經散開過了，少等一段
-        if (inS) { if (over && pl.look) face(...pl.look); done?.(); return; }      // 走到下一區：方向不變；小人丟到山上：看著山下
+        if (inS) { if (over && pl.look) face(...pl.look); else if (over) faceOpen(pl.open); done?.(); return; }      // 走到下一區：方向不變；小人丟到山上：看著山下
         const g = gpos(np, np.stand); cam.az = (Math.atan2(Plan.A.x0 + Plan.A.w / 2 - g[0], Plan.A.z0 + Plan.A.h / 2 - g[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
-        if (pl.look) face(pl.look[0], pl.look[1]);                                // 站到山上：一開始就看著山下的城市（手機拿著看的也一樣，轉到那邊再跟著手機轉）
+        st.aim = { look: !!pl.look, open: pl.open }; if (pl.look) face(pl.look[0], pl.look[1]); else cam.az = openAz(pl.open, cam.az);      // 站到山上：一開始就看著山下的城市；正對著牆：轉到開闊的那邊。手機拿著看的也一樣（oriTick），轉到那邊再跟著手機轉
         setMode('street');
     } catch (e) { console.error(e); toast(fail + '，檢查網路後再試一次', 4000); }
     finally { nw?.link.stop(); st.busy = st.going = false; if (hop && !done1) ui.land(false); }      // 沒去成：他還是掉完，回到原來站的地方
@@ -328,6 +328,13 @@ const BEST = MODEL === 'M50' ? { x: 1063.5, z: 10.5, az: 264, alt: 9 } : { x: 55
 let demoBack = null, demoWant = '';                                          // 本來的地方和方向；等著要去的（best＝最好看的、back＝回去）
 function demoGo(on) { demoWant = on ? 'best' : demoBack ? 'back' : ''; }
 function face(az, alt) { if (cam.sensor) { look.yaw = wrap180(look.yaw + az - heading()); look.pitch = alt - elev(cam.sF); look.mid = null; } else { cam.az = (az + 360) % 360; cam.alt = alt; } look.vx = look.vy = look.ease = 0; look.oct = look.to = null; cam.zoom = 1; }
+// 剛進街景正對著很近的牆（9 公尺內）：轉到附近最開闊的方向；看得出去的時候照手機的方向，不動
+//   o＝這裡 72 個方位各看得到多遠（street.js 的 OpenDist）
+function openAz(o, h) {
+    if (!o) return h; const w = a => { let m = 99; for (let i = -2; i <= 2; i++) m = Math.min(m, o[((Math.round(a / 5) + i) % 72 + 72) % 72]); return m; }; if (w(h) >= 9) return h;
+    let best = -9, b = h; for (let a = 0; a < 360; a += 5) { const v = Math.min(w(a), 60) / 60 - Math.abs(wrap180(a - h)) / 360; if (v > best) { best = v; b = a; } } return b;
+}
+function faceOpen(o) { const h = heading(), b = openAz(o, h); if (b === h) return; if (cam.sensor) { look.yaw = wrap180(look.yaw + b - h); look.mid = null; } else cam.az = b; look.vx = look.vy = look.ease = 0; look.oct = look.to = null; }
 // 走過去的 T 秒裡慢慢轉到那個方向（小人丟到山上）；手指一碰就停
 function turnTo(az, alt, T) { look.to = { a: wrap180(az - heading()), p: alt - elev(cam.F), t: 0, T }; look.vx = look.vy = look.ease = 0; look.mid = null; }
 function demoTick() {                                                          // 每幀：手邊沒有在走路、載入時才出發
@@ -897,15 +904,22 @@ function bindUI() {
     const onBoard = h => h && h[0] > BOX.x0 * 2500 - 40 && h[0] < BOX.x1 * 2500 + 40 && h[1] > BOX.z0 * 2500 - 40 && h[1] < BOX.z1 * 2500 + 40;
     TouchPlay.hitTest = (sx, sy) => tableHit(sx / dpr(), sy / dpr());
     TouchPlay.onToast = m => toast(m, 900);
-    TouchPlay.onHaptic = k => { if (k === 'tick') swT.hit(); else H[k](); };      // 兩指縮放、轉漩渦：每一格一下；一根手指撥光點的在下面 pointermove
+    TouchPlay.onHaptic = k => { if (k === 'tick') swT.hit(); else if (k === 'touch') H.touch(); };      // 兩指縮放、轉漩渦：每一格一下；一根手指撥光點的在下面 pointermove
     TouchPlay.onPinch = (k, mid, begin) => { if (ar) return; if (begin) z0 = orb.zoom; orb.zoom = Math.min(Math.max(z0 * k, 0.6), 5); };
-    TouchPlay.onDoubleTap = (sx, sy) => { const ry = tableRay(sx / dpr(), sy / dpr()); if (ry) requestStreet(ry.o, ry.d); };
+    // 模型上點一下、點兩下：照手指真的按下、放開的時間算（不是每一格畫面看一次）→ 畫面頓一下也不會漏掉
+    let tapD = null, tapL = null;
+    const tapDown = e => { tapD = pts.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0 } : null; };
+    const tapUp = e => {
+        const d = tapD; tapD = null; if (!d || d.id !== e.pointerId || e.type !== 'pointerup' || d.far > 12 || e.timeStamp - d.t > 350) return;
+        if (tapL && e.timeStamp - tapL.t < 450 && Math.hypot(e.clientX - tapL.x, e.clientY - tapL.y) < 45) { tapL = null; H.double(); const ry = tableRay(e.clientX, e.clientY); if (ry) requestStreet(ry.o, ry.d); }
+        else { tapL = { x: e.clientX, y: e.clientY, t: e.timeStamp }; H.tap(); }
+    };
     canvas.addEventListener('pointerdown', e => {
         canvas.setPointerCapture(e.pointerId);
         if (st.mode === 'table') {
             const h = tableHit(e.clientX, e.clientY); orb.va = orb.ve = 0;
             if (!ar && !onBoard(h) && pts.size === 0 && !(WIN.length && onHill(e.clientX, e.clientY))) { orbDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp }; orb.held = true; H.touch(); swO.begin(); return; }
-            pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 1) swT.begin(); tp('down', e); return;
+            pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 1) swT.begin(); tapDown(e); tp('down', e); return;
         }
         if (st.mode !== 'street') return;
         H.touch(); if (pts.size === 0) swL.begin(); pts.set(e.pointerId, [e.clientX, e.clientY]); drag = { x: e.clientX, y: e.clientY, moved: 0, t: e.timeStamp, wait: grabId === e.pointerId, ax: 0, ay: 0 }; grabId = null; look.held = pts.size === 1; look.vx = look.vy = 0;
@@ -921,7 +935,7 @@ function bindUI() {
         }
         if (!pts.has(e.pointerId)) return;
         const pr = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
-        if (st.mode === 'table') { if (pts.size === 1) { const l = Math.hypot(e.clientX - pr[0], e.clientY - pr[1]); if ((pr.far = (pr[2] || 0) + l) > 8) swT.move(l / uiUnit()); pts.get(e.pointerId)[2] = pr.far; } const q = e.getCoalescedEvents?.(); for (const c of q?.length ? q : [e]) tp('move', c); return; }      // 手指快的時候一格不只一個點：每一點都用，軌跡才圓
+        if (st.mode === 'table') { if (tapD) tapD.far += Math.hypot(e.clientX - pr[0], e.clientY - pr[1]); if (pts.size === 1) { const l = Math.hypot(e.clientX - pr[0], e.clientY - pr[1]); if ((pr.far = (pr[2] || 0) + l) > 8) swT.move(l / uiUnit()); pts.get(e.pointerId)[2] = pr.far; } const q = e.getCoalescedEvents?.(); for (const c of q?.length ? q : [e]) tp('move', c); return; }      // 手指快的時候一格不只一個點：每一點都用，軌跡才圓
         if (pts.size === 2 && pinch) { const a = [...pts.values()]; cam.zoom = Math.min(Math.max(pinch.z * Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) / Math.max(pinch.d, 1), 1), 8); const s = Math.floor(Math.log2(cam.zoom / pinch.z) * 4 + 1e-6); if (s !== pinch.step) { pinch.step = s; swL.hit(); } return; }
         if (!drag) return;
         let dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
@@ -932,9 +946,9 @@ function bindUI() {
         if (orbDrag && orbDrag.id === e.pointerId) { if (e.type !== 'pointerup' || e.timeStamp - orbDrag.t > 80) orb.va = orb.ve = 0; orbDrag = null; orb.held = false; return; }      // 甩一下：慢慢停
         if (!pts.has(e.pointerId)) return;
         pts.delete(e.pointerId); if (pts.size < 2) pinch = null;
-        if (st.mode === 'table') { tp('up', e); drag = null; return; }
+        if (st.mode === 'table') { tp('up', e); drag = null; tapUp(e); return; }
         if (drag && drag.moved < 8 && pts.size === 0) {
-            const t = performance.now();
+            const t = e.timeStamp;
             if (t - lastTap < 350 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 40) { lastTap = 0; H.double(); walkTo(e.clientX, e.clientY); }
             else { lastTap = t; lastTapXY = [e.clientX, e.clientY]; }
         }
@@ -985,7 +999,8 @@ function oriTick(dt) {
     if (cam.sensor) { const k = 1 - Math.exp(-dt * 18); cam.sF = norm(lerp3(cam.sF, ori.F, k)); cam.sU = cross(cam.sF, norm(cross(norm(lerp3(cam.sU, ori.Up, k)), cam.sF))); return; }
     // 剛進街景：左右照手機指的方向，上下先是平的（手機拿低的時候不會先看到地板）；手機抬起來就慢慢還回去（camBasis），之後手機指哪裡就是看哪裡
     const a = cam.az, p = cam.alt; lookReset(); cam.sF = ori.F.slice(); cam.sU = ori.Up.slice(); cam.sensor = true; look.pitch = p - elev(cam.sF);
-    if (st.fxIn > 0.3) { const h = headVec(cam.sF, cam.sU); look.ease = look.yaw = wrap180(a - Math.atan2(h[0], h[2]) / D2R); }
+    const v = headVec(cam.sF, cam.sU), h = (Math.atan2(v[0], v[2]) / D2R + 360) % 360, to = st.aim?.look ? a : openAz(st.aim?.open, h); st.aim = null;      // to＝一開始要看哪邊：山上看著城市；平常就是手機指的方向，正對著牆才轉開
+    look.yaw = wrap180(to - h); if (st.fxIn > 0.3) { look.yaw = wrap180(a - h); look.ease = wrap180(a - to); }
 }
 
 window.__save = name => new Promise(r => canvas.toBlob(async b => { await fetch('/__save?name=' + name, { method: 'POST', body: b }); r(name); }, 'image/png'));

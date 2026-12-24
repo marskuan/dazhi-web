@@ -53,7 +53,7 @@ function hill(r, maxR = 45) {
     const [ox, oz] = org, o = Overlook(r.stand.x + ox, r.stand.z + oz, (x, z) => S.OpenAt(x - ox, z - oz, 2), maxR); if (!o) return r;
     const x = o.x - ox, z = o.z - oz; return { ...r, stand: { x, y: S.Ground(x, z), z }, lift: o.lift, look: [o.az, o.alt] };
 }
-const place = (r, at) => ({ stand: V(r.stand), kind: r.kind, houseAt: V(at), lift: r.lift || 0, look: r.look });
+const place = (r, at) => ({ stand: V(r.stand), kind: r.kind, houseAt: V(at), lift: r.lift || 0, look: r.look, open: r.look ? null : S.OpenDist(r.stand) });
 let org = [0, 0];
 async function load() {
     const say = text => postMessage({ type: 'status', text }), f = n => base + (W && W.name ? 'w/' + W.name : 'T21') + '_' + n;

@@ -940,6 +940,16 @@ export function Skyline(eye, n, range = 420) {
     }
     return s;
 }
+// 站在這裡，72 個方位各看得到多遠（公尺，最多 80；高過眼睛的房子就擋住）：一進街景不要正對著牆
+export function OpenDist(p) {
+    p = inV3(p); const o = new Float32Array(72), ey = p.y + 1.7;
+    for (let a = 0; a < 72; a++) {
+        const s = Math.sin(a * Math.PI / 36), c = Math.cos(a * Math.PI / 36); let d = 1;
+        for (; d < 80; d += 0.5) { const x = Math.floor(p.x + s * d), z = Math.floor(p.z + c * d); if (x < 0 || z < 0 || x >= NX || z >= NY) { d = 80; break; } const k = z * NX + x; if (hT[k] - hG[k] > 1 && hT[k] > ey) break; }
+        o[a] = d;
+    }
+    return o;
+}
 export function OpenAt(x, z, r) { x = f(x); z = f(z); return Inside(x, z) && Open(x | 0, z | 0, r); }
 
 // 點到房子：站到最近、比較開闊的街上；點到街道／山坡：就站那裡（貼著牆就挪開一點）

@@ -153,6 +153,7 @@ void main()
     if (top) { vW = c + (R * (q.x - 0.5) + U * (q.y - 0.5)) * r * 2.25; vUV = vec2((float(cell % 6) + 0.5 + (q.x - 0.5) * flip * 0.99) / 6.0, 0.25 * (0.005 + q.y * 0.99)); vUp = U; vC = vec4(float(cell % 6) / 6.0, 0.0, 1.0 / 6.0, 0.25); }
     else { vec3 V = normalize(mix(vec3(0.0, 1.0, 0.0), U, 0.35)); float hh = h * 1.04; bool tall = h > r * 2.7; vW = b + R * (q.x - 0.5) * max(r * 2.3, tall ? 0.0 : h * 0.8) + V * (q.y * hh - 0.05); vUV = vec2((float(cell & 3) + 0.5 + (q.x - 0.5) * flip * 0.99) * 0.25, (tall ? 0.25 : 0.625) + 0.375 * (0.004 + q.y * 0.992)); vUp = V; vC = vec4(float(cell & 3) * 0.25, tall ? 0.25 : 0.625, 0.25, 0.375); }
     vNear = uModel > 0.5 ? 0.0 : 1.0 - smoothstep(9.0, 34.0, distance(c, uEye)); vR = R * flip; vec3 D = textureLod(uDayD, vec2(b.x, b.z + 375.0) / 1250.0, 0.0).rgb; vK = vec4(rnd, top ? 1.0 : 0.0, b.y, h); vS = D.rg; gl_Position = Clip(vW);
+    if (uModel < 0.5) { vec4 q = Clip(c); if (q.w > 0.5) gl_Position.z = q.z / q.w * gl_Position.w; }      // 整棵樹用同一個遠近：兩棵樹的平面不會互相切出一條直線
 }`;
 // 很近的樹：葉子再疊一層小四倍的葉子（同一張圖的樹冠中間，左右上下對著鋪），放大時才不會像高麗菜
 const LEAF = `
@@ -163,7 +164,8 @@ vec4 Leaf(vec2 uv)
     {
         vec2 l = (uv - vC.xy) / vC.zw, t = fract(l * 4.5 + 0.20 * sin(l.yx * vec2(8.0, 9.0) + vec2(1.3, 0.7))) * 2.0 - 1.0, m = abs(t), fl = sign(t) * smoothstep(0.0, 0.35, m) * (1.0 - smoothstep(0.65, 1.0, m));      // 接縫彎彎的、光影在接縫慢慢過去 → 看不出一條直線
          vec4 d = textureGrad(uLeaf, vC.xy + vC.zw * (vec2(0.28, 0.44) + vec2(0.44, 0.40) * m), gx, gy); float k = vNear * (vC.w < 0.3 ? 1.0 : smoothstep(0.27, 0.36, l.y));
-        q.rg = clamp((q.rg - 0.5) * mix(1.0, 0.72, k) + (d.rg - 0.5) * fl * 0.75 * k + 0.5, 0.0, 1.0); q.b *= mix(1.0, 0.40 + 0.90 * d.b, k); q.a -= k * (1.0 - d.a) * 0.72;
+        q.rg = clamp((q.rg - 0.5) * mix(1.0, 0.72, k) + (d.rg - 0.5) * fl * 0.75 * k + 0.5, 0.0, 1.0); q.b *= mix(1.0, 0.40 + 0.90 * d.b, k); q.a -= k * (1.0 - d.a) * 0.72 + min(1.0, vNear * 2.0) * (1.0 - smoothstep(0.0, 0.16, min(l.x, 1.0 - l.x))) * (0.72 + 1.1 * d.b);      // 樹冠碰到圖的邊邊：葉子疏一點，不要切成一條直線
+       
     }
     return q;
 }`;
