@@ -17,6 +17,7 @@ import { UMIN, UMAX } from './tutorial.js';
 import { icon } from './icons.js';
 import { show } from './demo.js';
 
+const LOOK_VER = 2, OLD_DEF = { glow: 0.37, glowR: 2.4, line: 0.29 };      // 2＝12-25 換成截圖的確切數字：之前存的如果還是上一版的預設（沒動過），就跟著換；自己調過的不動
 const PREF_VER = 7;
 const f = Math.fround;
 const clamp = (x, a, b) => Math.min(Math.max(x, a), b);
@@ -352,12 +353,13 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         applyStyle(tablePrm.style);
         for (const p of all) p.def = clamp(p.get(), p.min, p.max);
         const defMode = tablePrm.motionMode;
-        for (const p of all) p.set(fresh ? p.def : num('dz_' + p.key, p.def));
+        const moved = !fresh && num('dz_look', 0) < LOOK_VER;
+        for (const p of all) { let v = fresh ? p.def : num('dz_' + p.key, p.def); if (moved && p.key in OLD_DEF && Math.abs(v - OLD_DEF[p.key]) < 0.0015) v = p.def; p.set(v); }
         tablePrm.motionMode = fresh ? defMode : clamp(Math.round(num('dz_mode', defMode)), 0, 5);
         Modes.snap();
         const pt = fresh ? [] : (store.get('dz_paint') || '').split(',').map(Number);
         if (pt.length === 8 && pt.every(Number.isFinite)) { Paint.mode = clamp(Math.round(pt[0]), 0, 2); Paint.tint = clamp(pt[1], 0, 360); Paint.pal = [0, 1, 2].map(i => [((pt[2 + i * 2] % 360) + 360) % 360, clamp(pt[3 + i * 2], 0, 100)]); }
-        if (fresh) { store.set('dz_ver', PREF_VER); save(); }
+        if (fresh || moved) { store.set('dz_ver', PREF_VER); store.set('dz_look', LOOK_VER); save(); }
         for (const [k, v] of Object.entries(over)) prm[k] = v;              // 網址上指定的（?bright= 之類，對照截圖用）
         applyTableParams(); refresh(); buildTracks();
     }

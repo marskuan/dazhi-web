@@ -1,4 +1,4 @@
-// 辨識引擎（C++ 編成的 WebAssembly，vendor/dzm10/dzm.mjs）的 JS 介面。網頁的背景執行緒和 Node 測試共用
+// 辨識引擎（C++ 編成的 WebAssembly，vendor/dzm11/dzm.mjs）的 JS 介面。網頁的背景執行緒和 Node 測試共用
 //   座標慣例跟 diymt.h 一樣：相機＝OpenCV（x 右、y 下、z 往前）；姿態 X_cam＝R·X_model＋t（R 列優先）
 export const DZM = { NO_POSE: 0, TRACKED: 1, EXTENDED: 2, LIMITED: 3 };
 export const NET = 256, HM = 64;
@@ -6,7 +6,7 @@ export const NET = 256, HM = 64;
 //   shade＝新的對位方法：看房頂、牆、路的明暗，不看稜線（透明塑膠的稜線幾乎看不到）；四片只擺一片也可以，焦距自己校正
 export const MODELS = {
     T21: { track: 'T21_track', region: 'T21_region', height: 'T21_height', net: 'kpnet', params: {} },
-    M50: { track: 'M52_model', region: null, height: 'M50b_height', net: 'kpnet52m', shade: true, params: { shade: 1, hm_fit: 1, pnp_grav: 1, sh_focal: 1, trust_n: 5, gyro_sec: 0.4, apart: 1 } },
+    M50: { track: 'M52_model', region: null, height: 'M50b_height', net: 'kpnet54c', shade: true, params: { shade: 1, hm_fit: 1, pnp_grav: 1, sh_focal: 1, trust_n: 5, gyro_sec: 0.4, apart: 1 } },
 };
 
 export class Engine {
