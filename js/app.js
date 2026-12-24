@@ -479,7 +479,7 @@ function makeWorld(w) {
     const vao = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, w.pos, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
-    return { vao, bufs: [b], nb: w.nb };
+    return { vao, bufs: [b], nb: w.nb, sk: w.sk ? [w.pos.length / 3 - w.sk, w.sk] : null };
 }
 
 // ---------------------------------------------------------------- 看四周（0.72，DzLook.cs 同一套）：手機轉到哪看到哪，手指也可以滑，兩個一起用

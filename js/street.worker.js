@@ -115,10 +115,16 @@ async function build(pl) {
 
 let skyOn = false;
 const skyP = s => [s[0] + skyO[0], s[1], s[2] + skyO[1]];
+// 直直走過去會不會穿過（或擦到）房子：看路線和左右各 0.6 公尺（原貌：擋路的牆要開一個洞）
+function through(a, b) {
+    const dx = b.x - a[0], dz = b.z - a[2], L = Math.hypot(dx, dz), sx = -dz / L * 0.6, sz = dx / L * 0.6;
+    for (let t = 0; t < L; t += 0.25) for (let k = -1; k < 2; k++) if (!S.OpenAt(a[0] + dx * t / L + sx * k, a[2] + dz * t / L + sz * k, 0)) return true;
+    return false;
+}
 const ops = {
     async load(m) { base = m.base || base; W = m.win || null; skyO = W ? W.sky : [0, 0]; const r = await load(); r.dl = NETLOG.splice(0); return r; },
-    // nb＝前面幾個頂點是房子（後面是地面）
-    world() { const a = S.WorldMesh().attrs; let nb = 0; while (a.COLOR[nb * 4 + 3] === 255) nb++; return { pos: a.POSITION.slice(), nb }; },
+    // nb＝前面幾個頂點是房子（後面是地面）；sk＝最後面幾個頂點是山坡一階一階的側面（原貌的白天才畫）
+    world() { const a = S.WorldMesh().attrs, s = S.StepWalls(), n = a.POSITION.length, pos = new Float32Array(n + s.length); pos.set(a.POSITION); pos.set(s, n); let nb = 0; while (a.COLOR[nb * 4 + 3] === 255) nb++; return { pos, nb, sk: s.length / 3 }; },
     // 0.80 原貌：從這裡看出去，模型範圍以外白天的樣子（整區座標）
     farDay(m) { return FarDay(m.eye[0], m.eye[1], m.eye[2], m.w) || {}; },
     // 測試用（DiyGlow.FxPlaces）：直接指定地面上的一點
@@ -137,7 +143,7 @@ const ops = {
         if (m.fix) { const y = S.Ground(m.stand[0], m.stand[2]); m.stand = [m.stand[0], y, m.stand[2]]; m.eye = [m.eye[0], y + S.EYE + (m.lift || 0), m.eye[2]]; }   // 換視窗：地面高度用新視窗的
         const hit = S.Raycast(m.eye, m.d), has = !!hit && hit.ok !== false, h = has ? (hit.hit || hit) : { x: 0, y: 0, z: 0 };
         const r0 = S.PlaceToward(m.stand, has, h, m.dh), r = r0.ok ? hill(r0, 12) : r0;
-        return { ok: r.ok, ...place(r, r.at), far: Math.hypot(r.stand.x - m.stand[0], r.stand.z - m.stand[2]) };
+        return { ok: r.ok, ...place(r, r.at), far: Math.hypot(r.stand.x - m.stand[0], r.stand.z - m.stand[2]), thru: through(m.stand, r.stand) };
     },
     async build(m) { const r = await build(m.pl); r.skyT = skyOn ? SkyGlow.Trace(skyP(m.pl.stand)) : null; r.dl = NETLOG.splice(0); return r; },
     // 天空光照（sky.js 的 SkyGlow.Trace）：在這裡算，主畫面才不會停一下

@@ -19,9 +19,11 @@ uniform mat4 uVP; uniform vec3 uOrg; uniform vec4 uSO; uniform float uModel;    
 invariant gl_Position;
 vec4 Clip(vec3 w) { return uVP * vec4((w - uOrg) * uSO.x + uSO.yzw, 1.0); }
 // 街景的平地：列印模型的街區比馬路高 0.6 公釐，放大成真的大小是一面 1.5 公尺的灰牆，房子底下還有 6 公尺深的洞 → 整片壓平成跟腳下一樣高，馬路和人行道只差 12 公分（路緣）；3 公尺以上（山坡）不動。桌上的模型不壓（z＝0）
+//   0.83 插房子的座（比房子大一圈、7.5～10 公尺深，中間沒有底）填到跟街區一樣高：不然房子腳邊是一圈灰坑
 uniform vec3 uFlat;
-float Flat(float h) { return uFlat.z < 0.5 || h > 3.0 || h < -9.0 ? h : h > 0.15 ? mix(uFlat.y, 3.0, (h - 0.15) / 2.85) : uFlat.x + (h > -1.6 ? 0.08 * h : 0.02 * h - 0.096); }
-float ShY(float h) { return uFlat.z < 0.5 ? h : max(h, -1.5); }      // 影子照原來的高度算
+float Flat(float h) { return uFlat.z < 0.5 || h > 3.0 || h < -9.0 ? h : h > 0.15 ? mix(uFlat.y, 3.0, (h - 0.15) / 2.85) : uFlat.x + (h > -1.6 ? 0.08 * h : h > -3.0 ? 0.02 * h - 0.096 : 0.0); }
+float ShY(float h) { return uFlat.z < 0.5 ? h : h < -3.0 ? 0.0 : max(h, -1.5); }      // 影子照原來的高度算
+float Pit(float h) { return uFlat.z > 0.5 && h < -3.0 && h > -9.0 ? -0.2 : 0.0; }      // 插房子的座（-7.5 公尺）→ 地磚；-10 是整塊底板的底面，留在原來的深度
 `;
 // 光、霧、天空、色調：每一種東西都一樣
 const LIGHT = `
@@ -69,11 +71,20 @@ void main()
 }`;
 const CITY_FS = HEAD + LIGHT + `
 in vec3 vW; in vec3 vA; in float vY; flat in ivec4 vT; flat in vec2 vN; out vec4 oC; uniform sampler2DArray uWall;
+// 0.83 往前走的直線穿過房子：擋在前面的牆散成圓點、開一個洞讓人走過去；不然鏡頭貼著牆，整個畫面會黑一下。uGo＝從哪裡出發、走多遠；uGoD＝往哪走、洞的半徑（公尺，0＝不用開）
+uniform vec4 uGo, uGoD;
+bool Gate()
+{
+    if (uGoD.w <= 0.0) return false; vec3 D = uGoD.xyz, q = vW - uGo.xyz; q -= D * clamp(dot(q, D), 0.0, uGo.w); 
+    float R = uGoD.w * mix(0.3, 1.0, smoothstep(15.0, 44.0, abs(dot(vN, D.xz))));      // 跟走的方向平行的牆：貼著路線（不到 1 公尺）的那一段才開（vN 是 −127～127）
+    float r = max(R * (1.0 - smoothstep(6.0, 16.0, distance(vW, uEye))), 1e-3), k = (length(q) - r * 0.6) / (r * 0.55); vec2 p = vec2(dot(vW.xz, vec2(D.z, -D.x)), vW.y) * 7.0;
+    return k * 0.9 < length(fract(p) - 0.5) * (0.75 + 0.5 * fract(sin(dot(floor(p), vec2(12.9898, 78.233))) * 43758.5453));
+}
 const vec4 WA[14] = vec4[14](${WALL.map(w => `vec4(${[w[0], w[1], w[2], w[3]].map(v => g(v, 2)).join(',')})`).join(', ')});
 const vec4 WB[14] = vec4[14](${WALL.map(w => `vec4(${[w[5], w[6], w[7], w[4]].map(v => g(v, 3)).join(',')})`).join(', ')});
 void main()
 {
-    float pk = Piece(vW.xz); if (pk < 0.02) discard;
+    float pk = Piece(vW.xz); if (pk < 0.02 || Gate()) discard;
     int t = vT.x; vec2 dx = dFdx(vA.xy), dy = dFdy(vA.xy), gx = dFdx(vW.xz) / 1250.0, gy = dFdy(vW.xz) / 1250.0; vec3 n = vec3(0.0, 1.0, 0.0), alb; float ao, S; vec2 at = vW.xz;
     if (t == 255) alb = textureGrad(uDayC, Muv(vW.xz), gx, gy).rgb;                      // 屋頂
     else
@@ -84,6 +95,11 @@ void main()
         {
             float tone = float(vT.y) / 255.0, up = vA.y, H = vA.z, gf = vT.w == 0 ? 0.0 : H >= 9.0 ? 4.0 : H > 5.0 ? 3.4 : H, par = H > 6.0 ? 0.9 : 0.25; vec4 a = WA[t], b = WB[t]; vec2 k; float lay = float(t), v, of = 0.0; vec3 own = WB[vT.z].rgb, tint = mix(vec3(1.05, 1.0, 0.93), vec3(0.95, 1.0, 1.06), fract(tone * 7.3)) * (0.82 + 0.40 * tone);
             if (back || up > H - par) alb = own * tint * (back ? 0.9 : 1.08);                                                  // 女兒牆
+            else if (up < -0.03 && vT.w > 0)
+            {   // 0.83 山腳邊，房子的底比地面高：底下露出來的是水泥牆（以前把一樓那張照片最下面一列往下拉，變成一條一條的直紋）
+                vec2 q = vec2(vA.x * a.x, up), e = abs(fract(q / vec2(2.4, 1.2)) - 0.5);
+                alb = vec3(0.40, 0.385, 0.35) * (0.84 + 0.20 * N1(q * 0.9) + 0.12 * N1(q * 7.0)) * (1.0 - 0.28 * smoothstep(0.485, 0.497, max(e.x, e.y)) * (1.0 - smoothstep(10.0, 40.0, distance(vW, uEye)))) * mix(0.75, 1.0, clamp(-up * 1.5, 0.0, 1.0));
+            }
             else
             {
                 if (up < gf && vT.w > 0)
@@ -112,19 +128,21 @@ out vec3 vW; out vec3 vN; out float vY;
 void main()
 {
     vW = vec3(float(gl_VertexID % 251) * 5.0, mix(aY.x, aY.y, uModel) * 0.02, float(gl_VertexID / 251) * 5.0 - 375.0); vec2 n = uModel > 0.5 ? aN.zw : aN.xy; vN = vec3(n.x, sqrt(max(1.0 - dot(n, n), 0.01)), n.y);
-    vY = ShY(vW.y); if (uFlat.z > 0.5) { if (vW.y < 0.15) vN = vec3(0.0, 1.0, 0.0); vW.y = Flat(vW.y); }
-    if (vW.x > uHole.x && vW.x < uHole.z && vW.z > uHole.y && vW.z < uHole.w) vW.y -= 40.0; gl_Position = Clip(vW);
+    float h = vW.y, low = 40.0; vY = ShY(h); if (uFlat.z > 0.5) { if (h < 0.15) { vN = vec3(0.0, h < -3.0 ? -0.2 : 1.0, 0.0); low = 0.25; } vW.y = Flat(h); }      // vN.y＝-0.2：插房子的座，鋪地磚
+    if (vW.x > uHole.x && vW.x < uHole.z && vW.z > uHole.y && vW.z < uHole.w) { vW.y -= low; if (low < 1.0) vN = vec3(0.0, -0.2, 0.0); }      // 平地只低 25 公分：房子裡面沒有底的地方，看到的就是它
+    gl_Position = Clip(vW);
 }`;
 const GND_VS = HEAD + VS_POS + `
 layout(location = 0) in vec3 aP; uniform vec4 uWin; out vec3 vW; out vec3 vN; out float vY;      // uWin：xz＝這個視窗的原點、w＝前面幾個頂點是房子（不畫）
-void main() { vW = aP + vec3(uWin.x, 0.0, uWin.z); vY = ShY(vW.y); vW.y = Flat(vW.y); vN = vec3(0.0); gl_Position = gl_VertexID < int(uWin.w) ? vec4(2.0, 2.0, 2.0, 1.0) : Clip(vW); }`;
+void main() { vW = aP + vec3(uWin.x, 0.0, uWin.z); vY = ShY(vW.y); vN = vec3(0.0, Pit(vW.y), 0.0); vW.y = Flat(vW.y); gl_Position = gl_VertexID < int(uWin.w) ? vec4(2.0, 2.0, 2.0, 1.0) : Clip(vW); }`;
 const GND_FS = HEAD + LIGHT + `
 in vec3 vW; in vec3 vN; in float vY; out vec4 oC;
 void main()
 {
     float pk = Piece(vW.xz); if (pk < 0.02) discard;
     vec3 n = vN; if (dot(n, n) < 0.1) { n = normalize(cross(dFdx(vW), dFdy(vW))); if (dot(n, uEye - vW) < 0.0) n = -n; } else n = normalize(n);
-    vec3 alb = texture(uDayC, Muv(vW.xz)).rgb, D = textureLod(uDayD, Muv(vW.xz), 0.0).rgb; float d = distance(vW, uEye), nd = uDay.w > 0.5 ? 0.0 : 1.0 - smoothstep(14.0, 60.0, d), grn = smoothstep(0.0, 0.06, alb.g - max(alb.r, alb.b));
+    vec3 alb = texture(uDayC, Muv(vW.xz)).rgb, D = textureLod(uDayD, Muv(vW.xz), 0.0).rgb; if (vN.y < -0.1) { alb = vec3(0.37, 0.355, 0.325); D.b = 0.0; }      // 房子腳邊、底下：空拍圖在這裡是屋頂 → 地磚
+    vec3 pho = alb; float d = distance(vW, uEye), nd = uDay.w > 0.5 ? 0.0 : 1.0 - smoothstep(14.0, 60.0, d), grn = smoothstep(0.0, 0.06, alb.g - max(alb.r, alb.b));
     if (nd > 0.0)
     {   // 腳邊：標線和路緣變銳利、柏油有顆粒、人行道有磚縫
         float r = smoothstep(0.12, 0.35, D.b), L = dot(alb, vec3(0.3, 0.6, 0.1)), inn = smoothstep(0.80, 0.97, D.b), fw = clamp(fwidth(L) * 1.2, 0.05, 0.4), e = (L - 0.15) / mix(0.32, 0.42, inn), q = smoothstep(0.42 - fw, 0.42 + fw, e);
@@ -134,7 +152,17 @@ void main()
         vec2 b = abs(fract(vW.xz / 0.6) - 0.5); float sw = (1.0 - r * (1.0 - q)) * (1.0 - inn) * (1.0 - grn) * smoothstep(0.22, 0.32, L) * (1.0 - smoothstep(6.0, 22.0, d)); alb *= 1.0 - 0.22 * sw * smoothstep(0.46, 0.49, max(b.x, b.y));
         alb = mix(alb, alb * (0.55 + 0.9 * N1(vW.xz * vec2(22.0, 17.0))), grn * nn);
     }
-    if (n.y < 0.55) alb = mix(vec3(0.27, 0.26, 0.235) * (0.8 + 0.4 * N1(vec2(vW.x + vW.z, vW.y) * 1.7)), alb, smoothstep(0.35, 0.55, n.y));      // 擋土牆
+    if (n.y < 0.55)
+    {
+        vec3 wl = vec3(0.27, 0.26, 0.235) * (0.8 + 0.4 * N1(vec2(vW.x + vW.z, vW.y) * 1.7));
+        if (uDay.w < 0.5)
+        {   // 0.83 直的面：一塊一塊的石頭砌的擋土牆；空拍圖在這裡是綠的（山坡）→ 長滿草和藤
+            vec2 q = vec2(abs(n.x) > abs(n.z) ? vW.z : vW.x, vW.y), b = q / vec2(0.62, 0.40); b.x += 0.5 * floor(b.y) + 0.23 * fract(sin(floor(b.y) * 12.9898 + 3.0) * 43758.5453); vec2 c = min(fract(b), 1.0 - fract(b)) * vec2(0.62, 0.40);
+            wl = vec3(0.32, 0.305, 0.27) * (0.78 + 0.36 * fract(sin(dot(floor(b), vec2(12.9898, 78.233))) * 43758.5453)) * (0.86 + 0.28 * N1(q * 11.0)) * mix(mix(0.55, 1.0, smoothstep(0.004, 0.030, min(c.x, c.y))), 0.94, smoothstep(10.0, 40.0, d));
+            wl = mix(wl, pho * (0.50 + 0.80 * N1(q * vec2(7.0, 5.0))) * (0.62 + 0.72 * N1(q * 24.0)), clamp(grn * 1.7 - 0.2 + 0.7 * (N1(q * 1.3) - 0.5), 0.0, 1.0));
+        }
+        alb = mix(wl, alb, smoothstep(0.35, 0.55, n.y));
+    }
     oC = Fin(Lit(alb, n, Sh(D.r, vY), D.g), vW); oC.a *= pk;
 }`;
 // ---- 模型的側面：四片各一圈（0.8 公分的底板），淺灰、像模型底座
@@ -291,7 +319,7 @@ export class DayScene {
 
     // ---------------------------------------------------------------- 畫：先只寫深度，再上顏色（每個像素只蓋一次 → 半透明也不會疊兩層）
     //   V＝一個或好幾個 { uVP, uOrg, uSO, uModel, uEye, uDay, uPiece, uHill }（桌上沒拼在一起的幾片各有各的位置，一組一個）
-    //   gnd＝街景腳下的地面 { vao, nb, org, size, tri() }；sky＝{ uCamR… }
+    //   gnd＝街景腳下的地面 { vao, nb, org, size, tri(), sk＝山坡一階一階的側面 [從第幾個頂點, 幾個] }；sky＝{ uCamR… }
     draw(V, gnd, sky) {
         const gl = this.gl, G = this.G, X = this.X, B = this.B, big = V[0].uModel > 0.5;
         const com = { uDayC: X.c, uDayD: big ? X.m : X.s, uLeaf: X.leaf, uHole: gnd ? [gnd.org[0] + 6, gnd.org[1] + 6, gnd.org[0] + gnd.size[0] - 6, gnd.org[1] + gnd.size[1] - 6] : [9e9, 9e9, -9e9, -9e9], uWin: gnd ? [gnd.org[0], 0, gnd.org[1], gnd.nb] : [0, 0, 0, 0], uWall: 0 };
@@ -299,11 +327,11 @@ export class DayScene {
         const use = (n, vs, fs, v, ex) => { const p = this.prog(n, vs, fs); G.use(gl, p, this.U, this.T, { ...com, ...v, ...ex }); const w = p.uni.find(u => u.name === 'uWall'); if (w) { gl.activeTexture(gl.TEXTURE0 + 15); gl.bindTexture(gl.TEXTURE_2D_ARRAY, X.wall); gl.uniform1i(w.loc, 15); gl.activeTexture(gl.TEXTURE0); } };
         const el = (o, L) => { gl.bindVertexArray(o.vao); for (let i = 0; i < L.length; i += 2) gl.drawElements(gl.TRIANGLES, L[i + 1] - L[i], gl.UNSIGNED_INT, L[i] * 4); };
         const tr = L => { gl.bindVertexArray(B.tree.vao); gl.bindBuffer(gl.ARRAY_BUFFER, B.tree.vb); for (let i = 0; i < L.length; i += 2) { const o = L[i] * 12; gl.vertexAttribPointer(0, 2, gl.UNSIGNED_SHORT, false, 12, o); gl.vertexAttribPointer(1, 2, gl.SHORT, false, 12, o + 4); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, false, 12, o + 8); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, L[i + 1] - L[i]); } };
-        const side = () => { gl.bindVertexArray(B.side.vao); gl.drawArrays(gl.TRIANGLES, 0, B.side.n); }, foot = () => { gl.bindVertexArray(gnd.vao); gnd.tri(); };
+        const side = () => { gl.bindVertexArray(B.side.vao); gl.drawArrays(gl.TRIANGLES, 0, B.side.n); }, foot = () => { gl.bindVertexArray(gnd.vao); gnd.tri(); if (gnd.sk) gl.drawArrays(gl.TRIANGLES, gnd.sk[0], gnd.sk[1]); };
         gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.BLEND); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 6);      // 往後推一點點：兩次算出來的深度差了最後一位時，上顏色才不會漏掉（黑點）
         V.forEach((v, i) => {
             const cut = big && v.uPiece.some(k => k < 0.02);                 // 桌上只有幾片：深度也要照片子切掉（用上色那一支，裡面會切）。名字要不一樣：prog() 照名字記，同名會拿到不切的那一支，看不見的那幾片就擋住別片的地面
-            const D = cut ? '白天深度（切片）：' : '白天深度：'; use(D + '房子', CITY_VS, cut ? CITY_FS : DEPTH_FS, v); el(B.city, L[i].c); if (gnd) { use('白天深度：腳下', GND_VS, DEPTH_FS, v); foot(); } use(D + '地形', TER_VS, cut ? GND_FS : DEPTH_FS, v); el(B.ter, L[i].t); use(D + '樹', TREE_VS, cut ? TREE_FS : TREED_FS, v); tr(L[i].r); if (big) { use('白天：側面', SIDE_VS, SIDE_FS, v); side(); }
+            const D = cut ? '白天深度（切片）：' : '白天深度：', go = cut || v.uGoD[3] > 0; use((go ? '白天深度（切片）：' : D) + '房子', CITY_VS, go ? CITY_FS : DEPTH_FS, v); el(B.city, L[i].c); if (gnd) { use('白天深度：腳下', GND_VS, DEPTH_FS, v); foot(); } use(D + '地形', TER_VS, cut ? GND_FS : DEPTH_FS, v); el(B.ter, L[i].t); use(D + '樹', TREE_VS, cut ? TREE_FS : TREED_FS, v); tr(L[i].r); if (big) { use('白天：側面', SIDE_VS, SIDE_FS, v); side(); }
         });
         gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         V.forEach((v, i) => {
@@ -318,7 +346,7 @@ export class DayScene {
         const V = G.filter(g => g.k.some(k => k >= 0.02)).map(({ m, k }) => {
             let vp = c.uVP, e = c.uCamPos;
             if (m) { vp = new Float32Array(16); for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let l = 0; l < 4; l++) vp[i * 4 + j] += c.uVP[l * 4 + j] * m[i * 4 + l]; const d = [e[0] - m[12], e[1] - m[13], e[2] - m[14]]; e = [0, 1, 2].map(i => d[0] * m[i * 4] + d[1] * m[i * 4 + 1] + d[2] * m[i * 4 + 2]); }
-            return { uVP: vp, uOrg: [0, 0, 0], uSO: [1 / s, 0, 0.008, 0], uModel: 1, uEye: [e[0] * s, (e[1] - 0.008) * s, e[2] * s], uDay: [a, 0, 1.12, 1], uPiece: k, uHill: [0, 0, 0, 0], uHill2: [0, 0, 0, 0], uFlat: [0, 0, 0] };
+            return { uVP: vp, uOrg: [0, 0, 0], uSO: [1 / s, 0, 0.008, 0], uModel: 1, uEye: [e[0] * s, (e[1] - 0.008) * s, e[2] * s], uDay: [a, 0, 1.12, 1], uPiece: k, uHill: [0, 0, 0, 0], uHill2: [0, 0, 0, 0], uFlat: [0, 0, 0], uGo: [0, 0, 0, 0], uGoD: [0, 0, 0, 0] };
         });
         if (V.length) this.draw(V, null, null);
     }
@@ -326,8 +354,9 @@ export class DayScene {
     drawStreet(cam, e, a, gnd, far, far2, w, A, B) {
         const H = (p, w) => { const l = p?.hill && p.src?.look, a = l ? l[0] * Math.PI / 180 : 0; return [p?.hill ? 1 : 0, l ? Math.sin(a) : 0, l ? Math.cos(a) : 0, w]; };
         const K = (f, k) => f ? [k, f.e0, f.k, 0] : [0, 0, 1, 0];
-        const g = Math.min(e[1] - 1.6, 0.15), g0 = g - (g > -1.6 ? 0.08 * g : 0.02 * g - 0.096);      // 眼睛離地 1.6 公尺 → 腳下的高度；壓平以後腳下那一點剛好還在原來的高度
-        this.draw([{ uVP: cam.uVP, uOrg: e, uSO: [1, 0, 0, 0], uModel: 0, uEye: e, uDay: [a, 1 / 2700, 1.22, 0], uPiece: [1, 1, 1, 1], uHill: H(A, 0), uHill2: H(B, B ? w : 0), uFlat: [g0, g0 + 0.012, 1] }], gnd, { ...cam, uFar: far?.t, uFarK: K(far, 1), uFar2: far2?.t, uFarK2: K(far2, w) });
+        const g = Math.min(e[1] - 1.6, 0.15), g0 = g - (g > -1.6 ? 0.08 * g : g > -3 ? 0.02 * g - 0.096 : 0);      // 眼睛離地 1.6 公尺 → 腳下的高度；壓平以後腳下那一點剛好還在原來的高度
+        let go = [0, 0, 0, 0], goD = go; if (B?.src?.thru) { const p = [A.eye[0] + A.org[0], A.eye[1], A.eye[2] + A.org[1]], d = [B.eye[0] + B.org[0] - p[0], B.eye[1] - p[1], B.eye[2] + B.org[1] - p[2]], L = Math.hypot(...d); if (L > 0.1) { go = [...p, L]; goD = [d[0] / L, d[1] / L, d[2] / L, 3.2]; } }
+        this.draw([{ uVP: cam.uVP, uOrg: e, uSO: [1, 0, 0, 0], uGo: go, uGoD: goD, uModel: 0, uEye: e, uDay: [a, 1 / 2700, 1.22, 0], uPiece: [1, 1, 1, 1], uHill: H(A, 0), uHill2: H(B, B ? w : 0), uFlat: [g0, g0 + 0.012, 1] }], gnd, { ...cam, uFar: far?.t, uFarK: K(far, 1), uFar2: far2?.t, uFarK2: K(far2, w) });
     }
 }
 async function inflate(url) {

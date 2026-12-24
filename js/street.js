@@ -322,6 +322,7 @@ export function Load(bld, gnd, pts, phys = null) {
     const gu = U8(gnd), ge = 8 + gm.length * 4 + gt.length * 4;
     IsWin = gu.length >= ge + 8 && gu[ge] === 80 && gu[ge + 1] === 76 && gu[ge + 2] === 65 && gu[ge + 3] === 78;
     if (IsWin) PlainMM = DV(gnd).getFloat32(ge + 4, true);
+    const gz0 = new Float32Array(gm.length / 3); for (let i = 0; i < gz0.length; i++) gz0[i] = gm[i * 3 + 2];
     if (cfg.SMOOTH) { SmoothGround(gm, g, tp); g.fill(-1e9); Raster(gm, gt, g); }
     hG = new Float32Array(N); hT = new Float32Array(N);
     for (let i = 0; i < N; i++) {
@@ -346,6 +347,7 @@ export function Load(bld, gnd, pts, phys = null) {
     // Real(mm)＝(x·MM, (z − PlainMM)·MM, y·MM)
     bv = new Float32Array(bm.length); for (let i = 0; i < bm.length; i += 3) { bv[i] = f(bm[i] * MM); bv[i + 1] = f(f(bm[i + 2] - PlainMM) * MM); bv[i + 2] = f(bm[i + 1] * MM); }
     gv = new Float32Array(gm.length); for (let i = 0; i < gm.length; i += 3) { gv[i] = f(gm[i] * MM); gv[i + 1] = f(f(gm[i + 2] - PlainMM) * MM); gv[i + 2] = f(gm[i + 1] * MM); }
+    step = Steps(gm, gz0, gt);
 
     Components();
     LmInit();
@@ -728,6 +730,20 @@ function Bil(a, fx, fy) {
     fx = clamp(fx, 0, f(NX - f(1.001))); fy = clamp(fy, 0, f(NY - f(1.001)));
     const i = fx | 0, j = fy | 0, tx = f(fx - i), ty = f(fy - j), q = j * NX + i;
     return lerp(lerp(a[q], a[q + 1], tx), lerp(a[q + NX], a[q + NX + 1], tx), ty);
+}
+// 0.83 山坡一階一階的側面（只有「原貌」的白天用，晚上的畫面不變）：磨平的時候側面的下緣也一起被抬高，那面牆就縮不見，剩一片懸空的邊
+//   → 上緣用磨平後的高度、下緣留在原來的高度（再往土裡多 50 公分，不會留縫）。回傳三個一組的頂點（真實公尺）
+let step = null;
+export const StepWalls = () => step || new Float32Array(0);
+function Steps(m, z0, t) {
+    const o = [];
+    for (let i = 0; i < t.length; i += 3) {
+        const a = t[i], b = t[i + 1], c = t[i + 2], hi = Math.max(z0[a], z0[b], z0[c]), lo = Math.min(z0[a], z0[b], z0[c]), mid = (hi + lo) * 0.5; if (hi - lo < 0.2) continue;
+        const A = a * 3, B = b * 3, C = c * 3; if (Math.abs((m[B] - m[A]) * (m[C + 1] - m[A + 1]) - (m[C] - m[A]) * (m[B + 1] - m[A + 1])) > 1e-3) continue;      // 只要直的面
+        if (![a, b, c].some(k => z0[k] < mid && m[k * 3 + 2] - z0[k] > 0.04)) continue;
+        for (const k of [a, b, c]) o.push(m[k * 3] * MM, ((z0[k] < mid ? z0[k] - 0.2 : m[k * 3 + 2]) - PlainMM) * MM, m[k * 3 + 1] * MM);
+    }
+    return new Float32Array(o);
 }
 function SmoothGround(gm, g, tp) {
     const n = NX * NY, INF = 1e6, M8 = f(-1e8), D = f(1.414);

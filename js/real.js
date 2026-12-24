@@ -92,7 +92,7 @@ export class RealScene {
         const w = B ? b / Math.max(a, 1e-4) : 0, gl = this.gl;
         if ((!A.real || (B && !B.real)) && this.day.ok.street) {      // 兩邊有一邊沒有照片：先畫 3D，鏡頭在裡面連續地走；有照片的那一邊再蓋上去（或淡掉）
             const e = [A.eye[0] + A.org[0] + wa[0], A.eye[1] + wa[1], A.eye[2] + A.org[1] + wa[2]], g = this.app.ground(), f = [A, B].map(p => p?.far);
-            this.day.drawStreet(camU, e, a, { vao: g.vao, nb: g.nb, org: A.org, size: [600, 500], tri: () => this.app.tris(A, !B) }, f[0] || f[1], f[0] && f[1] ? f[1] : null, w, A, B);
+            this.day.drawStreet(camU, e, a, { vao: g.vao, nb: g.nb, sk: g.sk, org: A.org, size: [600, 500], tri: () => this.app.tris(A, !B) }, f[0] || f[1], f[0] && f[1] ? f[1] : null, w, A, B);
             if (A.real && w < 1) this.photo(A, wa, a * (1 - w), camU, B ? wa : null);
             if (B?.real && w > 0) this.photo(B, wb, a * w, camU, wa);
             gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.depthMask(false); return;
