@@ -6,7 +6,7 @@
 //     不夠遠就彈回原位；第一頁再往右拉有阻力；頁點跟著滑動的進度變亮
 //   0.72 教學的字全部用手寫字：清松手寫體1（作者 游清松 Jason Yu Ching Sung，SIL Open Font License 1.1），裁成用到的字、改名 DzHand；改了文字、有新的字要重新裁一次（data/README.md）
 import { icon } from './icons.js';
-import { manLines, STAND, heldPose, gaitPose, movePose, jumpAt, lookPose, MAN_FPS } from './man.js';
+import { manLines, STAND, heldPose, gaitPose, movePose, jumpAt, MAN_FPS } from './man.js';
 const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand3.woff', import.meta.url).href;
 const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -152,15 +152,6 @@ export function drawMan(ctx, P, no, white) {
     const keep = frameNo; frameNo = no; ctx.globalAlpha = 1; ctx.lineJoin = 'round';
     ctx.fillStyle = white; manInk(ctx, manNode, P, 5.8);
     ctx.globalAlpha = 0.45; ctx.translate(2, 1.4); manInk(ctx, manNode2, P, 1.6); ctx.translate(-2, -1.4); ctx.globalAlpha = 1; frameNo = keep;
-}
-// 抬頭看：小人把手機舉起來，前上方有星星。k＝舉多高、a＝星星多亮、no＝第幾張
-const lookNode = { id: 5, seed: 17 * 7919 };
-export function drawLook(ctx, k, a, no, white) {
-    const P = manLines(lookPose(k)); drawMan(ctx, P, no, white); const keep = frameNo; frameNo = no; ctx.fillStyle = white;
-    const h0 = P.arms[0], h1 = P.arms[1], m = [0, 1].map(i => (h0[h0.length - 1][i] + h1[h1.length - 1][i]) / 2), v = [m[0] - P.head[0], m[1] - P.head[1]], l = Math.hypot(v[0], v[1]), u = [v[0] / l, v[1] / l], c = [m[0] + u[0] * 3, m[1] + u[1] * 3], p = [-u[1] * 13, u[0] * 13], q = [5.6 * Math.abs(u[1]) + 3.4, -5.6 * u[0] * Math.sign(-u[1] || 1) * 0.6 + 2];      // 手機：螢幕正對著他的臉
-    const B = [[1, 1], [1, -1], [-1, -1], [-1, 1], [1, 1], [1, -0.4]].map(([i, j]) => [c[0] + p[0] * i + q[0] * j, c[1] + p[1] * i + q[1] * j]); ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath(); B.slice(0, 4).forEach((v, i) => ctx[i ? 'lineTo' : 'moveTo'](v[0], v[1])); ctx.closePath(); ctx.fill(); ctx.restore(); limb(ctx, lookNode, B, 6, 3.4, 1, 0.3);
-    if (a > 0.01) [[47, 52, 7], [66, 24, 5], [22, 72, 5], [74, 62, 4]].forEach(([x, y, r], i) => { const t = 0.55 + 0.45 * Math.sin(no * 0.9 + i * 2.1), s = r * (0.75 + 0.25 * t); ctx.globalAlpha = a * t; for (let j = 0; j < 3; j++) { const g = j * Math.PI / 3 + 0.3 + i, x0 = Math.cos(g) * s, y0 = Math.sin(g) * s; limb(ctx, lookNode, [[x - x0, y - y0], [x, y], [x + x0, y + y0]], 8 + i * 3 + j, 3, 0.5, 0.3); } });
-    ctx.globalAlpha = 1; frameNo = keep;
 }
 // 紙的顆粒：一張 256×256 的「要扣掉多少」
 let grainTile = null;

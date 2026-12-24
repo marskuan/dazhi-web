@@ -94,8 +94,5 @@ export function jumpPose(j) {                                                   
     const arm = ph => [160 + 30 * S(1.5, ph), 34 + 10 * S(1.5, ph + 1.2), 22 + 14 * S(1.5, ph + 2), 0], leg = ph => [24 + 34 * S(1.3, ph), 10, 52 + 30 * S(1.3, ph + 1), 0, 46];
     return { pose: mixP(LEAP[LEAP.length - 1][1], J(150 + 22 * Math.sin(t * 1.7), 0, 4 + 5 * S(0.7, 0), 10, arm(0), arm(2.6), leg(1.2), leg(4.3)), k), h: JUMP_H * s / 1.12, s };
 }
-// 抬頭看（進街景時手機還拿在下面的提示）：k＝0 低頭看著手上的手機 … 1 舉高、抬頭
-const LOW = { ...STAND, ft: 1, yaw: 122, ln: 6, nod: 44, L: [18, 6, 70, -12], R: [26, 6, 66, -12], l: [-15, 7, 4, 0, 90], r: [17, 7, 8, 0, 90] }, HIGH = { ...STAND, ft: 1, yaw: 122, ln: -8, nod: -38, L: [112, 6, 26, -10], R: [122, 6, 18, -10], l: [-18, 8, 2, 0, 90], r: [20, 8, 6, 0, 90] };
-export const lookPose = k => mixP(LOW, HIGH, k);
 // 教學的插圖用：第 t 秒、land 秒落地
 export const jumpAt = (t, land, from) => { const u = clamp01((t - JUMP_UP) / (land - JUMP_UP)); return jumpPose({ t, p: lerp(u, u * u, 0.3), from }); };

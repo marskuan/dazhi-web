@@ -9,7 +9,7 @@
 import { Real } from './real.js';
 import { prm, Paint, PaintC, PaintCol } from './sky.js';
 import { tablePrm, applyTableParams, applyStyle, Modes, roundToInt } from './table.js';
-import { makeTutorial, U, drawMan, drawLook } from './tutorial.js';
+import { makeTutorial, U, drawMan } from './tutorial.js';
 import { MAN_FPS, manLines, STAND, heldPose, newWalk, stepWalk, walkPose, newJump, stepJump, jumpPose, JUMP_UP, JUMP_END } from './man.js';
 import { makeMap3D, view3D, toGround, toScreen, BALL_R } from './map3d.js';
 import { Plan } from './plan.js';
@@ -223,7 +223,6 @@ body[data-mode=street][data-from=table] #dz-exit { display: flex; }
 #dz-map .fr { position: absolute; inset: 0; border: calc(2 * var(--u)) solid ${C.t}; border-radius: calc(${MR} * var(--u)); pointer-events: none; }
 #dz-map .vw { position: absolute; inset: 0; border-radius: calc(${MR} * var(--u)); overflow: hidden; }
 #dz-map canvas, #dz-m3 canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-#dz-look { left: 50%; top: 0; width: calc(430 * var(--u)); height: calc(320 * var(--u)); margin-left: calc(-215 * var(--u)); z-index: 45; opacity: 0; pointer-events: none; }
 #dz-peg { left: 0; top: 0; width: calc(84 * var(--u)); height: calc(124 * var(--u)); z-index: 44; opacity: 0; pointer-events: none; touch-action: none; transform-origin: 50% 100%; }
 #dz-peg .hit { position: absolute; left: 50%; top: 50%; width: calc(150 * var(--u)); height: calc(180 * var(--u)); margin: calc(-90 * var(--u)) 0 0 calc(-75 * var(--u)); cursor: grab; }
 #dz-peg canvas { position: absolute; left: calc(-83 * var(--u)); top: calc(-63 * var(--u)); width: calc(250 * var(--u)); height: calc(250 * var(--u)); pointer-events: none; }
@@ -566,16 +565,10 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         toastEl.textContent = s; toastEl.style.width = '';
         const r = document.createRange(); r.selectNodeContents(toastEl); toastEl.style.width = `calc(${Math.ceil(r.getBoundingClientRect().width) + 1}px + ${2 * M} * var(--u))`;   // 換行後框跟著字縮，兩邊留的空一樣
         toastUntil = now() + ms / 1000; }
-    // 抬頭提示（0.80）：進街景的時候手機還拿在下面 → 小人示範把手機舉起來、抬頭看；真的舉起來了（或用手指滑、過 15 秒）就收掉。app.js 看手機的角度叫他出來
-    const LOOK_TXT = '抬起頭，把手機舉高，看街景和星星', lookCv = el('canvas', 'dz'), lookCx = lookCv.getContext('2d'), LK = { on: false, a: 0, t: 0, no: -1 }; lookCv.id = 'dz-look'; lookCv.setAttribute('aria-hidden', 'true');
+    // 抬頭提示（0.80）：進街景的時候手機還拿在下面 → 一行字（0.81 使用者：「只留文字就好，把抬頭看星星的圖去掉」）；真的舉起來了（或用手指滑、過 15 秒）就收掉。app.js 看手機的角度叫他出來
+    const LOOK_TXT = '抬起頭，把手機舉高，看街景和星星', LK = { on: false };
     let dayUI = false;
-    function lookHint(on, done) { if (on === LK.on) return; LK.on = on; if (on) { LK.t = 0; H.double(); toast(LOOK_TXT, 1e9); } else { if (toastEl.textContent === LOOK_TXT) toastUntil = 0; if (done) H.tap(); } }
-    function tickLook(dt, u) {
-        if (LK.on && toastEl.textContent !== LOOK_TXT) LK.on = false;        // 換成別的提示了
-        LK.a = moveTo(LK.a, LK.on ? 1 : 0, dt * (LK.on ? 5 : 3)); if (lookCv.style.opacity !== String(LK.a)) lookCv.style.opacity = LK.a; if (LK.a <= 0) { LK.no = -1; return; }
-        LK.t += dt; const t = LK.t % 3.2, k = t < 0.6 ? 0 : t < 1.4 ? sm((t - 0.6) / 0.8) : t < 2.6 ? 1 : 1 - sm((t - 2.6) / 0.6), no = Math.floor(LK.t * 24); lookCv.style.transform = `translateY(${toastY - toastEl.offsetHeight / 2 - 314 * u}px)`; if (no === LK.no) return; LK.no = no;      // 腳站在提示框上面一點
-        const dpr = Math.min(devicePixelRatio || 1, 3), W = Math.round(430 * u * dpr), mk = W / 430 * 1.95; if (lookCv.width !== W) { lookCv.width = W; lookCv.height = Math.round(W * 320 / 430); } lookCx.setTransform(1, 0, 0, 1, 0, 0); lookCx.clearRect(0, 0, W, W); lookCx.setTransform(mk, 0, 0, -mk, W * 0.46, W * 178 / 430); drawLook(lookCx, k, sm((k - 0.55) / 0.45), Math.floor(LK.t * 8), C.t);
-    }
+    function lookHint(on, done) { if (on === LK.on) return; LK.on = on; if (on) { H.double(); toast(LOOK_TXT, 1e9); } else { if (toastEl.textContent === LOOK_TXT) toastUntil = 0; if (done) H.tap(); } }
     let toastY = 0;                                                          // 提示：畫面中間偏上；下面有滑桿卡、地圖時往上讓，中間空 M
     function tickToast(t, dt) {
         toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA; if (toastA <= 0) { toastY = 0; return; } if (toastY && t >= toastUntil) return;      // 淡出的時候留在原地
@@ -1237,7 +1230,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         requestAnimationFrame(update); syncU();
         const t = now(), dt = Math.min(t - lastT, 0.1); lastT = t;
         tickDemo(t, dt); tickDesign();
-        tickToast(t, dt); tickLook(dt, U());
+        tickToast(t, dt); if (LK.on && toastEl.textContent !== LOOK_TXT) LK.on = false;      // 換成別的提示了
         if ((Real.k > 0.5) !== dayUI) { dayUI = Real.k > 0.5; doc.body.style.setProperty('--skl', dayUI ? C.t : C.d); }      // 原貌：天空是亮的，刻度尺和指北針的灰線換成白的才看得到
         if (held) lastTouch = t;                                               // 手指還按著：不算放著不動
         if (t - lastTouch > 12 && (open || wide)) close();                    // 放著不動 12 秒才自己收回一排
@@ -1308,7 +1301,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         get man() { return { mode: MAN.was, ...MAN.wk, vh: MAN.vh, spin: Math.hypot(...spin), jump: MAN.jump && { t: MAN.jump.t, p: MAN.jump.p, end: MAN.jump.end } }; },      // 小人現在在做什麼（檢查用）
         // 小人正在往下掉：街景好了（ok）或去不成（false）都跟他說一聲 → 0.5 秒內縮到不見，落地才往下走。fall＝開始縮的那一刻要做的事
         land(ok, fall) { const J = MAN.jump; if (!J) { fall?.(); return Promise.resolve(false); } J.end = true; J.ok = ok; J.fall = fall; return new Promise(r => { J.done = () => r(true); setTimeout(() => { if (MAN.jump === J) landed(J); }, (JUMP_UP + JUMP_END) * 1000 + 600); }); },      // 分頁沒顯示的時候畫面不會動：過一下就當作落地
-        look: lookHint, get looking() { return LK.on; },                         // 抬頭提示：叫小人出來示範／收掉（done＝真的舉起來了）
+        look: lookHint, get looking() { return LK.on; },                         // 抬頭提示：出來／收掉（done＝真的舉起來了）
         learnGo() { setGoKnow(true); },                                          // 點兩下往前走成功了：這一趟不再出現
         get dockFold() { return sm(dockHT); },
         get mapTop() { return [Math.max(pegA, m3A), (IS.y + IS.h) / innerHeight]; },      // 小人／小地圖現在看得到幾成、到畫面多高的地方（原貌的亮天空要跟著壓暗一點，白線才看得清楚）
