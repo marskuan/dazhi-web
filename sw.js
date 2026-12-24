@@ -3,7 +3,7 @@
 //   其他（網頁、程式，都很小）：先上網拿最新的，網路不通才用存的；每次都跟伺服器確認有沒有更新（不然剛更新的 10 分鐘內會新舊混著用）
 //   資料有改就把 VERSION 加一，舊的存檔會整個清掉
 const VERSION = 'dz-3';
-const GONE = ['/vendor/dzm3/', '/vendor/dzm4/', '/vendor/dzm5/', '/data/ar/kpnet52.g', '/data/ar/kpnet52.w16'];      // 換了名字的大檔（辨識引擎、AI）：舊的從手機裡刪掉，其他的不用重新下載
+const GONE = ['/vendor/dzm3/', '/vendor/dzm4/', '/vendor/dzm5/', '/vendor/dzm6/', '/data/ar/kpnet52.g', '/data/ar/kpnet52.w16'];      // 換了名字的大檔（辨識引擎、AI）：舊的從手機裡刪掉，其他的不用重新下載
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
     for (const k of await caches.keys()) if (k !== VERSION) await caches.delete(k);
