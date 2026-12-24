@@ -843,7 +843,7 @@ function placeText() {
         const az = (Math.atan2(dx, dz) / D2R + 360) % 360;
         return '街景・房子旁（那棟在你' + COMPASS[Math.round(az / 45) % 8] + '邊 ' + Math.round(Math.hypot(dx, dz)) + ' 公尺）';
     }
-    if (pl.kind === 2) return '街景・山坡上（比平地高 ' + Math.round(pl.stand[1]) + ' 公尺' + (pl.src?.lift ? '，視線抬高 ' + Math.round(pl.src.lift) + ' 公尺看過樹頂' : '') + '）';
+    if (pl.kind === 2) return '街景・山坡上（比平地高\u00a0' + Math.round(pl.stand[1]) + '\u00a0公尺' + (pl.src?.lift ? '，視線抬高\u00a0' + Math.round(pl.src.lift) + '\u00a0公尺看過樹頂' : '') + '）';
     if (pl.hill) return '街景・山路上（比平地高 ' + Math.round(pl.stand[1]) + ' 公尺）';
     return '街景・街道上';
 }

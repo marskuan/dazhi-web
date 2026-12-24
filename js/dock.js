@@ -167,7 +167,7 @@ const CSS = `
 .dz-sky { opacity: 0; pointer-events: none; transition: opacity .6s; }
 body[data-mode=street] .dz-sky, body.dz-demo[data-mode=table] #dz-dial { opacity: 1; pointer-events: auto; }      /* DEMO 開著回到模型：指南針留著，才按得到它來停 */
 #dz-info { transition: none; left: 0; top: 0; padding: calc(${M - 9} * var(--u)) calc(${M} * var(--u)); z-index: 36; pointer-events: none !important; text-align: left; font-size: var(--t2); line-height: var(--l2); color: ${C.d}; }
-#dz-info .h { display: block; font-weight: 700; font-size: var(--t4); line-height: var(--l4); color: ${C.t}; }
+#dz-info .h { display: block; font-weight: 700; font-size: var(--t4); line-height: var(--l4); color: ${C.t}; word-break: keep-all; overflow-wrap: anywhere; }
 /* 三個數字一樣寬、大小分明：數字 22 px、說明 11 px */
 #dz-info .n { display: flex; margin: calc(8 * var(--u)) 0 calc(${G} * var(--u)); text-autospace: no-autospace; }
 #dz-info .n div { flex: 1; font-size: var(--t1); line-height: var(--l1); }
@@ -1108,7 +1108,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const MAN = { t: 0, th: 0, om: 0, lg: 0, lo: 0, vx: 0, pose: STAND, jump: null, wk: newWalk(), was: '', key: '', vf: 0, vr: 0, foot: null, on: false, hd: null, vh: 0, turn: false };
     const wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
     // 他現在該怎麼走 → { yaw 面向哪裡, rate 一秒幾圈（兩步）, run 0 走…1 跑, big 步子多大 }，沒有在動＝null
-    //   往前走、等載入：面對我們往前走（往旁邊走就側過去）。轉頭看：往轉的那邊走，轉越快身體越側
+    //   往前走、等載入：面對我們往前走；能站的地方偏左偏右，身體最多只轉 12°（再多腳就像側面走了）。轉頭看：往轉的那邊走，轉越快身體越側
     //   球：他站在球頂（看得到的最上緣），腳下那一點在地圖上走多快、往哪走，他就怎麼跑 → 球面往右轉，他就往左跑，腳才不會打滑；球轉到底停住、甩完慢下來，他也一起
     function gait(dt, pose) {
         const k = t => 1 - Math.exp(-dt / t), hd = pose ? pose.head : null;
@@ -1119,7 +1119,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
             if (dt > 0) { const x = (g[0] - q[0]) / dt / ballR, z = (g[1] - q[1]) / dt / ballR; MAN.vf += (x * s + z * c - MAN.vf) * k(0.07); MAN.vr += (x * c - z * s - MAN.vr) * k(0.07); }
         } else { MAN.foot = null; MAN.vf = MAN.vr = 0; }
         const w = Math.hypot(MAN.vf, MAN.vr); MAN.on = w > (MAN.on ? 0.05 : 0.10); MAN.turn = !mapBig && Math.abs(MAN.vh) > (MAN.turn ? 5 : 10);
-        if (typeof pose?.run === 'number') return { yaw: 180 - pose.run, rate: pose.gait[0], run: 0, big: pose.gait[1] };
+        if (typeof pose?.run === 'number') return { yaw: 180 - 12 * Math.tanh(pose.run / 20), rate: pose.gait[0], run: 0, big: pose.gait[1] };
         if (MAN.on) return { yaw: Math.atan2(MAN.vr, MAN.vf) * 180 / Math.PI, rate: clamp(0.85 + 0.75 * w, 0.9, 2.2), run: clamp01((w - 0.45) / 0.8), big: 0.7 + 0.3 * Math.min(w, 1) };
         if (MAN.turn) return { yaw: 180 - 62 * Math.tanh(MAN.vh / 70), rate: Math.min(0.9 + Math.abs(MAN.vh) / 120, 1.6), run: 0, big: 0.7 };
         return null;
