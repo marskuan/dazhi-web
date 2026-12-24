@@ -578,7 +578,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     }
     let toastY = 0;                                                          // 提示：畫面中間偏上；下面有滑桿卡、地圖時往上讓，中間空 M
     function tickToast(t, dt) {
-        toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA; if (toastA <= 0) { toastY = 0; return; }
+        toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA; if (toastA <= 0) { toastY = 0; return; } if (toastY && t >= toastUntil) return;      // 淡出的時候留在原地
         const u = U(), h = toastEl.offsetHeight / 2, mid = innerHeight / 2 - 60 * u;
         const low = innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapBig ? 2 * M + DH + bigH() + MAN_H : skyHide ? 3 * M + DH + GOH : M + DH) * u;
         const top = saTop + (M + (topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h);
