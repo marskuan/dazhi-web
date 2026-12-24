@@ -68,7 +68,7 @@ export function heldPose(no, sw = 0, lag = 0, fr = 1) {
 }
 
 // 跳下去：蹲 → 蹬直 → 跳到最高（JUMP_UP 秒）→ 往下掉、越掉越小，落地的那一刻剛好縮到不見（沒有落地站著的樣子）
-//   掉多久跟著街景走：T＝估計要準備幾秒，還沒好就一直往下掉、越來越慢（不會停在那裡）；好了（end）＝JUMP_END 秒內掉完。這樣落地就是到了
+//   掉多久跟著街景走：T＝估計要準備幾秒，還沒好就一直往下掉、離我們越來越遠（大小＝1/距離：比估的多等一倍還有三分之一大，看得到他還在掉）；好了（end）＝JUMP_END 秒內縮到不見。這樣縮完、落地、到了是同一刻
 const J = (yaw, hy, ln, nod, L, R, l, r, gnd = 0) => ({ ...STAND, gnd, ft: 1, yaw, hy, ln, nod, L, R, l, r });
 const LEAP = [
     [0.00, STAND],
@@ -78,11 +78,11 @@ const LEAP = [
     [0.52, J(144, 0, 12, 2, [128, 32, 24, 0], [210, 32, 26, 0], [78, 10, 104, 0, 46], [52, 10, 108, 0, 46])],
 ];
 export const JUMP_UP = 0.52, JUMP_END = 0.5, JUMP_H = 78;
-export const newJump = (from, sec) => ({ t: 0, p: 0, T: Math.min(Math.max(sec - JUMP_UP - 0.1, 0.6), 3), from, end: false, p0: 0, e: 0, up: false });
+export const newJump = (from, sec) => ({ t: 0, p: 0, T: Math.min(Math.max(sec - JUMP_UP - 0.1, 0.6), 3), from, end: false, s0: 1, e: 0, up: false });
 export function stepJump(j, dt) {                                               // → 落地了嗎
     const t0 = j.t; j.t += dt; if (j.t <= JUMP_UP) return false; dt = Math.min(dt, j.t - Math.max(t0, JUMP_UP));
-    if (j.end) { if (!j.e) j.p0 = j.p; j.e += dt / JUMP_END; j.p = lerp(j.p0, 1, clamp01(0.45 * j.e + 0.55 * j.e * j.e)); return j.e >= 1; }
-    j.p += (0.94 - j.p) * (1 - Math.exp(-1.45 * dt / j.T)); return false;
+    if (j.end) { if (!j.e) j.s0 = (1 - j.p * j.p) ** 1.5; j.e += dt / JUMP_END; j.p = Math.sqrt(1 - (j.s0 * (1 - clamp01(0.45 * j.e + 0.55 * j.e * j.e))) ** (2 / 3)); return j.e >= 1; }      // s0＝這時候還有多大：從這裡一路縮到 0
+    const q = j.t - JUMP_UP; j.p = Math.sqrt(1 - (1 + q * q / (q + 0.25) / (0.92 * j.T)) ** (-2 / 3)); return false;
 }
 export function jumpPose(j) {                                                   // → { pose, h 離地, s 多大 }
     if (j.t <= JUMP_UP) {

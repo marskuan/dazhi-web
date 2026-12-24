@@ -288,8 +288,8 @@ export class DayScene {
         const side = () => { gl.bindVertexArray(B.side.vao); gl.drawArrays(gl.TRIANGLES, 0, B.side.n); }, foot = () => { gl.bindVertexArray(gnd.vao); gnd.tri(); };
         gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.BLEND); gl.colorMask(false, false, false, false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 6);      // 往後推一點點：兩次算出來的深度差了最後一位時，上顏色才不會漏掉（黑點）
         V.forEach((v, i) => {
-            const cut = big && v.uPiece.some(k => k < 0.02);                 // 桌上只有幾片：深度也要照片子切掉（用上色那一支，裡面會切）
-            use('白天深度：房子', CITY_VS, cut ? CITY_FS : DEPTH_FS, v); el(B.city, L[i].c); if (gnd) { use('白天深度：腳下', GND_VS, DEPTH_FS, v); foot(); } use('白天深度：地形', TER_VS, cut ? GND_FS : DEPTH_FS, v); el(B.ter, L[i].t); use('白天深度：樹', TREE_VS, cut ? TREE_FS : TREED_FS, v); tr(L[i].r); if (big) { use('白天：側面', SIDE_VS, SIDE_FS, v); side(); }
+            const cut = big && v.uPiece.some(k => k < 0.02);                 // 桌上只有幾片：深度也要照片子切掉（用上色那一支，裡面會切）。名字要不一樣：prog() 照名字記，同名會拿到不切的那一支，看不見的那幾片就擋住別片的地面
+            const D = cut ? '白天深度（切片）：' : '白天深度：'; use(D + '房子', CITY_VS, cut ? CITY_FS : DEPTH_FS, v); el(B.city, L[i].c); if (gnd) { use('白天深度：腳下', GND_VS, DEPTH_FS, v); foot(); } use(D + '地形', TER_VS, cut ? GND_FS : DEPTH_FS, v); el(B.ter, L[i].t); use(D + '樹', TREE_VS, cut ? TREE_FS : TREED_FS, v); tr(L[i].r); if (big) { use('白天：側面', SIDE_VS, SIDE_FS, v); side(); }
         });
         gl.disable(gl.POLYGON_OFFSET_FILL); gl.colorMask(true, true, true, true); gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         V.forEach((v, i) => {
