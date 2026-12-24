@@ -16,7 +16,7 @@ float log10f(float x) { return log(x) * 0.4342944819; }
 
 // ---------------------------------------------------------------- 街景共用
 const ST = `
-uniform float _DzDensity, _DzBright, _DzTemp, _DzHue, _DzSat, _DzSkyFade, _DzWalkFade;
+uniform float _DzDensity, _DzBright, _DzTemp, _DzHue, _DzSat, _DzSkyFade, _DzWalkFade, _DzDay;      // _DzDay＝原貌（0…1）：沒有亮的那些點先不見，底下白天的街道才乾淨
 uniform vec4 _DzStColHome, _DzStColShop, _DzStColTower;
 uniform vec4 _DzStreetAmb, _DzStreetK, _DzStreetK2, _DzStreetSolid, _DzStreetGS;
 uniform float _DzLens;
@@ -412,7 +412,7 @@ void main()
         mediump float r = l * vL.w, u = vC.a * (2.0 * sat(dot(vec3(q * min(vL.w, il), sqrt(sat(1.0 - r * r))), vL.xyz)) - 1.0);
         c += u * (vA + u * vB);
     }
-    oC = vec4(c, _DzSkyFade * cov);
+    oC = vec4(c, _DzSkyFade * cov * mix(1.0, sat(max(c.r, max(c.g, c.b)) * 3.0), _DzDay));
 }`;
 
 // ---------------------------------------------------------------- 第 8 道：房子＋地面的實體（0.72：只寫深度，不算顏色；一粒一粒的洞跟以前一樣）

@@ -4,6 +4,7 @@ import * as S from './street.js';
 import { fetchBytes, fetchBlob, fetchText, NETLOG } from './net.js';
 import { SkyGlow } from './sky.js';
 import { LoadFar, FarOn, Overlook, HILLTOP } from './far.js';
+import { FarDay } from './farday.js';
 
 const V = v => [v.x, v.y, v.z];
 // Unity 的網格（每片 4 個頂點、每個頂點 40 bytes）→ 網頁版的資料（每顆 40 bytes：中心 3f、軸 a 3h、軸 b 3h、e 4h、顏色＋種類 4 bytes、飄多遠＋容不容易飄 2 個 16 位元）
@@ -116,7 +117,10 @@ let skyOn = false;
 const skyP = s => [s[0] + skyO[0], s[1], s[2] + skyO[1]];
 const ops = {
     async load(m) { base = m.base || base; W = m.win || null; skyO = W ? W.sky : [0, 0]; const r = await load(); r.dl = NETLOG.splice(0); return r; },
-    world() { return { pos: S.WorldMesh().attrs.POSITION.slice() }; },
+    // nb＝前面幾個頂點是房子（後面是地面）
+    world() { const a = S.WorldMesh().attrs; let nb = 0; while (a.COLOR[nb * 4 + 3] === 255) nb++; return { pos: a.POSITION.slice(), nb }; },
+    // 0.80 原貌：從這裡看出去，模型範圍以外白天的樣子（整區座標）
+    farDay(m) { return FarDay(m.eye[0], m.eye[1], m.eye[2], m.w) || {}; },
     // 測試用（DiyGlow.FxPlaces）：直接指定地面上的一點
     go(m) { const hit = { x: m.x, y: S.Ground(m.x, m.z), z: m.z }; return place(m.raw ? S.Place(hit) : hill(S.Place(hit)), hit); },
     defaultPlace() { return { stand: V(S.DefaultStand()), kind: S.Kind.Street, houseAt: [0, 0, 0], isDefault: true }; },

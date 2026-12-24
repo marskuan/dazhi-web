@@ -25,6 +25,7 @@ export class StreetLink {
     enterAt(x, z) { return this.call('enterAt', { x, z }); }
     sky(src) { return this.call('sky', { src }); }                       // 天空光照的資料 → 回傳模型正中央那一份；之後 build 都會附上那個位置的（skyT）
     skySrc(src) { return this.call('skySrc', { src }); }                 // 換視窗：只給資料，不重算中央那一份
+    farDay(eye, w) { return this.call('farDay', { eye, w }); }                 // 0.80 原貌：遠處白天的樣子
     skyAt(stand) { return this.call('skyAt', { stand }); }
     mapLines() { return this.call('mapLines'); }
 }

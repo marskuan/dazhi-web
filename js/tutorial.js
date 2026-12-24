@@ -6,8 +6,8 @@
 //     不夠遠就彈回原位；第一頁再往右拉有阻力；頁點跟著滑動的進度變亮
 //   0.72 教學的字全部用手寫字：清松手寫體1（作者 游清松 Jason Yu Ching Sung，SIL Open Font License 1.1），裁成用到的字、改名 DzHand；改了文字、有新的字要重新裁一次（data/README.md）
 import { icon } from './icons.js';
-import { manLines, STAND, heldPose, goPose, jumpAt, JUMP_LEN, MAN_FPS, windDots, WIND_MAX } from './man.js';
-const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand2.woff', import.meta.url).href;
+import { manLines, STAND, heldPose, gaitPose, movePose, jumpAt, lookPose, MAN_FPS } from './man.js';
+const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand3.woff', import.meta.url).href;
 const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const lerp = (a, b, t) => a + (b - a) * t;
 const Ph = (t, a, b) => clamp01((t - a) / (b - a));
@@ -118,22 +118,22 @@ function ink(ctx, n, ca, rev) {
         pencil(ctx, n, [[-0.42, -0.94], [0, -0.22], [0.42, -0.94]].map(q), 3, 3.8, 0.6, rev);
     } else if (n.kind === 'man') {
         if (rev > 0.5) { ctx.globalAlpha = ca; manInk(ctx, n, manLines(n.pose || STAND), 6.5); }
-        if (n.wind) { const m = windDots(n.wind, 0, 1, 1, windAt); for (let i = 0; i < m; i++) { ctx.beginPath(); ctx.arc(windAt[i * 3], windAt[i * 3 + 1], windAt[i * 3 + 2], 0, 6.2832); ctx.fill(); } }      // wind＝粒子吹了多遠（0＝沒有）
     }
     ctx.globalAlpha = 1;
 }
 // ---------------------------------------------------------------- 小人（0.76 重做）：骨架和動作在 man.js，這裡只負責用鉛筆把線畫出來
 //   線：關節是圓的、手腳連著身體沒有缺口，只有手尖、腳尖收細一點；歪一點點、慢慢彎
+const v3 = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2] ?? 1, b[2] ?? 1, t)];      // 第三個數字＝線在這裡要多粗（靠近我們的手腳粗一點）
 function limb(ctx, n, P, k, w, tip, amp) {
     const p = [P[0]];                                                        // 先把關節磨圓，再每 2.5 單位取一點
-    for (let i = 1; i < P.length - 1; i++) { const a = vl(P[i], P[i - 1], 0.3), b = vl(P[i], P[i + 1], 0.3); for (let j = 0; j <= 4; j++) p.push(vl(vl(a, P[i], j / 4), vl(P[i], b, j / 4), j / 4)); }
+    for (let i = 1; i < P.length - 1; i++) { const a = v3(P[i], P[i - 1], 0.3), b = v3(P[i], P[i + 1], 0.3); for (let j = 0; j <= 4; j++) p.push(v3(v3(a, P[i], j / 4), v3(P[i], b, j / 4), j / 4)); }
     p.push(P[P.length - 1]);
     const at = [0]; for (let i = 1; i < p.length; i++) at.push(at[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]));
     const L = at[at.length - 1]; if (L < 0.5) return; const m = Math.max(4, Math.ceil(L / 2.5)), q = []; let g = 0;
     for (let i = 0; i <= m; i++) {
-        const d = L * i / m; while (g < p.length - 2 && at[g + 1] < d) g++; const sl = Math.max(at[g + 1] - at[g], 1e-4), c = vl(p[g], p[g + 1], (d - at[g]) / sl), o = k * 37.7, e = Math.min(1, d / 10);
+        const d = L * i / m; while (g < p.length - 2 && at[g + 1] < d) g++; const sl = Math.max(at[g + 1] - at[g], 1e-4), c = v3(p[g], p[g + 1], (d - at[g]) / sl), o = k * 37.7, e = Math.min(1, d / 10);
         const f = amp * e * (1.5 * hand(n, o + d / 34) + 0.35 * hand(n, o + 90 + d / 9)), nx = -(p[g + 1][1] - p[g][1]) / sl, ny = (p[g + 1][0] - p[g][0]) / sl;
-        q.push([c[0] + nx * f, c[1] + ny * f, w * 0.5 * (1 + 0.16 * hand(n, o + 200 + d / 22)) * lerp(1, tip, Ez((d - L * 0.55) / (L * 0.45)))]);
+        q.push([c[0] + nx * f, c[1] + ny * f, w * 0.5 * c[2] * (1 + 0.16 * hand(n, o + 200 + d / 22)) * lerp(1, tip, Ez((d - L * 0.55) / (L * 0.45)))]);
     }
     const l = [], r = []; for (let i = 0; i <= m; i++) { const a = q[Math.max(i - 1, 0)], b = q[Math.min(i + 1, m)], dx = b[0] - a[0], dy = b[1] - a[1], z = Math.max(Math.hypot(dx, dy), 1e-4), x = -dy / z * q[i][2], y = dx / z * q[i][2]; l.push([q[i][0] + x, q[i][1] + y]); r.push([q[i][0] - x, q[i][1] - y]); }
     ctx.beginPath(); l.forEach((v, i) => ctx[i ? 'lineTo' : 'moveTo'](v[0], v[1])); for (let i = m; i >= 0; i--) ctx.lineTo(r[i][0], r[i][1]); ctx.closePath();
@@ -146,13 +146,21 @@ function manInk(ctx, n, P, w) {
     limb(ctx, n, H, 0, w * 0.92, 0.8, 0); limb(ctx, n, [P.body[1], P.body[0]], 1, w, 1, 0.7);
     P.arms.forEach((q, i) => limb(ctx, n, q, 2 + i, w, 0.72, 0.8)); P.legs.forEach((q, i) => limb(ctx, n, q, 4 + i, w, 0.8, 0.8));
 }
-const windAt = new Float32Array(WIND_MAX * 3), manNode = { id: 3, seed: 3 * 7919 }, manNode2 = { id: 4, seed: 9 * 7919 };
+const manNode = { id: 3, seed: 3 * 7919 }, manNode2 = { id: 4, seed: 9 * 7919 };
 // 畫面上的小人：P＝manLines() 算好的線、no＝第幾張（線跟著重描；站著的時候一直給同一個數字＝完全不動）。白線畫一次、再淡淡描第二次（沒有黑邊）
-export function drawMan(ctx, P, no, white, dust = 0, s = 1) {      // dust 0…1：落地時腳邊噴出去的幾條短線（s＝人縮到多小，短線不跟著縮）
+export function drawMan(ctx, P, no, white) {
     const keep = frameNo; frameNo = no; ctx.globalAlpha = 1; ctx.lineJoin = 'round';
     ctx.fillStyle = white; manInk(ctx, manNode, P, 5.8);
-    if (dust > 0 && dust < 1) [6, 30, 150, 174, 62, 118].forEach((d, i) => { const a = d * Math.PI / 180, r0 = (13 + 21 * Ez(dust)) / s, r1 = r0 + (i > 3 ? 7 : 11) * (1 - dust) / s; limb(ctx, manNode, [[Math.cos(a) * r0, Math.sin(a) * r0 - 57], [Math.cos(a) * r1, Math.sin(a) * r1 - 57]], 10 + i, 3.4 / s, 0.6, 0.3 / s); });
     ctx.globalAlpha = 0.45; ctx.translate(2, 1.4); manInk(ctx, manNode2, P, 1.6); ctx.translate(-2, -1.4); ctx.globalAlpha = 1; frameNo = keep;
+}
+// 抬頭看：小人把手機舉起來，前上方有星星。k＝舉多高、a＝星星多亮、no＝第幾張
+const lookNode = { id: 5, seed: 17 * 7919 };
+export function drawLook(ctx, k, a, no, white) {
+    const P = manLines(lookPose(k)); drawMan(ctx, P, no, white); const keep = frameNo; frameNo = no; ctx.fillStyle = white;
+    const h0 = P.arms[0], h1 = P.arms[1], m = [0, 1].map(i => (h0[h0.length - 1][i] + h1[h1.length - 1][i]) / 2), v = [m[0] - P.head[0], m[1] - P.head[1]], l = Math.hypot(v[0], v[1]), u = [v[0] / l, v[1] / l], c = [m[0] + u[0] * 3, m[1] + u[1] * 3], p = [-u[1] * 13, u[0] * 13], q = [5.6 * Math.abs(u[1]) + 3.4, -5.6 * u[0] * Math.sign(-u[1] || 1) * 0.6 + 2];      // 手機：螢幕正對著他的臉
+    const B = [[1, 1], [1, -1], [-1, -1], [-1, 1], [1, 1], [1, -0.4]].map(([i, j]) => [c[0] + p[0] * i + q[0] * j, c[1] + p[1] * i + q[1] * j]); ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.beginPath(); B.slice(0, 4).forEach((v, i) => ctx[i ? 'lineTo' : 'moveTo'](v[0], v[1])); ctx.closePath(); ctx.fill(); ctx.restore(); limb(ctx, lookNode, B, 6, 3.4, 1, 0.3);
+    if (a > 0.01) [[47, 52, 7], [66, 24, 5], [22, 72, 5], [74, 62, 4]].forEach(([x, y, r], i) => { const t = 0.55 + 0.45 * Math.sin(no * 0.9 + i * 2.1), s = r * (0.75 + 0.25 * t); ctx.globalAlpha = a * t; for (let j = 0; j < 3; j++) { const g = j * Math.PI / 3 + 0.3 + i, x0 = Math.cos(g) * s, y0 = Math.sin(g) * s; limb(ctx, lookNode, [[x - x0, y - y0], [x, y], [x + x0, y + y0]], 8 + i * 3 + j, 3, 0.5, 0.3); } });
+    ctx.globalAlpha = 1; frameNo = keep;
 }
 // 紙的顆粒：一張 256×256 的「要扣掉多少」
 let grainTile = null;
@@ -223,7 +231,7 @@ function setOrder(p) {
     go(p.stage, 1); ls.forEach((n, i) => { n.ord = i / Math.max(ls.length - 1, 1); });
 }
 
-// ---------------------------------------------------------------- 十頁
+// ---------------------------------------------------------------- 十一頁
 function buildPages() {
     const pages = [];
     const NewPage = (title, body, len) => { const p = { title, body, len, stage: SNode(null), tick: null }; pages.push(p); return p; };
@@ -253,7 +261,7 @@ function buildPages() {
     }
     // 2 調光
     {
-        const p = NewPage('調整光點', '平常只有一排：按一顆、點下面那一帶，\n或從下面往上滑就展開，點畫面就收回。\n「顏色」推到哪，整片就是那個顏色；\n按「隨機」，每按一次換一組顏色。', 4.6);
+        const p = NewPage('調整光點', '平常只有一排：按一顆、點下面那一帶，\n或從下面往上滑就展開，點畫面就收回。\n「顏色」裡面有色相、彩度、白平衡；\n按「隨機」，每按一次換一組顏色。', 4.6);
         const s = p.stage, dy = -144;
         const dock = SBox(s, V(0, dy), V(470, 96), 30, Al(W, 0.5));
         const rings = []; for (let i = 0; i < 10; i++) rings.push(SRing(s, V(-177 + i % 5 * 88.5, dy + (i > 4 ? 84 : 0)), 62, Al(W, 0.55)));   // 後五顆＝展開才有的
@@ -309,7 +317,34 @@ function buildPages() {
             SetFg(f, fp, Ph(t, 0.1, 0.3) * (1 - Ph(t, 4.0, 4.3)) * (t > 1.4 && t < 3.1 ? 0.25 : 1), dn);
         };
     }
-    // 4 點兩下進街景
+    // 4 看原貌：按一下，光點變成白天真實的樣子；拉桿往左推就慢慢變回光點
+    {
+        const p = NewPage('看原貌', '按「原貌」，光點會變成白天真實的樣子：\n房子、道路和樹，都在真正的位置。\n有照片的街道，看到的就是實景照片。\n拉桿往左推，就慢慢變回光點。', 6.2);
+        const s = p.stage, gy = -104, real = SNode(s), rnd = Rng(9), dts = [], X0 = -236, X1 = 92, by = -178;
+        SetSeg(SLine(s, 3, Al(W, 0.5)), V(-272, gy), V(150, gy));
+        for (const b of BLD) {
+            const x = b[0] * 0.78 - 64, w = b[1] * 0.78, h = b[2] * 0.85;
+            SBox(real, V(x, gy + h * 0.5), V(w, h), 6, Al(W, 0.85));
+            for (let y = gy + 24; y < gy + h - 14; y += 27) for (const i of [-1, 1]) SBox(real, V(x + i * w * 0.22, y), V(w * 0.22, 12), 2, Al(W, 0.6));
+            const per = 2 * h + w, n = Math.round(per / 17);
+            for (let i = 0; i <= n; i++) { const u = per * i / n, q = u < h ? V(-w / 2, u) : u < h + w ? V(u - h - w / 2, h) : V(w / 2, per - u); dts.push(SDot(s, va(V(x, gy), va(q, V((rnd.next() - 0.5) * 5, (rnd.next() - 0.5) * 5))), 6 + rnd.next() * 4, ACC)); }
+        }
+        for (const [x, h] of [[-262, 30], [122, 34], [146, 26]]) { SetSeg(SLine(real, 3, Al(W, 0.8)), V(x, gy), V(x, gy + h)); SRing(real, V(x, gy + h + 15), 32, Al(W, 0.8)); }
+        const sun = V(-226, 150); SRing(real, sun, 46, W); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + 0.2, d = V(Math.cos(a), Math.sin(a)); SetSeg(SLine(real, 3, Al(W, 0.8)), va(sun, vm(d, 32)), va(sun, vm(d, 44))); }
+        const bp = V(224, -124), full = SDot(s, bp, 60, Al(ACC, 0)), ring = SRing(s, bp, 66, Al(W, 0.55)), lab = SText(s, '原貌', 24, W, va(bp, V(0, -56)));
+        const card = SNode(s); SetSeg(SLine(card, 4, Al(W, 0.3)), V(X0, by), V(X1, by)); const fill = SLine(card, 4, ACC), knob = SDot(card, V(X1, by), 30, W);
+        const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
+        p.tick = t => {
+            const v = t < 2.7 ? 1 : 1 - Ez(Ph(t, 2.7, 4.7)), k = Ez(Ph(t, 1.05, 1.8)) * v, on = Ph(t, 1.05, 1.4) * Ph(v, 0, 0.06), kx = lerp(X0, X1, v);
+            real.alpha = Ph(k, 0.12, 0.9); for (const d of dts) SetA(d, 0.95 * (1 - Ph(k, 0.25, 0.85)));
+            ring.col = cl(Al(W, 0.55), ACC, on); full.col = Al(ACC, 0.45 * on); lab.col = cl(W, ACC, on);
+            card.alpha = Ez(Ph(t, 1.2, 1.5)) * (1 - Ph(t, 5.3, 5.7)); SetSeg(fill, V(X0, by), V(Math.max(kx, X0 + 1), by)); knob.pos = V(kx, by);
+            SetRip(rip, bp, Ph(t, 0.95, 1.6)); const kp = V(kx, by);
+            const fp = t < 1.5 ? Mv(t, 0.3, 0.9, V(120, -260), bp) : Mv(t, 1.9, 2.5, bp, kp), dn = (t > 0.95 && t < 1.15) || (t > 2.55 && t < 4.85);
+            SetFg(f, t > 2.5 ? kp : fp, Ph(t, 0.1, 0.3) * (1 - Ph(t, 4.9, 5.2)), dn);
+        };
+    }
+    // 5 點兩下進街景
     {
         const p = NewPage('點兩下走進街景', '在模型上點兩下，就會站到那裡，\n走進那裡的街景。\n街道、房子旁邊、山坡都可以點。\n轉手機，或用手指滑，就看得到四周。', 4.6);
         const s = p.stage, m = SNode(s);
@@ -340,9 +375,9 @@ function buildPages() {
             SetFg(f, Mv(t, 0.2, 0.7, V(160, -230), q), Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.2, 1.4)), dn);
         };
     }
-    // 5 街景裡移動：手指滑＝轉頭；白色箭頭（一條扁扁的線）點兩下＝往前走，走過就不再出現
+    // 6 街景裡移動：手指滑＝轉頭；白色箭頭（一條扁扁的線）點兩下＝往前走；走過就收起來，下次進街景再出現
     {
-        const p = NewPage('在街景裡走', '往想去的方向點兩下，就會走過去；\n白色箭頭也能點兩下，走過就不再出現。\n用手指滑就能轉頭，跟手機一起用也行。\n按左上方的「回到模型」離開。', 5.6);
+        const p = NewPage('在街景裡走', '往想去的方向點兩下，就會走過去；\n白色箭頭也能點兩下（每次進街景都有）。\n用手指滑就能轉頭，跟手機一起用也行。\n按左上方的「回到模型」離開。', 5.6);
         const s = p.stage, g = SNode(s), vp = V(0, 50);
         SetSeg(SLine(g, 3, Al(W, 0.25)), V(-460, 50), V(460, 50));
         SetSeg(SLine(g, 4, Al(W, 0.8)), vp, V(-330, -250)); SetSeg(SLine(g, 4, Al(W, 0.8)), vp, V(330, -250));
@@ -367,7 +402,7 @@ function buildPages() {
             SetFg(f, fp, fa, dn);
         };
     }
-    // 6 抬頭看星空
+    // 7 抬頭看星空
     {
         const p = NewPage('抬頭看星空', '先走進街景，再抬頭看天空：\n把手機往天上舉，\n或用手指把畫面往下拖，\n就會看到站的地方真正看得到的星空。', 5.2);
         const s = p.stage, gy = -150, P0 = V(-150, -70);
@@ -390,7 +425,7 @@ function buildPages() {
             ang.text = '仰角 ' + Math.round(e) + '°'; ang.col = (e > 30 ? ACC : W).slice();
         };
     }
-    // 7 手勢
+    // 8 手勢
     {
         const p = NewPage('在模型上用手指玩', '兩指張開：放大畫面（沒開相機時）\n兩指轉：光點轉成漩渦，放開慢慢轉回來\n單指滑過：撥開光點，後面留下波紋\n點一下：炸開一圈波紋', 8.0);
         const s = p.stage, g = SNode(s), rnd = Rng(5), dts = [], bs = [];
@@ -431,7 +466,7 @@ function buildPages() {
             SetFg(f1, a1, fa1, d1); SetFg(f2, a2, fa2, true);
         };
     }
-    // 3D 圖：幾個立體的房子（第 10 頁）
+    // 3D 圖：幾個立體的房子（第 11 頁）
     const houses = s => {
         const d3 = SNode(s);
         for (const [x, y, w, h] of [[-52, -16, 40, 62], [6, -34, 46, 34], [50, 2, 34, 78], [-6, 30, 38, 30]]) {
@@ -443,7 +478,7 @@ function buildPages() {
     // 放大的地圖沒有框：越靠外圈越散成點。edge＝離中心多遠（1＝碰到邊）；scatter＝外圈撒一圈小點
     const edge = (x, y, w, h) => (Math.abs(x / w * 2) ** 3 + Math.abs(y / h * 2) ** 3) ** (1 / 3), thin = r => 1 - clamp01((r - 0.6) / 0.36);
     const scatter = (g, c, w, h, seed) => { const r = Rng(seed), o = []; while (o.length < 64) { const x = (r.next() - 0.5) * w, y = (r.next() - 0.5) * h, q = edge(x, y, w, h); if (q > 0.7 && q < 1 && r.next() > (q - 0.7) * 2.2) o.push(SDot(g, va(c, V(x, y)), 3 + r.next() * 3, Al(W, 0.75))); } return o; };
-    // 地球儀（第 8 頁）：房子站在一顆球上往外長。turn(左右轉幾度, 上下轉幾度)：轉到背面的看不到
+    // 地球儀（第 9 頁）：房子站在一顆球上往外長。turn(左右轉幾度, 上下轉幾度)：轉到背面的看不到
     const globe = s => {
         const g = SNode(s), R = 150, rnd = Rng(17), hs = [];
         for (const [la, n] of [[-64, 5], [-42, 9], [-20, 12], [2, 13], [24, 12], [46, 9], [68, 5]]) for (let i = 0; i < n; i++) hs.push({ la: la + (rnd.next() - 0.5) * 6, lo: (i + (rnd.next() - 0.5) * 0.3) * 360 / n, w: 14 + rnd.next() * 7, d: 12 + rnd.next() * 5, h: 12 + rnd.next() * 26, a: SLine(g, 3, W), b: SLine(g, 3, W) });
@@ -462,7 +497,7 @@ function buildPages() {
         };
         return { g, turn };
     };
-    // 8 地圖：模型畫面＝左下角平面圖、街景＝右上角立體圖；點一下變成可以轉的地球儀，小人在球頂上跟著跑
+    // 9 地圖：模型畫面＝左下角平面圖、街景＝右上角立體圖；點一下變成可以轉的地球儀，小人在球頂上跟著跑
     {
         const p = NewPage('地圖', '按「地圖」，地圖就會出現；點一下，\n會變成一顆地球儀：單指轉、兩指縮放，\n小人會在上面跟著跑。\n再點一下，就縮回去。', 6.4);
         const s = p.stage, ball = globe(s), pg = SNode(s), man = Dd(pg, 'man', 6.5, W); man.pos = V(0, 60);
@@ -474,7 +509,7 @@ function buildPages() {
             sm.alpha = 1 - Ph(big, 0, 0.4);
             const e = Ez(Ph(t, 1.7, 3.0)), z = Ez(Ph(t, 3.4, 4.2)), yaw = 14 - 95 * e, pit = 24 - 22 * Math.sin(Math.PI * e) + 10 * e;
             ball.g.pos = vl(cS, O, big); ball.g.scale = lerp(0.3, 0.8 + 0.14 * z, big); ball.g.alpha = Ph(big, 0.15, 0.7); ball.turn(yaw, pit);
-            const ra = Ph(t, 1.72, 1.9) * (1 - Ph(t, 2.8, 2.98)); pg.pos = V(0, O[1] + 150 * (0.8 + 0.14 * z) + 6); pg.scale = 0.86; man.col = Al(W, Ph(big, 0.5, 0.95)); man.pose = ra > 0 ? goPose(Math.floor((t - 1.72) * MAN_FPS), 90, ra) : null;      // 手指往左轉、球面往左跑，他往右跑
+            const ra = Ph(t, 1.72, 1.9) * (1 - Ph(t, 2.8, 2.98)); pg.pos = V(0, O[1] + 150 * (0.8 + 0.14 * z) + 6); pg.scale = 0.86; man.col = Al(W, Ph(big, 0.5, 0.95)); man.pose = ra > 0 ? movePose(ra, (t - 1.72) * 1.5, 180 - 90 * Ez(ra), 0.8, 1) : null;      // 手指往左轉、球面往左跑，他往右跑
             let p1 = cS, p2 = V(0, 0), a1 = 0, a2 = 0, dn = false;
             if (t < 1.4) { p1 = Mv(t, 0.2, 0.6, V(-40, -60), cS); a1 = Ph(t, 0.1, 0.3) * (1 - Ph(t, 1.0, 1.2)); dn = t > 0.65 && t < 0.78; }
             else if (t < 3.25) { p1 = va(O, V(110 - 215 * e, -20 + 46 * Math.sin(Math.PI * e))); a1 = Ph(t, 1.4, 1.6) * (1 - Ph(t, 3.05, 3.25)); dn = t > 1.62; }
@@ -484,9 +519,9 @@ function buildPages() {
             SetRip(r1, t < 2 ? cS : V(40, -40), t < 2 ? Ph(t, 0.7, 1.25) : Ph(t, 4.85, 5.4));
         };
     }
-    // 9 小人：拎起來會亂晃、放到地圖上會跳下去；在街景裡往前走，他站著、粒子從前面吹到後面
+    // 10 小人：拎起來會亂晃、放到地圖上會跳下去、越來越小，縮到不見就到了；在街景裡往前走，他也面對我們往前走
     {
-        const p = NewPage('拖小人', '打開地圖，螢幕上方會出現小人。\n把他拎起來，放到地圖或模型上，\n他就會跳下去，走進那裡的街景。\n在街景裡往前走，光點往他後面跑。', 8.6);
+        const p = NewPage('拖小人', '打開地圖，螢幕上方會出現小人。\n把他拎起來，放到地圖或模型上，\n他就會跳下去，走進那裡的街景。\n在街景裡往前走，他會跟著走。', 8.2);
         const s = p.stage, mp = SNode(s), mc = V(0, -86), mh = 220;
         scatter(mp, mc, 440, mh + 30, 12);
         const rnd = Rng(4);
@@ -496,26 +531,25 @@ function buildPages() {
         const pg = SNode(s), man = Dd(pg, 'man', 6.5, W); man.pos = V(0, 60);                 // 腳在 pg 的位置
         const toastB = SBox(s, V(0, 130), V(230, 56), 28, W), toastT = SText(s, '走進街景…', 24, W, V(0, 130));
         const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
-        const home = V(0, mc[1] + mh / 2 - 8), drop = va(mc, V(38, 8)), LIFT = 40, T1 = 4.3, T2 = 6.3;      // T1＝放開、T2＝已經在街景裡
+        const home = V(0, mc[1] + mh / 2 - 8), drop = va(mc, V(38, 8)), LIFT = 40, T1 = 4.3, T2 = 5.75;      // T1＝放開、T2＝落地＝已經在街景裡
         const swing = t => heldPose(Math.floor(t * MAN_FPS), 34 * Math.sin((t - 2.6) * 4.6) * Ph(t, 2.6, 2.9), 16 * Math.sin((t - 2.6) * 4.6 - 0.8), 0.9), back = swing(T1);
         p.tick = t => {
             const go = t >= T2, held = t >= 2.6 && t < T1, a = va(home, V(0, 40)), b = vs(drop, V(0, LIFT)), c = V(190, 20); let fp, fa, dn = false;
-            man.wind = go ? 1 + (t - T2) * 0.9 : 0;
             if (t < 2.6) { fp = Mv(t, 2.0, 2.45, V(190, 60), a); fa = Ph(t, 1.95, 2.15); }
             else if (held) { const u = Ez(Ph(t, 2.7, T1 - 0.1)); fp = va(va(vm(a, (1 - u) * (1 - u)), vm(c, 2 * (1 - u) * u)), vm(b, u * u)); fa = 1; dn = true; }
             else { fp = b; fa = 1 - Ph(t, T1 + 0.1, T1 + 0.4); }
             SetFg(f, fp, fa, dn);
             if (held) { man.pose = swing(t); pg.pos = va(fp, V(0, LIFT * Ph(t, 2.6, 2.8))); pg.scale = 1.12; man.col = W.slice(); }
-            else if (t >= T1 && !go) { const q = jumpAt(Math.min(t - T1, JUMP_LEN), back); man.pose = q.pose; pg.pos = va(drop, V(0, q.h)); pg.scale = 1.12 * q.s; man.col = Al(W, 1 - Ph(t, T1 + JUMP_LEN + 0.05, T1 + JUMP_LEN + 0.25)); }
-            else if (go) { man.pose = null; pg.pos = V(0, -150); pg.scale = 1.4; man.col = Al(W, Ph(t, T2, T2 + 0.2)); }
+            else if (t >= T1 && !go) { const q = jumpAt(t - T1, T2 - T1, back); man.pose = q.pose; pg.pos = va(drop, V(0, q.h)); pg.scale = 1.12 * Math.max(q.s, 0.001); man.col = Al(W, Ph(q.s, 0.01, 0.06)); }
+            else if (go) { man.pose = gaitPose((t - T2) * 1.15, 180, 0, 1); pg.pos = V(0, -150); pg.scale = 1.4; man.col = Al(W, Ph(t, T2 + 0.05, T2 + 0.25)); }
             else { man.pose = null; pg.pos = home; pg.scale = 1; man.col = W.slice(); }
-            mp.alpha = 1 - Ph(t, T2 - 0.35, T2); rd.alpha = Ph(t, T2 - 0.15, T2 + 0.15);
+            mp.alpha = 1 - Ph(t, T2 - 0.25, T2); rd.alpha = Ph(t, T2, T2 + 0.3);
             for (let k = 0; k < 4; k++) { const d = 1 + (((k - (t - T2) * 0.9) % 4) + 4) % 4 * 1.3, x = 290 / d, al = 0.8 * Ph(d, 1, 1.4) * (1 - Ph(d, 4.6, 6.2)); SetSeg(ls[k], V(-x, 60 - 250 / d), V(-x, 60 + 150 / d)); SetSeg(ls[k + 4], V(x, 60 - 250 / d), V(x, 60 + 150 / d)); SetA(ls[k], al); SetA(ls[k + 4], al); }
-            SetRip(rip, drop, Ph(t, T1 + 0.98, T1 + 1.6));
-            const tk = Ph(t, T1 + 0.9, T1 + 1.1) * (1 - Ph(t, T2 - 0.3, T2)); SetA(toastB, tk); SetA(toastT, tk);
+            SetRip(rip, drop, Ph(t, T2, T2 + 0.5));
+            const tk = Ph(t, T1 + 0.3, T1 + 0.5) * (1 - Ph(t, T2 - 0.2, T2)); SetA(toastB, tk); SetA(toastT, tk);
         };
     }
-    // 10 收起：四邊都一樣，往那一邊滑
+    // 11 收起：四邊都一樣，往那一邊滑
     {
         const p = NewPage('收起成一條線', '四邊都能收：往那一邊滑，就滑出去，\n只剩一條線；同一邊的東西一起收。\n下面的按鈕列展開時，要滑兩次。\n點那條線（或往回滑），就拉出來。', 6.4);
         const s = p.stage, dk = SNode(s);
@@ -643,12 +677,12 @@ export function makeTutorial({ el, H, onOpen }) {
     function close() { if (!on) return; on = false; shut(false); H.double(); }
     // 教學開著的時候，後面的按鈕不能按、鍵盤也選不到
     function shut(v) { document.body.classList.toggle('dz-tuton', v); for (const e of document.body.children) if (e !== ov && e.classList.contains('dz')) e.inert = v; }
-    function go(d) {
-        if (anim === 1) return;
+    function go(d, slide) {                                         // slide＝滑過去的（重一點）；按鈕＝一般的一下。每一下都要震
+        if (anim === 1) { if (!slide) H.touch(); return; }
         const n = page + d;
         if (n >= pages.length) { close(); anim = 3; return; }       // 最後一頁往下一頁：看完了，關掉
-        if (n < 0) { anim = 3; return; }                            // 第一頁再往前：彈回去
-        dir = d; anim = 1; H.tick();
+        if (n < 0) { anim = 3; H.touch(); return; }                 // 第一頁再往前：彈回去
+        dir = d; anim = 1; slide ? H.swipe() : H.tap();
     }
     function step(d) { if (drag || now() - dragEnd < 0.15) return; go(d); }   // 剛剛是拖曳放開，不算按鈕
     btn.addEventListener('click', open);
@@ -667,7 +701,7 @@ export function makeTutorial({ el, H, onOpen }) {
     }
     pn.addEventListener('pointerdown', e => {
         if (fid !== null) return;
-        fid = e.pointerId; sx = e.clientX; sy = e.clientY; lastX = e.clientX; lastT = now(); vel = 0; drag = false; edgeBuzz = false;
+        if (!e.target.closest('button')) H.touch(); fid = e.pointerId; sx = e.clientX; sy = e.clientY; lastX = e.clientX; lastT = now(); vel = 0; drag = false; edgeBuzz = false;
     });
     addEventListener('pointermove', e => {
         if (e.pointerId !== fid || !on) return;
@@ -689,7 +723,7 @@ export function makeTutorial({ el, H, onOpen }) {
         drag = false; dragEnd = now();
         const d = off < 0 ? 1 : -1, fling = Math.abs(vel) > 700 && Math.sign(vel) === -d;   // 甩一下也算
         offV = vel;
-        if (!cancel && (Math.abs(off) > w * 0.22 || fling)) go(d); else anim = 3;
+        if (!cancel && (Math.abs(off) > w * 0.22 || fling)) go(d, true); else anim = 3;
     };
     addEventListener('pointerup', e => up(e, false)); addEventListener('pointercancel', e => up(e, true));
 
