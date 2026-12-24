@@ -17,7 +17,7 @@ import { UMIN, UMAX } from './tutorial.js';
 import { icon } from './icons.js';
 import { show } from './demo.js';
 
-const PREF_VER = 6;
+const PREF_VER = 7;
 const f = Math.fround;
 const clamp = (x, a, b) => Math.min(Math.max(x, a), b);
 const clamp01 = x => clamp(x, 0, 1);

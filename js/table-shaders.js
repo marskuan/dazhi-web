@@ -34,7 +34,7 @@ vec4 PlanZone(vec2 real)
     return z / max(dot(z, vec4(1.0)), 1e-4);
 }
 // 色彩（調光面板）：色相（度）、彩度（倍）、白平衡（−1 冷～＋1 暖）
-uniform float _DzHue, _DzSat, _DzTemp;
+uniform float _DzHue, _DzSat, _DzTemp, _DzLookS;      // LookS＝模型的預設樣子彩度是幾成 − 1；街景有自己的一份，不吃這個
 // 動態：六種模式的權重。_DzModeA＝(呼吸, 游動, 漩渦, 上升)　_DzModeB＝(波紋, 閃爍, –, –)
 uniform vec4 _DzModeA, _DzModeB;
 uniform float _DzMotAmp, _DzMotT, _DzSwimScale, _DzBreathPeriod;      // MotT＝動態走到第幾秒（速度滑桿累計出來的）
@@ -112,8 +112,9 @@ vec3 GradeP(vec3 c, vec3 p)   // p＝（白平衡、色相、彩度）
     float a = radians(p.y), ca = cos(a), sa = sin(a);
     vec3 k = vec3(0.57735, 0.57735, 0.57735);
     c = c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
-    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = max(mix(vec3(l, l, l), c, max(p.z, 0.0)), 0.0);
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722)), s = max(p.z, 0.0), L = 1.0 + _DzLookS;
+    s = s <= 1.0 ? s * L : L + (s - 1.0) * (2.0 - L);      // 模型的預設樣子比較淡：滑桿的 100% ＝ L（table.js 的 LOOK.sat）、200% 還是最濃
+    c = max(mix(vec3(l, l, l), c, s), 0.0);
     return c;
 }
 

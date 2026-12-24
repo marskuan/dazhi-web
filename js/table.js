@@ -353,6 +353,10 @@ export const tablePrm = {
 //   （滑桿的 100% 還是「現在的大直」：街景、天空、看得到幾顆星不跟著變）
 //   顏色＝三種光和絲霧先套好影片的白平衡、色相、彩度；可以是負的，跟原本一樣最後才夾到 0
 const VIDEO = { home: [-0.2074, 0.6274, 0.9387], shop: [0.4693, 0.4124, 1.2236], tower: [1.0662, 0.8297, 0.8422], silk: [-0.3889, 0.4393, 0.8767] };
+// 12-24 使用者：「我希望我截圖的是對準模型的預設值」。那張截圖的設定：亮度 167%、線條 29%、柔焦 37%、彩度約 52%、隨機配色（住家 166°／95、店面 212°／50、高樓 355°／88）
+//   → 跟上面一樣直接當成模型新的 100%、「原本」：街景、天空、看得到幾顆星不跟著變；「我的設計」和 DEMO 還是用自己原本的。App 的 DzSplatParams.LOOK_* 是同一組數字，改要一起改
+//   顏色＝VIDEO 換好顏色（sky.js 的 PaintC）；彩度在著色器的 GradeP 乘，之後按「隨機」、調色相也一樣淡
+const LOOK = { home: [0.0021, 0.8449, 0.5119], shop: [0.2834, 0.6097, 1.1337], tower: [1.8066, 0.0260, 0.0675], silk: [0.0018, 0.7204, 0.4364], gain: 1.67, sat: 0.52 };
 //   亮度：線條只是把光分到線上去，不是多出來的光 → 線條調多少，整體都一樣亮。[沒有線條時的亮度, 線條每 100% 多出幾倍的光]（量的）
 const GAIN = { T21: [0.0503, 1.905], M50: [0.0437, 0.895] };
 
@@ -380,15 +384,15 @@ export function applyTableParams() {
     U._DzSize = p.size; U._DzSizeVar = p.sizeVar;
     U._DzWaveStr = p.waveStr; U._DzWavePeriod = p.wavePeriod; U._DzFlow = p.flow;
     U._DzCityLight = p.cityLight; U._DzTimeOverride = p.timeOverride;
-    const look = p.style === 1 ? 1 - p.show : 0, g = GAIN[p.model] || GAIN.T21, C = (a, b) => [0, 1, 2].map(i => a[i] + (b[i] - a[i]) * look);
-    U._DzColHome = [...C(p.colHome, VIDEO.home), 1]; U._DzColShop = [...C(p.colShop, VIDEO.shop), 1]; U._DzColTower = [...C(p.colTower, VIDEO.tower), 1];      // 只有桌上模型用（街景用的是真實燈色）
-    U._DzPxK = p.pxK; U._DzBR = p.brightMul * (1 + (g[0] * (1 + p.cam) / (1 + g[1] * p.line) - 1) * look); U._DzWL = p.waveLen; U._DzMeter = p.meter;
+    const look = p.style === 1 ? 1 - p.show : 0, g = GAIN[p.model] || GAIN.T21, now = look * (1 - p.calm), C = (a, k) => [0, 1, 2].map(i => { const v = a[i] + (VIDEO[k][i] - a[i]) * look; return v + (LOOK[k][i] - v) * now; });      // now＝截圖那組樣子套幾成（我的設計、DEMO 用原本的）
+    U._DzColHome = [...C(p.colHome, 'home'), 1]; U._DzColShop = [...C(p.colShop, 'shop'), 1]; U._DzColTower = [...C(p.colTower, 'tower'), 1]; U._DzLookS = (LOOK.sat - 1) * now;      // 只有桌上模型用（街景用的是真實燈色）
+    U._DzPxK = p.pxK; U._DzBR = p.brightMul * (1 + (g[0] * (1 + p.cam) * (1 + (LOOK.gain - 1) * now) / (1 + g[1] * p.line) - 1) * look); U._DzWL = p.waveLen; U._DzMeter = p.meter;
     U._DzGlow = p.glow; U._DzGlowSize = p.glowSize; U._DzStreak = p.streak; U._DzLine = p.line;
     U._DzGlowMix = [p.glowMix[0], p.glowMix[1], 0, 0];
     p.motionMode = clamp(Math.round(p.motionMode) || 0, 0, 5);
     if (!Modes.init) Modes.snap(); else Modes.push();
     U._DzMotAmp = p.motAmp; U._DzMotT = p.timeOverride >= 0 ? p.timeOverride * p.motSpeed : Modes.t; U._DzSwimScale = p.swimScale; U._DzBreathPeriod = p.breathPeriod;
-    U._DzSilk = p.silk * (1 - p.calm); U._DzSilkLen = p.silkLen; U._DzSilkCol = [...C(p.silkCol, VIDEO.silk), 1];
+    U._DzSilk = p.silk * (1 - p.calm); U._DzSilkLen = p.silkLen; U._DzSilkCol = [...C(p.silkCol, 'silk'), 1];
 }
 
 // 風格（DzSplatParams.套用風格）：整組外觀一次換掉（只改表現：顏色、粒子粗細、柔光、動態；不加也不減物件）
@@ -400,7 +404,7 @@ export const STYLES = [
     // 深藍→紫→白的極細粒子，亮的地方偏白紫、散開的地方偏藍，外圍是圓的柔光
     { name: '藍紫絲霧', set: {
         colHome: [0.20, 0.34, 1.0], colShop: [0.58, 0.34, 1.0], colTower: [0.88, 0.90, 1.0], silkCol: [0.06, 0.14, 0.85],
-        size: 1.0, sizeVar: 0.5, glow: 2.4, glowSize: 2.4, streak: 0, line: 1.6, motionMode: 1, motAmp: 1, silk: 1, silkLen: 230, brightMul: 3.2 } },
+        size: 1.0, sizeVar: 0.5, glow: 0.37, glowSize: 2.4, streak: 0, line: 0.29, motionMode: 1, motAmp: 1, silk: 1, silkLen: 230, brightMul: 3.2 } },
 ];
 export function applyStyle(name) {                       // 名稱（'原本'、'藍紫絲霧'）或編號（0、1）
     const i = typeof name === 'number' ? clamp(Math.round(name), 0, STYLES.length - 1) : STYLES.findIndex(s => s.name === name);
