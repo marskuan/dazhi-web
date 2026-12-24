@@ -1,6 +1,6 @@
 // 辨識的背景執行緒：C++ 引擎（WebAssembly）。找關鍵點的 AI 在另一條（ar.net.js），用專線問它
 //   一張畫面怎麼走（什麼時候看 AI、什麼時候在背景核對）寫在 dzm-engine.js 的 Flow，Node 測試跑的是同一份
-import createDzm from '../vendor/dzm9/dzm.mjs';
+import createDzm from '../vendor/dzm10/dzm.mjs';
 import { Engine, Flow, MODELS } from './dzm-engine.js';
 import { fetchBytes as getBytes, NETLOG } from './net.js';
 
