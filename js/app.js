@@ -676,6 +676,7 @@ function frameAt(now) {
     gl.depthMask(false); if (low) fsDraw(P.skyFast, { uSkyLow: low.col }); else fsDraw(P.sky);
 
     if (pl) {
+        if (day > 0) real.dusk(U._DzDay, camU);
         st.fxIn += dt;
         if (st.leave > 0) st.leave = Math.min(st.leave + dt / 0.5, 1);         // DEMO 換地方：先散開（0.5 秒），到了新的地方再聚起來
         const dm = ui.demo, enterMix = Math.max(EnterMix(st.fxIn), dm ? dm.fly : 0, st.leave > 0 ? s01(st.leave) : 0), fxT = tNow % 600;

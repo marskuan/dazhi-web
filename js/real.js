@@ -49,7 +49,7 @@ void main()
     oC = vec4(Cub(uv), uPhoK.y);
 }`;
 
-const SCRIM_FS = HEAD + `in vec2 vUV; out vec4 oC; uniform float uK, uTop; void main() { float t = 1.0 - vUV.y; oC = vec4(0.0, 0.0, 0.0, uK * max(0.66 * (1.0 - smoothstep(0.0, uTop, t)), 0.42 * (1.0 - smoothstep(0.05, 0.34, vUV.y)))); }`;
+const SCRIM_FS = HEAD + `in vec2 vUV; out vec4 oC; uniform float uK, uTop, uFlat; void main() { float t = 1.0 - vUV.y; oC = vec4(0.0, 0.0, 0.0, max(uFlat, uK * max(0.66 * (1.0 - smoothstep(0.0, uTop, t)), 0.42 * (1.0 - smoothstep(0.05, 0.34, vUV.y))))); }`;
 
 export class RealScene {
     // app＝主程式給的：far(眼睛)＝背景執行緒算遠景、ground()＝這個視窗的地面、tris(位置, 站著不動)＝把地面送去畫
@@ -82,7 +82,9 @@ export class RealScene {
     free(pl) { if (pl.real) { this.gl.deleteTexture(pl.real); pl.real = null; } if (pl.far) { this.gl.deleteTexture(pl.far.t); pl.far = null; } pl.gone = true; }
     // 上下緣壓暗一點：白色的細線（刻度、指南針、三角形）在亮的天空和路面上才看得清楚
     // 上緣、下緣壓暗一點：白色的細線和字在亮的天空上才看得到。top＝小人和小地圖 [看得到幾成, 到畫面多高]：開著的時候往下多壓一段
-    scrim(a, cam, top) { const gl = this.gl; this.G.use(gl, this.prog('原貌：上下緣', DIR_VS, SCRIM_FS), this.U, this.T, { ...cam, uK: a, uTop: 0.18 + (Math.min(Math.max(1.9 * top[1], 0.18), 0.95) - 0.18) * top[0] }); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(this.vao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null); }
+    scrim(a, cam, top, flat = 0) { const gl = this.gl; this.G.use(gl, this.prog('原貌：上下緣', DIR_VS, SCRIM_FS), this.U, this.T, { ...cam, uK: a, uFlat: flat, uTop: 0.18 + (Math.min(Math.max(1.9 * top[1], 0.18), 0.95) - 0.18) * top[0] }); gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(this.vao); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null); }
+    // 夜空先退掉：滑桿前半段夜空慢慢暗下去、白天慢慢亮起來（像天亮），不然夜空會透過半透明的房子露出來，地平線那裡有一條硬硬的橫線
+    dusk(a, cam) { this.scrim(0, cam, [0, 0.1], a); }
     // 白天的街道。站著：A 一張；走路：A＝出發地、B＝目的地，鏡頭各離它們 wa、wb 公尺，B 慢慢蓋上來（b＝蓋上去幾成）
     drawStreet(A, wa, a, B, wb, b, camU) {
         const w = B ? b / Math.max(a, 1e-4) : 0, gl = this.gl;

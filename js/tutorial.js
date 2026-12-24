@@ -319,7 +319,7 @@ function buildPages() {
     }
     // 4 看原貌：按一下，光點變成白天真實的樣子；拉桿往左推就慢慢變回光點
     {
-        const p = NewPage('看原貌', '按「原貌」，光點會變成白天真實的樣子：\n房子、道路和樹，都在真正的位置。\n有照片的街道，看到的就是實景照片。\n拉桿往左推，就慢慢變回光點。', 6.2);
+        const p = NewPage('看原貌', '按「原貌」，光點變成白天真實的樣子：\n房子、道路和樹，都在真正的位置。\n有照片的街道，看到的就是實景照片。\n拉桿往左推，就慢慢變回光點。', 6.2);
         const s = p.stage, gy = -104, real = SNode(s), rnd = Rng(9), dts = [], X0 = -236, X1 = 92, by = -178;
         SetSeg(SLine(s, 3, Al(W, 0.5)), V(-272, gy), V(150, gy));
         for (const b of BLD) {
@@ -529,7 +529,7 @@ function buildPages() {
         const rd = SNode(s), vp = V(0, 60); SetSeg(SLine(rd, 3, Al(W, 0.25)), V(-300, 60), V(300, 60)); SetSeg(SLine(rd, 4, Al(W, 0.8)), vp, V(-300, -240)); SetSeg(SLine(rd, 4, Al(W, 0.8)), vp, V(300, -240));
         const ls = []; for (let i = 0; i < 8; i++) ls.push(SLine(rd, 3, W));
         const pg = SNode(s), man = Dd(pg, 'man', 6.5, W); man.pos = V(0, 60);                 // 腳在 pg 的位置
-        const toastB = SBox(s, V(0, 130), V(230, 56), 28, W), toastT = SText(s, '走進街景…', 24, W, V(0, 130));
+        const toastB = SBox(s, V(0, 176), V(230, 44), 22, W), toastT = SText(s, '走進街景…', 24, W, V(0, 176));      // 比他跳到最高的時候再高一點，不會疊到
         const rip = SRing(s, V(0, 0), 40, W), f = SFinger(s);
         const home = V(0, mc[1] + mh / 2 - 8), drop = va(mc, V(38, 8)), LIFT = 40, T1 = 4.3, T2 = 5.75;      // T1＝放開、T2＝落地＝已經在街景裡
         const swing = t => heldPose(Math.floor(t * MAN_FPS), 34 * Math.sin((t - 2.6) * 4.6) * Ph(t, 2.6, 2.9), 16 * Math.sin((t - 2.6) * 4.6 - 0.8), 0.9), back = swing(T1);
