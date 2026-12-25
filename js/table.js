@@ -306,6 +306,25 @@ export function groupTris(o) {
     o.idx = idx; return at;
 }
 
+// 下載來的光點排成要畫的樣子。純計算，慢的手機要算一兩秒 → 在背景執行緒算（table.worker.js），主畫面（相機）不用停；背景開不起來才在這裡算
+export function arrange(pts, mesh, four) {
+    const m = buildTableMeshes(pts), o = parseOccluder(mesh), r = orderByRand(m, four), triAt = four ? groupTris(o) : null;
+    return { n: m.n, total: m.total, segments: m.segments, o, r, triAt };
+}
+function openArranger() {
+    try {
+        const w = new Worker(new URL('./table.worker.js', import.meta.url), { type: 'module' }); let up;
+        const open = new Promise(res => { up = res; }), out = new Promise((res, rej) => { w.onmessage = e => e.data === 'open' ? up(true) : res(e.data); w.onerror = e => { up(false); rej(new Error(e.message || '出錯')); }; }); out.catch(() => { });
+        const calc = async (pts, mesh, four) => {
+            try {
+                if (!await Promise.race([open, new Promise(r => setTimeout(r, 4000))])) throw new Error('開不起來');      // 只等它開起來；開起來以後在算的，慢也等它（主畫面照常）
+                w.postMessage({ pts, mesh, four }); return await out;
+            } catch (e) { w.terminate(); console.warn('光點的排列改在主畫面算', e); return arrange(pts, mesh, four); } finally { w.terminate(); }
+        };
+        calc.stop = () => w.terminate(); return calc;
+    } catch { return async (...a) => arrange(...a); }
+}
+
 // ================================================================ DzSplatParams：所有參數、風格、六種動態
 //   欄位名＝原本中文欄位名的英文（旁邊註解原名和 Inspector 的範圍）；預設值＝C# 欄位的初始值
 //   密度、亮度、白平衡、彩度、色相、三個顏色放在 sky.js 的 prm（那邊的 applyParams() 會送）：這裡只是轉接過去，不另外存一份
@@ -584,15 +603,14 @@ export class Table {
         };
         // 一格只算一次（table-shaders.js 的 DOT_VS 那一段）；很舊、畫不了的顯示卡用原本的畫法（畫面一樣，比較慢）
         this.once = once && gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] >= 64;
-        if (this.once) try {
+        if (this.once) {
             const S = ['tP', 'tC'];
             Object.assign(this.P, {
                 sim: G.program(gl, SH.SIM_VS, SH.SIM_FS, '桌上光點（算）', S), simL: G.program(gl, SH.SIML_VS, SH.SIM_FS, '桌上線條（算）', S),
                 dot: G.program(gl, SH.DOT_VS, SH.DOT_FS, '桌上光點'), dotG: G.program(gl, SH.DOT_VS, SH.DOTG_FS, '桌上光點柔焦層'),
                 lineQ: G.program(gl, SH.LINEQ_VS, SH.LINE2_FS, '桌上線條'), lineG: G.program(gl, SH.LINEG_VS, SH.LINES_FS, '桌上線條柔焦層'),
             });
-        } catch (e) { console.warn('桌上光點改用原本的畫法', e); this.once = false; }
-        if (!this.once) this._oldWay();
+        } else this._oldWay();
         this.quad = gl.createVertexArray();
         // 小圖優先用半精度浮點（Unity：ARGBHalf），不能畫進去就退回 8 位元
         this.half = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
@@ -613,14 +631,22 @@ export class Table {
         });
     }
 
+    // 畫模型要用的著色器都先編好（一支一支來，中間畫面照常）。「一格只算一次」的那幾支編不起來：換原本的畫法
+    async _compiled() {
+        const gl = this.gl, G = this.G, S = ['sim', 'simL', 'dot', 'dotG', 'lineQ', 'lineG'];
+        if (this.once) try { for (const k of S) await G.ready(gl, this.P[k]); } catch (e) { if (e.stale) throw e; console.warn('桌上光點改用原本的畫法', e); for (const k of S) delete this.P[k]; this._oldWay(); }
+        for (const [k, q] of Object.entries(this.P)) if (k !== 'zone') await G.ready(gl, q);
+    }
+
     // 光點＋遮擋，建好所有緩衝。T21＝原本那一塊；M50＝新的四塊 A1 A2 B1 B2（C:/Android/glow_50/tools 產生，格式和座標都一樣）
-    async load(base = 'data/', onStatus, model = 'T21') {
+    load(...a) { return this.loading ??= this._load(...a).catch(e => { this.loading = null; throw e; }); }      // 同一份不會載兩次；失敗了可以再叫一次
+    async _load(base = 'data/', onStatus, model = 'T21') {
         const gl = this.gl;
         onStatus?.('載入桌上模型的光點…');
-        const get = fetchBytes;
-        const [pts, mesh] = await Promise.all([get(base + FILES[model] + '_pts.bytes'), get(base + FILES[model] + (model === 'T21' ? '_mesh.bytes' : '_occ.bytes'))]);
+        const get = fetchBytes, four = model !== 'T21', calc = openArranger();      // 下載的時候就先把背景執行緒開好
+        const [pts, mesh] = await Promise.all([get(base + FILES[model] + '_pts.bytes'), get(base + FILES[model] + (model === 'T21' ? '_mesh.bytes' : '_occ.bytes'))]).catch(e => { calc.stop?.(); throw e; });
         onStatus?.('生成光點…');
-        const m = buildTableMeshes(pts), o = parseOccluder(mesh), four = model !== 'T21', r = orderByRand(m, four), triAt = four ? groupTris(o) : null; m.splat = m.lines = null;
+        const { o, r, triAt, ...m } = await calc(pts, mesh, four); await this._compiled();
         const buf = (data, use = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, use); return b; };
         const A = (loc, n, type, stride, off, div) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, false, stride, off); gl.vertexAttribDivisor(loc, div); };
         const VAO = f => { const v = gl.createVertexArray(); gl.bindVertexArray(v); f(); return v; };
@@ -774,7 +800,7 @@ export class Table {
         const rd = cut(this.splat), rs = lineOn ? cut(this.lines) : [], nd = sum(rd), ns = sum(rs);
         this.cur = { cam, ex, nd, ns, rd, rs, m11, gs };
         if (!this.once) return;
-        this.ring ^= 1;
+        this.ring ^= 1; if (!this.tried) for (let i = 0; i < 9 && gl.getError(); i++);      // 下面第一次會檢查有沒有出錯：別的地方留下來的先清掉
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.tiny); gl.viewport(0, 0, 1, 1); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
         gl.enable(gl.RASTERIZER_DISCARD);
         for (const [pr, o, r, k] of [[P.sim, this.splat, rd, 1], [P.simL, this.lines, rs, 2]]) {

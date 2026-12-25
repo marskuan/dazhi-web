@@ -6,33 +6,56 @@ export function makeGL(canvas) {
     return gl;
 }
 
-export function program(gl, vsSrc, fsSrc, name = '', keep = null) {      // keep＝頂點程式算好要存起來的東西（transform feedback）
-    const mk = (type, src) => {
-        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-            const log = gl.getShaderInfoLog(s) || '';
-            const m = /ERROR: \d+:(\d+)/.exec(log); let ctx = '';
-            if (m) { const ln = +m[1], L = src.split('\n'); ctx = '\n' + L.slice(Math.max(0, ln - 3), ln + 2).map((t, i) => (Math.max(0, ln - 3) + i + 1) + ': ' + t).join('\n'); }
-            throw new Error('著色器編譯失敗 [' + name + (type === gl.VERTEX_SHADER ? ' 頂點' : ' 像素') + ']\n' + log + ctx);
-        }
-        return s;
-    };
-    const p = gl.createProgram();
-    gl.attachShader(p, mk(gl.VERTEX_SHADER, vsSrc)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fsSrc));
-    if (keep) gl.transformFeedbackVaryings(p, keep, gl.INTERLEAVED_ATTRIBS);
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('著色器連結失敗 [' + name + ']\n' + gl.getProgramInfoLog(p));
-    const uni = [];
-    const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-    let unit = 0;
-    for (let i = 0; i < n; i++) {
-        const a = gl.getActiveUniform(p, i);
-        const nm = a.name.replace(/\[0\]$/, '');
-        const u = { name: nm, type: a.type, size: a.size, loc: gl.getUniformLocation(p, a.name) };
-        if (a.type === gl.SAMPLER_2D) u.unit = unit++;
-        uni.push(u);
+// 著色器：叫 program() 只是排隊，用到的那一刻才編；其他的每一格編一支（pump）。以前一打開就把 30 幾支全部編完才做別的事，慢的手機上相機要多等好幾秒才出現
+//   瀏覽器會自己在背景編的（KHR_parallel_shader_compile），編好了才去拿，主畫面不用等；不會的就一格一支
+const fast = [], slow = [], fly = []; let late = false, par, era = 0;
+export function lateOn(on) { late = on; }                              // 這之後排進來的不急（街景才用得到的），最後再編
+export function first(q) { const i = fast.indexOf(q); if (i > 0) fast.unshift(...fast.splice(i, 1)); }
+export function clearQueue() { era++; fast.length = slow.length = fly.length = 0; par = undefined; late = false; }      // 顯示卡資源被收回：還在排的都不算數了
+const compiled = (gl, q) => { if (par === undefined) par = gl.getExtension('KHR_parallel_shader_compile'); return !par || gl.getProgramParameter(q._p, par.COMPLETION_STATUS_KHR); };
+class Prog {
+    constructor(gl, vs, fs, name, keep) { Object.assign(this, { gl, src: [vs, fs], name, keep, missing: new Set(), era, _p: null, _s: null, _uni: null }); }
+    get p() { this.make(); return this._p; }
+    get uni() { return this._uni || this.make(); }
+    start() {                                                          // 送出去編，不等
+        if (this._p) return; const gl = this.gl, p = this._p = gl.createProgram();
+        this._s = this.src.map((src, i) => { const s = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER); gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); return s; });
+        if (this.keep) gl.transformFeedbackVaryings(p, this.keep, gl.INTERLEAVED_ATTRIBS);
+        gl.linkProgram(p);
     }
-    return { p, uni, name, missing: new Set() };
+    make() {                                                           // 要用了：編好、檢查、記下有哪些參數
+        if (this._uni) return this._uni; this.start(); const gl = this.gl, p = this._p;
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+            if (gl.isContextLost()) return [];                         // 不是編錯，是顯示卡資源被收回：等一下會整份重建
+            this.src.forEach((src, i) => {
+                const s = this._s[i]; if (gl.getShaderParameter(s, gl.COMPILE_STATUS)) return;
+                const log = gl.getShaderInfoLog(s) || '', m = /ERROR: \d+:(\d+)/.exec(log); let ctx = '';
+                if (m) { const ln = +m[1], L = src.split('\n'); ctx = '\n' + L.slice(Math.max(0, ln - 3), ln + 2).map((t, k) => (Math.max(0, ln - 3) + k + 1) + ': ' + t).join('\n'); }
+                throw new Error('著色器編譯失敗 [' + this.name + (i ? ' 像素' : ' 頂點') + ']\n' + log + ctx);
+            });
+            throw new Error('著色器連結失敗 [' + this.name + ']\n' + gl.getProgramInfoLog(p));
+        }
+        const uni = [], n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); let unit = 0;
+        for (let i = 0; i < n; i++) {
+            const a = gl.getActiveUniform(p, i), u = { name: a.name.replace(/\[0\]$/, ''), type: a.type, size: a.size, loc: gl.getUniformLocation(p, a.name) };
+            if (a.type === gl.SAMPLER_2D) u.unit = unit++;
+            uni.push(u);
+        }
+        return this._uni = uni;
+    }
+}
+export function program(gl, vsSrc, fsSrc, name = '', keep = null) {     // keep＝頂點程式算好要存起來的東西（transform feedback）
+    const q = new Prog(gl, vsSrc, fsSrc, name, keep); (late ? slow : fast).push(q); return q;
+}
+// 每一格畫完叫一次
+export function pump(gl) {
+    for (let i = fly.length; i--;) if (fly[i]._uni || compiled(gl, fly[i])) { fly.splice(i, 1)[0].make(); if (!par) break; }
+    while (fly.length < (par ? 4 : 1) && (fast.length || slow.length)) { const q = fast.shift() || slow.shift(); if (!q._uni) { q.start(); fly.push(q); } }
+}
+// 等到這一支編好（中間畫面照常）
+export async function ready(gl, q) {
+    const same = () => { if (q.era !== era) throw Object.assign(new Error('顯示卡資源被收回過，這一份不算數了'), { stale: true }); };
+    same(); q.start(); do { await new Promise(r => setTimeout(r, 0)); same(); } while (!q._uni && !compiled(gl, q)); q.make();
 }
 
 // 用這個著色器：每個用到的參數先找 extra、再找 U、貼圖找 T（都是照名稱）

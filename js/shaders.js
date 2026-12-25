@@ -566,4 +566,13 @@ void main()
     vec3 lo = c * 12.92, hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
     oC = vec4(mix(lo, hi, step(vec3(0.0031308), c)), 1.0);
 }`;
+// 換畫面的淡入淡出：uTex＝上一個畫面，蓋在新的上面、越來越透明（uA）。uM＝現在螢幕上的一點 → 在那張的哪裡（手機轉多少就移多少），那張外面的接著鏡射一小段、很快淡掉（不會拉出一條一條的線）；uL＝1 是相機畫面，要換成顯示用的顏色
+export const OVER_FS = HEAD + `
+in vec2 vUV; out vec4 oC; uniform sampler2D uTex; uniform mat3 uM; uniform float uA, uL;
+void main()
+{
+    vec3 q = uM * vec3(vUV * 2.0 - 1.0, 1.0); vec2 p = q.xy / max(q.z, 1e-3), o = max(abs(p) - 1.0, 0.0); vec3 c = textureLod(uTex, p * 0.5 + 0.5, 0.0).rgb;
+    if (uL > 0.5) c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+    oC = vec4(c, q.z > 0.0 ? uA * (1.0 - smoothstep(0.0, 0.3, max(o.x, o.y))) : 0.0);
+}`;
 export const PRESENT_FS = HEAD + PRESENT, LENS_FS = HEAD + '#define LENS\n' + PRESENT;

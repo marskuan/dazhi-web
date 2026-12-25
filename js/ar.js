@@ -31,12 +31,12 @@ export class AR {
         this.c2d = document.createElement('canvas'); this.ctx = this.c2d.getContext('2d', { willReadFrequently: true });
         this.onStatus = () => { }; this.edges = null; this.showEdges = false; this.sensor = 'gyro';
         this.zoom = 1; this.pan = [0, 0];                         // 兩指放大（App 的 DzZoom）：畫面點 s＝原本的點 u × zoom ＋ pan（0…1、y 朝上）
-        this.pieces = 15; this.pm = null; this.focT = 0;          // pieces：新四塊現在看得到哪幾片（1 A1、2 A2、4 B1、8 B2）
+        this.pieces = 15; this.pm = null; this.focT = 0; this.hold = 0; this.onGrant = null;          // pieces：新四塊現在看得到哪幾片（1 A1、2 A2、4 B1、8 B2）
     }
     // 顯示卡上的東西（被收回之後會再呼叫一次）
     initGPU() {
         const gl = this.gl;
-        this.pVideo = G.program(gl, FS_VS, VIDEO_FS, '相機畫面'); this.pEdge = G.program(gl, EDGE_VS, EDGE_FS, '模型輪廓');
+        this.pVideo = G.program(gl, FS_VS, VIDEO_FS, '相機畫面'); this.pEdge = G.program(gl, EDGE_VS, EDGE_FS, '模型輪廓'); G.first(this.pVideo);      // 相機畫面第一個編
         this.quad = gl.createVertexArray();
         this.texA = this._tex(); this.texB = this._tex();          // texA＝正在顯示的、texB＝送去辨識中的
     }
@@ -102,13 +102,13 @@ export class AR {
 
     // ---- 手機方向 → 相機到世界的旋轉（OpenCV 相機軸、世界 y 朝上、沒有位移）＋世界的「上」在相機座標的方向
     async askOrientation() {   // iPhone 要在使用者按按鈕的當下問
-        try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) return (await DeviceOrientationEvent.requestPermission()) === 'granted'; } catch (e) { return false; }
+        try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) { const ok = (await DeviceOrientationEvent.requestPermission()) === 'granted'; if (ok) this.onGrant?.(); return ok; } } catch (e) { return false; }
         return true;
     }
     // 一打開就自動開相機的時候不能問（要手指點下去才行）：第一次碰畫面再問。沒有方向感測器也認得到，只是手歪著拿比較難認
     askLater() {
         if (this.asked || typeof DeviceOrientationEvent === 'undefined' || !DeviceOrientationEvent.requestPermission) return; this.asked = true;
-        DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted' && !this.dead) this._listenOrientation(); }, () => { this.asked = false; });      // 被擋掉（不算點下去）：下一次碰再問
+        DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted' && !this.dead) { this._listenOrientation(); this.onGrant?.(); } }, () => { this.asked = false; });      // 被擋掉（不算點下去）：下一次碰再問
     }
     _listenOrientation() {
         if (this.oriFn) removeEventListener('deviceorientation', this.oriFn);
@@ -134,6 +134,7 @@ export class AR {
         if (this.rec) return this._tickRec();
         const v = this.video; if (!v || v.readyState < 2 || !v.videoWidth) return;
         if (v.videoWidth !== this.vw || v.videoHeight !== this.vh) {
+            if (this.vw) { this.sent.clear(); this.hold = performance.now() + 400; }      // 手機轉過來了：還在算的那一張是舊的大小，不要用；等 0.4 秒畫面穩了再認（App 也是）
             this.vw = v.videoWidth; this.vh = v.videoHeight;
             const s = 640 / Math.max(this.vw, this.vh);
             this.w = Math.round(this.vw * s); this.h = Math.round(this.vh * s); this.c2d.width = this.w; this.c2d.height = this.h;
@@ -141,8 +142,8 @@ export class AR {
             this.pose = null;
         }
         const live = !this.pose;      // 還沒認到：顯示即時畫面
-        if (live) { gl.bindTexture(gl.TEXTURE_2D, this.texA); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, v); this.shownSize = [this.vw, this.vh]; }
-        if (!this.ready || this.busy) return;
+        if (live) this.grab();
+        if (!this.ready || this.busy || performance.now() < this.hold) return;
         // 同一刻的畫面：一份留在顯示卡（之後顯示用）、一份縮小成灰階給引擎
         gl.bindTexture(gl.TEXTURE_2D, this.texB); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, v);
         this.ctx.drawImage(v, 0, 0, this.w, this.h);
@@ -150,6 +151,11 @@ export class AR {
         for (let i = 0, j = 0; i < n; i++, j += 4) gray[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
         const s = this.sensor === 'off' ? { T: null, up: null } : this._sensor();
         this._send(gray, s.T && this.sensor === 'gyro' ? s.T : null, s.T && this.sensor === 'gyro' ? 2 : 0, s.up, performance.now() / 1000, [this.vw, this.vh]);
+    }
+    // 相機現在的畫面放上來（還沒認到的時候，和換到「抬頭看星空」淡出的那 0.6 秒）
+    grab() {
+        const gl = this.gl, v = this.video; if (!v || v.readyState < 2 || !v.videoWidth) return false;
+        gl.bindTexture(gl.TEXTURE_2D, this.texA); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, v); this.shownSize = [v.videoWidth, v.videoHeight]; return true;
     }
     _tickRec() {
         const r = this.rec, gl = this.gl;
@@ -194,7 +200,7 @@ export class AR {
         if (m.pieces !== undefined && m.state !== 0) this.pieces = m.pieces || 15;
         if (this.sure) this._each(m);
         if (m.f && m.state === 1) { if (!had) this.focT = now; else this._focSave(m.f, now); } else this.focT = now;      // 連續追蹤 4 秒才算數
-        if (this.pose || this.rec || had) { const t = this.texA; this.texA = this.texB; this.texB = t; this.shownSize = s.size; }   // 顯示剛算完的那一張
+        if ((this.sure || this.alpha <= 0) && (this.pose || this.rec || had)) { const t = this.texA; this.texA = this.texB; this.texB = t; this.shownSize = s.size; }   // 顯示剛算完的那一張。光點正在淡掉（位置停在最後確定的那一張）的時候畫面也先停住，不然光點會跟模型錯開
     }
     // 每一片自己的位置：主要那組（＝m.R／m.t）的幾片是 null，沒拼在一起的那幾片存「多出來的位置」（光點座標、直排 4×4，給 table.setPieces）。剛不見的那片留在最後的地方淡掉
     _each(m) {
@@ -238,6 +244,8 @@ export class AR {
         gl.bindVertexArray(this.quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
         if (!this.seen && this.shownSize[0] > 1) { this.seen = true; document.body.classList.remove('cam0'); }      // 從這一張開始由這裡畫，一打開先放著的那個影片收起來
     }
+    // 畫面的半個視角（正切）：橫、直
+    tan(cw, ch) { const [sx, sy] = this.cover(cw, ch), z = this.zoom; return this.fx ? [this.w * sx / (2 * this.fx * z), this.h * sy / (2 * this.fy * z)] : null; }
     // 現在顯示的那一張的相機（給光點的著色器用；世界＝光點座標，x 東、y 上、z 北，單位＝實體公尺）
     camera(cw, ch, near = 0.01, far = 20) {
         const p = this.pose; if (!p) return null;

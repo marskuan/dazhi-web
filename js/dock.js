@@ -368,7 +368,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const chip = el('div', 'dz dz-panel', null, '<i></i><span></span>'); chip.id = 'dz-chip';
     const toastEl = el('div', 'dz dz-panel'); toastEl.id = 'dz-toast';
     let letGo = null, held = 0;                                               // 正在拖的滑桿（呼叫＝放開）、現在按著幾根手指
-    let open = null, wide = false, wideT = 0, L = null, lastTouch = now(), chipHideAt = -1, skyHide = false, toastUntil = 0, chipA = 1, skyA = 0, toastA = 0;
+    let open = null, wide = false, wideT = 0, L = null, lastTouch = now(), chipHideAt = -1, skyHide = false, upOnly = false, toastUntil = 0, chipA = 1, skyA = 0, toastA = 0;
 
     for (const g of groups) {
         const b = el('button', 'dz-btn' + (g.tog || g.real ? ' tg' : ''), dock); b.type = 'button';
@@ -475,7 +475,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     const isOn = g => !!g.tog && !g.rand && (g.info ? D.target > 0.5 : g.map ? mapOn : g.plan ? Plan.On && !Plan.Diagram : Plan.Diagram);   // 規劃圖開著時看不到我的設計 → 不亮
     // 說明框拉開時，下面放不放得下現在開著的滑桿卡／地圖（都沒有就只看按鈕列）：中間要空 M；直拿開地圖時，小人站在它們中間，也要算
     function roomy() {
-        const u = U(), pt = innerHeight > innerWidth, on = mapOn && !mapHid(), big = on && mapBig > 0, low = open ? open.card.offsetHeight / u : big ? bigH() : on && pt && flat() ? MH : -M;
+        const u = U(), pt = innerHeight > innerWidth, on = mapOn && !upOnly && !mapHid(), big = on && mapBig > 0, low = open ? open.card.offsetHeight / u : big ? bigH() : on && pt && flat() ? MH : -M;
         return D.baseY + info.offsetHeight / u + M + (on && !open ? (big ? MAN_H : pt ? 124 + M : 0) : 0) <= (innerHeight - saTop - saB) / u - 2 * M - (wide ? L.h1 : L.h0) - low + 1;
     }
     // 收起來：滑桿卡關掉、按鈕列回到一排
@@ -516,12 +516,14 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     // 下方按鈕列的排法（DzControlUI.Relayout／LayoutDock）：畫面正下方中間，平常只有一排
     //   直拿：展開時其餘的長在上面一排，兩排一樣多、一格對一格：模型 5＋5、街景 4＋4；框一樣寬，格子照顆數平分
     //   橫拿：模型第一排 6 顆（多放得下彩度）、街景 4 顆，展開時往左右兩邊各長 2 顆，還是一排、第一排的位置也不變
-    let lastSize = '', dockSky = false, DH = PADY + CH;
+    //   抬頭看星空（還沒走進街景，upOnly）：只有亮度、我的設計、顏色、大小、隨機，五顆一排，不用展開
+    let lastSize = '', dockSky = false, dockUp = false, DH = PADY + CH;
     function layout() {
-        const avail = innerWidth / U() - 2 * M, vis = groups.filter(g => dockSky ? !hideInSky(g) : !g.info), by = n => vis.find(g => g.name === n);
+        const avail = innerWidth / U() - 2 * M, vis = groups.filter(g => dockSky ? !hideInSky(g) && !(dockUp && (g.map || g.real || g.info)) : !g.info), by = n => vis.find(g => g.name === n);
         const each = (k, w = avail) => (w - RING * k) / (k + 1) + RING;        // k 顆放一排，左右每個空都一樣大時，一顆佔多寬
         const stack = each(vis.length) < 150;                                 // 一排放不下全部 → 展開時疊成兩排
-        const main = R1.map(by).filter(g => g && !((stack || dockSky) && g.name === '顏色')), rest = R2.map(by).filter(g => g && !main.includes(g));
+        const main = R1.map(by).filter(g => g && !((dockSky ? !dockUp : stack) && g.name === '顏色')), rest = R2.map(by).filter(g => g && !main.includes(g));
+        if (vis.length <= 6) main.push(...rest.splice(0));
         const n = main.length, r = rest.length, cell = stack ? each(n, Math.min(avail, 6 * CELL - RING)) : Math.min(CELL, each(n + r)), half = r >> 1;
         const put = (g, x, row) => { g.btn.style.left = `calc(50% + ${x - cell / 2} * var(--u))`; g.btn.style.width = `calc(${cell} * var(--u))`; g.btn.style.bottom = Math.round(CH * row * U()) - 1 + 'px'; };   // 整數像素：上下兩排的字距才會一樣
         main.forEach((g, k) => put(g, (k - (n - 1) / 2) * cell, 0));
@@ -574,7 +576,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     function tickToast(t, dt) {
         toastA = moveTo(toastA, t < toastUntil ? 1 : 0, dt * (t < toastUntil ? 10 : 3)); toastEl.style.opacity = toastA; if (toastA <= 0) { toastY = 0; return; } if (toastY && t >= toastUntil) return;      // 淡出的時候留在原地
         const u = U(), h = toastEl.offsetHeight / 2, mid = innerHeight / 2 - 60 * u;
-        const low = innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapBig ? 2 * M + DH + bigH() + MAN_H : skyHide ? 3 * M + DH + GOH : M + DH) * u;
+        const low = innerHeight - saB - (open ? 2 * M + DH + open.card.offsetHeight / u : mapBig ? 2 * M + DH + bigH() + MAN_H : skyHide && !upOnly ? 3 * M + DH + GOH : M + DH) * u;
         const top = saTop + (M + (topHid ? 0 : skyHide ? (innerHeight > innerWidth ? 2 : 1) : Math.max(1, topRows())) * (HT + M)) * u, y = Math.min(mid, low - M * u - h);
         let to = y - h < top ? mid : y;                                      // 上面也沒位子（橫拿開大地圖）就留在中間
         if (MAN.jump && Math.abs(pegX - innerWidth / 2) < toastEl.offsetWidth / 2 + 80 * u && to + h > pegSlot - 300 * u && to - h < pegSlot + G * u) {
@@ -693,7 +695,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         if (nw !== was) H.heavy(); else H.swipe();
         D.target = nw ? 1 : 0; if (nw) makeRoom();
     };
-    const makeRoom = () => { if (mapOn && mapBig && !roomy()) mapBig = 0; if (mapOn && !roomy()) { mapOn = false; refresh(); } };   // 放不下就先把大地圖縮回去，再不行才收地圖
+    const makeRoom = () => { if (mapOn && mapBig && !roomy()) mapBig = 0; if (mapOn && !upOnly && !roomy()) { mapOn = false; refresh(); } };   // 放不下就先把大地圖縮回去，再不行才收地圖
     hit.addEventListener('pointerup', dEnd); hit.addEventListener('pointercancel', dEnd);
 
     let streetFromTable = false;
@@ -705,7 +707,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         D.baseY = pt && eW ? next + HT + M : next;
         info.classList.toggle('side', !pt); info.style.width = pt ? `calc(${Math.min(W - 2 * M, 996)} * var(--u))` : '';
         T.half = clamp(W / 2 - Math.max(saL, saR) / U() - 2 * M - HT - (pt ? 0 : eW), 200, 700); tape.style.width = `calc(${T.half * 2} * var(--u))`;   // 左右都離旁邊的東西 42
-        if (D.target > 0.5 && (open || mapOn) && !roomy()) D.target = 0;      // 轉成橫的之後放不下
+        if (D.target > 0.5 && (open || mapOn && !upOnly) && !roomy()) D.target = 0;      // 轉成橫的之後放不下
     }
 
     // ---------------------------------------------------------------- 收起：畫面四邊，同一邊的東西一起滑走，只留一條線（0.62 上下、0.72 四邊）
@@ -780,7 +782,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
     eats(exit);
     function tickFold(dt) {
         const sp = dt / 0.28;
-        dockTuck = !open && !dockHid && (skyHide && !mapOn && D.target > 0.5 && !roomy() || mapOn && mapBig > 0 && innerWidth > innerHeight && mapRoom(0) < 560);   // 後半：橫拿比較矮，地圖放大時按鈕列先收成一條線，地圖才夠大
+        dockTuck = !open && !dockHid && (skyHide && (!mapOn || upOnly) && D.target > 0.5 && !roomy() || mapOn && mapBig > 0 && innerWidth > innerHeight && mapRoom(0) < 560);   // 後半：橫拿比較矮，地圖放大時按鈕列先收成一條線，地圖才夠大
         dockHT = moveTo(dockHT, dockHid || dockTuck ? 1 : 0, sp); topHT = moveTo(topHT, topHid ? 1 : 0, sp); rightHT = moveTo(rightHT, rightHid ? 1 : 0, sp); leftHT = moveTo(leftHT, leftHid ? 1 : 0, sp);
         const kd = sm(dockHT), kt = sm(topHT);
         // 畫面很矮（手機橫拿、有網址列）時，高的滑桿卡會碰到上面那一排：標題、狀態先淡掉，卡片收起來就回來
@@ -797,7 +799,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         tline2.style.opacity = kt; tline2.style.pointerEvents = kt > 0.5 ? 'auto' : 'none'; tline2.style.visibility = kt > 0 ? '' : 'hidden';
         // 左右的線：地圖在那一邊、收著的時候才有；兩條一樣高（街景左邊的線是說明框的，本來就在）
         const ly = `translateY(calc(${D.baseY + info.offsetHeight / U() / 2 - 100} * var(--u) + ${saTop}px))`;
-        for (const [e, a] of [[rline, mapOn && !flat() ? sm(rightHT) : 0], [lline, mapOn && !skyHide ? sm(leftHT) : 0]]) { e.style.opacity = a; e.style.pointerEvents = a > 0.5 ? 'auto' : 'none'; e.style.visibility = a > 0 ? '' : 'hidden'; e.style.transform = ly; }
+        for (const [e, a] of [[rline, mapOn && !upOnly && !flat() ? sm(rightHT) : 0], [lline, mapOn && !skyHide ? sm(leftHT) : 0]]) { e.style.opacity = a; e.style.pointerEvents = a > 0.5 ? 'auto' : 'none'; e.style.visibility = a > 0 ? '' : 'hidden'; e.style.transform = ly; }
         // 往前走的箭頭：街景裡才有；滑桿、大地圖開著、正在走、說明框長到碰到它的時候先不出來，跟按鈕列一起收。學會了就不再出現
         const meet = D.target > 0.5 && D.baseY + info.offsetHeight / U() + G > (innerHeight - saTop - saB) / U() - 2 * M - DH - GOH;
         goA = moveTo(goA, skyHide && canGo && !goKnow && !open && !(mapOn && mapBig) && !meet ? 1 : 0, dt * 5); const ga = goA * (1 - kd);
@@ -1160,7 +1162,7 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         MAN.key = key; if (manCv.width !== W) manCv.width = manCv.height = W; manCx.setTransform(1, 0, 0, 1, 0, 0); manCx.clearRect(0, 0, W, W); manCx.setTransform(mk, 0, 0, -mk, W / 2, W / 2); drawMan(manCx, manLines(P), no, C.t);
     }
     function tickMap(dt) {
-        const tableMode = !skyHide, pose = mapPose?.() || null, u = U(), pt = innerHeight > innerWidth, vis = mapOn && doc.body.dataset.mode !== 'start', kL = sm(leftHT), kR = sm(rightHT);
+        const tableMode = !skyHide, pose = mapPose?.() || null, u = U(), pt = innerHeight > innerWidth, vis = mapOn && !upOnly && doc.body.dataset.mode !== 'start', kL = sm(leftHT), kR = sm(rightHT);
         if (mapBig && !MAN.jump && (!vis || open || mapWas !== tableMode)) mapBig = 0; mapWas = tableMode;      // 進出街景：地球儀先縮回去
         if (vis) { ensureMap(); ensure3D(); if (mapBig && m3 && m3Wait) { m3Wait = false; toastUntil = 0; } }
         // 小人站哪裡：平常在螢幕上方正中間（上面那些框的下面）；地球儀開著時站在它頂上；拖著時跟著手指
@@ -1235,12 +1237,12 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         const t = now(), dt = Math.min(t - lastT, 0.1); lastT = t;
         tickDemo(t, dt); tickDesign();
         tickToast(t, dt); if (LK.on && toastEl.textContent !== LOOK_TXT) LK.on = false;      // 換成別的提示了
-        if ((Real.k > 0.5) !== dayUI) { dayUI = Real.k > 0.5; doc.body.style.setProperty('--skl', dayUI ? C.t : C.d); }      // 原貌：天空是亮的，刻度尺和指北針的灰線換成白的才看得到
+        if ((Real.k > 0.5 && !upOnly) !== dayUI) { dayUI = !dayUI; doc.body.style.setProperty('--skl', dayUI ? C.t : C.d); }      // 原貌：天空是亮的，刻度尺和指北針的灰線換成白的才看得到
         if (held) lastTouch = t;                                               // 手指還按著：不算放著不動
         if (t - lastTouch > 12 && (open || wide)) close();                    // 放著不動 12 秒才自己收回一排
         if (chipHideAt > 0 && t > chipHideAt) { chip.classList.remove('on'); chipHideAt = -1; }
         if ((D.target > 0.5) !== infoOn) { infoOn = !infoOn; refresh(); }       // 說明框也會被白線拉開、往左撥收起、放不下自己收：「說明」那顆跟著亮、滅
-        if (dockSky !== skyHide) { dockSky = skyHide; close(); wideT = 0; layout(); skyLayout(); }
+        if (dockSky !== skyHide || dockUp !== upOnly) { dockSky = skyHide; dockUp = upOnly; close(); wideT = 0; layout(); skyLayout(); }
         if (wideT !== (wide ? 1 : 0)) { wideT = moveTo(wideT, wide ? 1 : 0, dt / 0.28); applyWide(); }
         if (innerWidth + 'x' + innerHeight !== lastSize) { layout(); skyLayout(); }   // 轉向、或視窗大小變了（分割畫面、摺疊機、電腦拉視窗）都重排
         chipA = moveTo(chipA, skyHide ? 0 : 1, dt * 4);
@@ -1311,10 +1313,12 @@ export function makeUI({ store: useStore = true, onExit, onClose, mapPose, mapLi
         get mapTop() { return [Math.max(pegA, m3A), (IS.y + IS.h) / innerHeight]; },      // 小人／小地圖現在看得到幾成、到畫面多高的地方（原貌的亮天空要跟著壓暗一點，白線才看得清楚）
         get open() { return !!open; }, get wide() { return wide; },
         get demo() { return demo && demo.s ? { fly: demo.s.fly * sm(demo.k), touch: demo.s.touch, k: demo.k } : null; },        // 0.73 DEMO 開著：街景要散開多少、模型上那根自己動的手指
-        set skyHide(v) { skyHide = !!v; }, set canGo(v) { canGo = !!v; },
+        set skyHide(v) { skyHide = !!v; if (!v) upOnly = false; }, set canGo(v) { canGo = !!v; },
         // 街景：說明框的內容（HTML）、刻度尺／指北針每幀、進場（刻度尺從中間往兩邊展開）
         setInfo(html) { if (info.innerHTML !== html) info.innerHTML = html; },
-        enterStreet(fromTable) { streetFromTable = !!fromTable; setGoKnow(false); T.intro = 0; T.has = false; D.open = D.target = D.vel = 0; skyLayout(); },   // 說明框一開始收著
+        // fromTable＝從模型進來的（有「回到模型」）、sky＝還沒走進街景，只是抬頭看星空
+        enterStreet(fromTable, sky = false) { streetFromTable = !!fromTable; upOnly = !!sky; setGoKnow(false); T.intro = 0; T.has = false; D.open = D.target = D.vel = 0; skyLayout(); },   // 說明框一開始收著
+        turnStreet(on) { streetFromTable = on; upOnly = !on; skyLayout(); },      // DEMO：抬頭看星空 ↔ 街景，畫面沒有換，只換按鈕
         tick(heading, dt) { tapeTick(heading, dt); },
     };
 }

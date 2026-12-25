@@ -396,7 +396,8 @@ function buildPages() {
     }
     // 7 抬頭看星空
     {
-        const p = NewPage('抬頭看星空', '先走進街景，再抬頭看天空：\n把手機往天上舉，\n或用手指把畫面往下拖，\n就會看到站的地方真正看得到的星空。', 5.2);
+        const p = NewPage('抬頭看星空', '', 5.2);
+        Object.defineProperty(p, 'body', { get: () => window.__phone && window.__ori && document.getElementById('dz-cam')?.classList.contains('on') ? '把手機往天上舉，仰角超過 30°，\n就會看到站的地方真正看得到的星空；\n放下來，就回到模型。\n在街景裡也可以抬頭看。' : '先走進街景，再抬頭看天空：\n把手機往天上舉，\n或用手指把畫面往下拖，\n就會看到站的地方真正看得到的星空。' });      // 相機開著、收得到手機的方向：跟 App 一樣，不用先走進街景；不然要先走進去
         const s = p.stage, gy = -150, P0 = V(-150, -70);
         SetSeg(SLine(s, 3, Al(W, 0.5)), V(-280, gy), V(280, gy));
         const lights = [], rnd = Rng(11);
