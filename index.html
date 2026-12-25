@@ -37,7 +37,10 @@
         try { m = main(await md.enumerateDevices(), t.label); } catch (e) { }
         if (!m || m.label === t.label || m.deviceId === (t.getSettings().deviceId || m.deviceId)) return s;
         t.stop();                                            // 先關再開：有的手機一次只能開一顆
-        try { s = await ask({ deviceId: { exact: m.deviceId } }); try { localStorage.setItem('dz_cam', m.deviceId); } catch (e) { } return s; } catch (e) { return ask({}); }      // 換不過去：用原本那顆
+        for (var i = 0; i < 4; i++) {                        // 剛關掉的鏡頭有的手機要等一下才開得起來：隔半秒再試；換不過去就用原本那顆
+            try { s = await ask(i < 2 ? { deviceId: { exact: m.deviceId } } : {}); if (i < 2) try { localStorage.setItem('dz_cam', m.deviceId); } catch (e) { } return s; }
+            catch (e) { if (i === 3) throw e; await new Promise(function (r) { setTimeout(r, 500); }); }
+        }
     };
     if (!window.__auto || !md || !md.getUserMedia) return;
     window.__cam0 = window.__openCam();
