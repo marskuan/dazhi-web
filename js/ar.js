@@ -73,10 +73,10 @@ export class AR {
     async _openCamera() {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('這個瀏覽器開不了相機（要用 https 或 localhost）');
         const first = window.__cam0; window.__cam0 = null;         // 手機一打開網頁就先要的那一次（index.html）：接著用
-        const stream = await (first || navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } }));
+        const stream = await (first || window.__openCam());        // 挑主鏡頭（不要超廣角）也在 index.html
         if (this.dead) { stream.getTracks().forEach(t => t.stop()); throw new Error('相機已經關掉'); }      // 鏡頭還沒開好就按了關
         const v = document.getElementById('cam0') || document.createElement('video'); v.playsInline = true; v.muted = true; if (v.srcObject !== stream) v.srcObject = stream;
-        this.stream = stream; await v.play(); this.video = v; if (this.dead) { stream.getTracks().forEach(t => t.stop()); throw new Error('相機已經關掉'); }
+        this.lens = stream.getVideoTracks()[0]?.label || ''; this.stream = stream; await v.play(); this.video = v; if (this.dead) { stream.getTracks().forEach(t => t.stop()); throw new Error('相機已經關掉'); }
         this._listenOrientation();
     }
     async _openRec(url) {
@@ -178,7 +178,7 @@ export class AR {
         this.worker.postMessage({ type: 'frame', id, gray: gray.buffer, w: this.w, h: this.h, fx: this.fx, fy: this.fy, cx: this.cx, cy: this.cy, f0: this._focal0(), T, vio, up, ts }, [gray.buffer]);
     }
     // 焦距（網頁問不到，引擎看著模型自己校正）：這支手機、這種畫面大小上次校正好的，下次從那裡開始
-    _focKey() { return 'dz_foc_' + Math.max(this.vw, this.vh) + 'x' + Math.min(this.vw, this.vh); }
+    _focKey() { return 'dz_foc_' + (/(\d+),/.exec(this.lens || '')?.[1] ?? '') + '_' + Math.max(this.vw, this.vh) + 'x' + Math.min(this.vw, this.vh); }      // 每一顆鏡頭分開記
     _focal0() { if (this.rec) return 0; try { const k = +localStorage.getItem(this._focKey()); return k > 0.7 && k < 1.4 ? k * this.fx : 0; } catch (e) { return 0; } }
     _focSave(f, now) {
         if (this.rec || now - this.focT < 4000) return; this.focT = now;

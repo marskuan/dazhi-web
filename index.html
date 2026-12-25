@@ -22,8 +22,25 @@
     var q = new URLSearchParams(location.search), md = navigator.mediaDevices, v = document.getElementById('cam0');
     window.__phone = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0;
     window.__auto = q.has('cam') || window.__phone && !['nocam', 'rec', 'shot', 'x', 'street'].some(function (k) { return q.has(k); });
+    // 後鏡頭有好幾顆的手機（三星 S23…）：只說「要後鏡頭」會拿到超廣角，模型小一半、視角也不對，認不到 → 換成主鏡頭，記住是哪一顆，下次直接開
+    //   主鏡頭＝Android 編號最小的後鏡頭（camera2 0）；iPhone 只有拿到超廣角或望遠的時候，才換成名字最普通的那顆。鏡頭的名字要允許之後才看得到
+    var ask = function (id) { return md.getUserMedia({ audio: false, video: Object.assign({ facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } }, id) }); };
+    var main = function (list, now) {
+        var n = function (d) { var m = /camera2?\s*(\d+),\s*facing back/i.exec(d.label); return m ? +m[1] : 1e9; }, a = list.filter(function (d) { return d.kind === 'videoinput' && d.deviceId; });
+        var b = a.filter(function (d) { return n(d) < 1e9; }).sort(function (x, y) { return n(x) - n(y); })[0]; if (b) return b;
+        return /ultra.?wide|telephoto|超廣角|超广角|望遠|長焦|长焦/i.test(now) ? a.find(function (d) { return /^(back|rear|背面|後置|后置)\s?(camera|相機|相机|鏡頭|镜头)$/i.test(d.label); }) : null;
+    };
+    window.__openCam = async function () {
+        var id = ''; try { id = localStorage.getItem('dz_cam') || ''; } catch (e) { }
+        var s = await ask(id ? { deviceId: { ideal: id } } : {}), t = s.getVideoTracks()[0], m = null;
+        if (/camera2?\s*0,\s*facing back/i.test(t.label)) return s;             // 已經是主鏡頭
+        try { m = main(await md.enumerateDevices(), t.label); } catch (e) { }
+        if (!m || m.label === t.label || m.deviceId === (t.getSettings().deviceId || m.deviceId)) return s;
+        t.stop();                                            // 先關再開：有的手機一次只能開一顆
+        try { s = await ask({ deviceId: { exact: m.deviceId } }); try { localStorage.setItem('dz_cam', m.deviceId); } catch (e) { } return s; } catch (e) { return ask({}); }      // 換不過去：用原本那顆
+    };
     if (!window.__auto || !md || !md.getUserMedia) return;
-    window.__cam0 = md.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } });
+    window.__cam0 = window.__openCam();
     window.__cam0.then(function (s) { v.srcObject = s; return v.play(); }).then(function () { document.body.classList.add('cam0'); }).catch(function () { });
 })();
 </script>

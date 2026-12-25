@@ -176,7 +176,7 @@ async function camOn(press) {                                         // press�
         if (Q.has('sensor')) a.sensor = Q.get('sensor');
         a.onStatus = () => { };
         const go = a.start({ rec: Q.get('rec'), model: MODEL }); go.catch(() => { });      // 辨識的資料馬上開始下載，不用等相機
-        if (!Q.has('rec')) { await a.openCam(); if (a.dead) return; st.arPending = null; ar = a; st.camWas = true; if (PHONE) oriListen(); showTable(); TM.mark('看到相機畫面'); }
+        if (!Q.has('rec')) { await a.openCam(); if (a.dead) return; st.arPending = null; ar = a; st.camWas = true; if (PHONE) oriListen(); showTable(); TM.mark('看到相機畫面 ' + a.lens); }
         await go; if (a.dead) return;
         st.arPending = null; ar = a; TM.mark('辨識可以用', a.dl);
     } catch (e) {
