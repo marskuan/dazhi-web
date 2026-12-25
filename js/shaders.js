@@ -147,6 +147,7 @@ out vec4 vP;               // 圓心（像素）、1／半邊、半徑
 out mediump vec4 vC;       // 調好色的顏色（正常亮度）、立體明暗的強度（很小的粒子沒有）
 out mediump vec3 vA, vB;   // 亮面和暗面跟它差多少（一次、二次項）：像素那邊照明暗內插，不用每個像素重新調色
 out mediump vec4 vL;       // 光從哪邊來（畫面的右、上、朝鏡頭）、整個圓是球的幾倍大（邊緣多半個像素）
+const float WAY = 2.2;     // 走路時讓出多寬的路（半徑，公尺）
 vec3 OctDir(float code)
 {
     float iv = floor(code / 32.0 + 0.01), iu = code - iv * 32.0;
@@ -203,6 +204,7 @@ void main()
     float isLp = step(8.5, type) * step(type, 9.5);                          // 0.72 路燈的光暈：aE＝種類、亮度、離燈多遠（1＝光暈的邊）
     if (!(type < 3.5 || isWin + isLp > 0.5)) return;
     float isGS = step(2.5, type) * step(type, 3.5);
+    float isGnd = step(1.5, type) * step(type, 2.5), bed = isGnd * step(gCopy, 6.5);       // 0.86 腳邊的地面：前面幾份鋪著，其餘的會飄
     float nFar = isWin > 0.5 ? -aE.z : (isGS + isLp > 0.5 ? -aE.w : 0.0), isFar = step(0.5, nFar);      // 0.78 遠景（far.js）：畫 nFar 份、不太飄；沒亮的窗不畫
     if (isFar > 0.5 && (gCopy > nFar - 0.5 || (isWin > 0.5 && (aE.w > _DzStreetWin.w || _DzBright < 1e-3)))) return;
     vec3 ov = aV;
@@ -212,6 +214,11 @@ void main()
         vec2 j = vec2(fract(sin(dot(hp, vec3(27.619, 57.583, 13.771))) * 35114.2371), fract(sin(dot(hp, vec3(71.137, 23.917, 49.311))) * 18732.9173));
         ov += (aA * (j.x * 2.0 - 1.0) + aB * (j.y * 2.0 - 1.0)) * 1.7;
     }
+    if (isGnd > 0.5)
+    {   // 腳邊：13 份平均分散在它那一格裡
+        vec2 j = fract(vec2(fract(sin(dot(aV, vec3(27.619, 57.583, 13.771))) * 35114.2371), fract(sin(dot(aV, vec3(71.137, 23.917, 49.311))) * 18732.9173)) + gCopy * vec2(0.7548777, 0.5698403));
+        ov = aV + (aA * (j.x * 2.0 - 1.0) + aB * (j.y * 2.0 - 1.0)) * 1.7;
+    }
     vec3 wc = ov + uObj;
     float d0 = max(length(wc - uCamPos), 0.05);
     CwSet(d0);
@@ -219,17 +226,17 @@ void main()
     float pxk1 = uScreen.y * 0.5 * abs(uP11);
     float t = _DzFx.y, tb = _DzLook.w, farK = ss(45.0, 200.0, d0), wsp = length(_DzFxV.xyz), dk = 0.6 + d0 * 0.015;
     // ---- 看不到的先停（0.74）：大部分的粒子不在畫面裡、現在也沒有在飄，先用最便宜的算式判斷，不用算亂數 ----
-    float ckb = 0.5 + d0 * 0.03, sm = 0.0516 + 0.0312 * d0 + ckb * (0.546 * gPulse + 0.224 * abs(gRip) + 0.483 * gEnv);      // 平常的晃動、波紋推開最多多遠
+    float ckb = 0.5 + d0 * 0.03, sm = 0.0516 + 0.0312 * d0 + ckb * (0.546 * gPulse + 0.224 * abs(gRip) + 0.483 * gEnv) + WAY * wsp;      // 平常的晃動、波紋推開、走路時讓開最多多遠
     float rad = (_DzP3b.w + 0.5) * 1.2 / pxk1;                               // 一顆最大有多大（離鏡頭 1 公尺時）
     vec4 e0 = Edges(wc - uCamPos);
     float gap = min(min(e0.x, e0.y), min(e0.z, e0.w)) + sm + rad * (d0 + sm);          // 小於 0＝不飄的話看不到，差這麼多公尺
     float gWm = sat((1.0 - _DzWalkFade) * 1.6), LX = (mix(2.5, 11.0, aH.x) * ss(0.0, 0.45, _DzFx.x) + gWm * gWm * mix(3.0, 9.0, aH.x)) * dk;      // 進場、走路時最多再飛多遠（下面的 LE、LW）
-    float lz = _DzP3b.z + 0.4 * farK + 0.25 * wsp + 0.30 * gEnv - _DzLook2.y * edge - aH.y, wk = mix(0.55, 1.1, sat(tb)), LM = mix(1.5, 7.5, aH.x) * dk * (isFar > 0.5 ? 0.2 : 1.0), fm = (1.42 + 2.2817 * tb) * (1.0 + rad);      // fm＝飄 1 公尺最多移多遠（下面的 far）
+    float lz = _DzP3b.z + 0.4 * farK + 0.25 * wsp + 0.30 * gEnv - _DzLook2.y * edge - aH.y, wk = mix(0.55, 1.1, sat(tb)), LM = mix(1.5, 7.5, aH.x) * dk * (isFar > 0.5 ? 0.2 : 1.0), fm = 2.84 * (1.0 + rad);      // fm＝飄 1 公尺最多移多遠（下面的 S：每一步最多轉 2 倍，再加離開表面的 0.02）
     if (gap < 0.0 && gap + (LM * sat((lz + wk * _DzP3c.w) * 8.0) + LX) * fm < 0.0) return;       // 浪最高的時候也飄不進來
     float wave = sin(ov.x * 0.160 + ov.z * 0.070 + t * 0.31) + sin(ov.z * 0.210 - ov.y * 0.170 - t * 0.23 + 1.3) + sin(ov.x * 0.060 - ov.z * 0.090 + ov.y * 0.110 + t * 0.17 + 4.1)
                + 0.45 * (sin(ov.x * 0.83 + ov.y * 0.61 + t * 0.37) + sin(ov.z * 0.74 - ov.x * 0.52 - t * 0.29 + 2.0));
     float wv = ss(0.5, 1.9, wave) * _DzP3c.w;
-    float loose = sat((lz + wk * wv) * 8.0);
+    float loose = sat((lz + wk * wv) * 8.0) * (1.0 - bed);
     if (gap < 0.0 && gap + (LM * loose + LX) * fm < 0.0) return;                                 // 現在的浪飄不進來
     float h1 = fract(sin(dot(hp, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
     float h2 = fract(sin(dot(hp, vec3(39.346, 11.135, 83.155))) * 24634.6345);
@@ -245,46 +252,54 @@ void main()
     float r0 = _DzP3.x * (0.7 + 0.6 * h3);
     float dLod = _DzP3.x * pxk1 / _DzP3.z;
     float rhoT = _DzP3.y * min(1.0, dLod * dLod / (d0 * d0));
-    rhoT *= mix(_DzP3d.y, 1.0, ss(1.5, 12.0, d0));
-    float spE = clamp(max(length(aV), 0.35) * _DzP3.w, 0.04, 12.0);
+    float low = step(wc.y, uCamPos.y);                                       // 比眼睛低：後面沒有天空，縫隙是黑的
+    rhoT *= mix(_DzP3d.y, 1.0, ss(1.5, 12.0, d0)) * mix(1.0, mix(2.5, 1.0, ss(4.0, 14.0, d0)), low);
+    float q0 = 1.0, ln0 = max(length(aV), 0.35);
+    if (wsp > 1e-3 && isGS + isLp < 0.5)
+    {   // 0.86 走路：還沒走到的那個地方，它腳邊很密的那一圈遠遠看過去會疊十幾倍 → 照「站在這麼遠看」的密度留，留下的放大（跟站著看同一面牆一樣密、一樣大）
+        float r1 = ln0 / max(length(aV + uObj - uCamPos), 0.05); q0 = mix(1.0, min(r1 * r1, 1.0), wsp); if (q0 < 0.9999 && gCopy >= q0 * _DzP3b.x - fract(h3 * 57.31)) return;
+    }
+    float spE = clamp(ln0 / sqrt(q0) * _DzP3.w, 0.012, 12.0);
     float kr = mix(rhoT * spE * spE / _DzP3b.x, 1.0, max(isGS, isLp));
+    kr = max(kr, isGnd);
     if (h5 >= min(kr, 1.0) * _DzPt.y * max(_DzPt.w, 1.0) * (gCopy > 0.5 ? gCopyA : 1.0)) return;      // 再亮也不會留的，先不用算
-    float gW = sat((1.0 - _DzWalkFade) * 1.6 - 0.6 * h1);
+    float xW = 1.0 - _DzWalkFade; xW = mix(xW, sat((xW - 0.3) / 0.7), low);      // 走路：眼睛以下的（地面、牆腳）晚一點散、早一點聚，下面才一直是滿的
+    float gW = sat(xW * 1.6 - 0.6 * h1);
     if (gW > 0.995) return;
-    float grow = sqrt(clamp(kr, 1.0, _DzP3b.y)), growF = sqrt(clamp(kr, 1.0, max(_DzP3d.x, 1.0)));
+    float grow = mix(sqrt(clamp(kr, 1.0, _DzP3b.y)), 0.3 * spE / _DzP3.x, isGnd), growF = sqrt(clamp(kr, 1.0, max(_DzP3d.x, 1.0)));
     // ---- 位置（消融）----
-    float dl = 0.38 * h1 + 0.17 * sat(d0 / 120.0);
+    float dl = 0.38 * h1 + 0.17 * sat(d0 / 120.0) + 0.35 * low * step(0.5, nrm.y);      // 地面先聚起來，才不會有一段時間腳下是黑的
     float Dt = ss(dl, dl + 0.45, _DzFx.x);
     vec3 rnd = vec3(h1, h3, fract(h3 * 13.7 + h1 * 7.1)) * 2.0 - 1.0;
     float ph = fract(t / mix(6.0, 14.0, h2) + h1);
     float life = ss(0.0, 0.08, ph) * (1.0 - ss(0.40, 1.0, ph));
-    vec3 wind = vec3(cos(t * 0.045 + 0.8), 0.0, sin(t * 0.045 + 0.8));
     float LA = ph * sqrt(ph) * LM * loose;
     float LE = mix(2.5, 11.0, h3) * Dt * dk;
     float LW = gW * gW * mix(3.0, 9.0, h3) * dk;
     float Lt = LA + LE + LW;
-    vec3 drift = nrm * 0.30 + vec3(0.0, 0.38, 0.0) + wind * 0.35 + rnd * 0.22;
-    // ---- 看不到的到這裡就停 ----
-    //   每一張畫面只看得到不到一成的粒子。這裡用「這一顆最遠可能飄到哪」跟畫面四個邊比，怎麼飄都進不來才跳過 → 畫面跟全部算完一模一樣
-    //   亂流每個方向最多 1.55 × 0.85 × tb、長度最多 2.2817 × tb；走三步，第一步可能被牆面擋回來改方向
-    float far = length(drift) + 2.2817 * tb;
-    vec4 l1 = vec4(uPl[0].w, uPl[1].w, uPl[2].w, uPl[3].w);
-    vec4 reach = Lt * ((Edges(drift) + 1.3175 * tb * l1) * (2.0 / 3.0) + far / 3.0) + sm + rad * (d0 + Lt * far + sm);
-    if (any(lessThan(e0 + reach, vec4(0.0)))) return;
-    vec3 P = ov;
-    if (Lt > 0.003)
+    // ---- 流向：繞著人轉的一道風，加上一團一團的漩渦。永遠在「離人一樣遠」的球面上走，不會往臉上來 ----
+    vec3 rel = wc - uCamPos, u0 = rel / d0, P = ov;
+    float wk0 = max(max(wsp, sat((1.0 - _DzWalkFade) * 4.0)), sat(_DzFx.x * 8.0)), sc = mix(0.9, 0.45, wk0), vc = mix(2.0, 1.4, wk0), S = sc * (1.0 - exp(-Lt * 1.4 / (d0 * sc)));      // sc、vc＝最多轉多少（走路、進場轉少一點：背後的不用一路算到前面來，畫面裡的也不會一下子全飛走）
+    if (gap < 0.0 && gap + (vc + 0.02) * d0 * S * (1.0 + rad) < 0.0) return;         // 真的飄多遠算出來了：還是看不到
+    vec3 wd = wsp > 1e-4 ? _DzFxV.xyz / wsp : vec3(0.0);                      // 走路的方向
+    if (S > 5e-4)
     {
-        float st = Lt / 3.0; vec3 cp = vec3(0.37, 0.61, 0.23) * gCopy;
-        vec3 v1 = Turb(P + cp, t) * (0.85 * tb) + drift;
-        v1 -= nrm * (2.0 * min(dot(v1, nrm), 0.0));
-        P += v1 * st;
-        P += (Turb(P + cp, t) * (0.85 * tb) + drift) * st;
-        P += (Turb(P + cp, t) * (0.85 * tb) + drift) * st;
+        vec3 ax = mix(vec3(rnd.x * 0.18, 1.0, rnd.z * 0.18), wd, wsp), u = u0, of = vec3(0.37, 0.61, 0.23) * gCopy * 0.06; float hs = S / 3.0;
+        for (int i = 0; i < 3; i++) { vec3 v = cross(ax + Turb(u * 5.0 + of, t) * 0.9, u) + (vec3(0.0, 1.0, 0.0) - u * u.y) * 0.12; u = normalize(u + v * (hs * min(1.0, vc * inversesqrt(dot(v, v) + 1e-6)))); }
+        vec3 D = u * d0 - rel;
+        P += D + nrm * max(0.02 * d0 * S - dot(D, nrm), 0.0);
     }
-    vec3 sp = ov * 0.05 + gCopy * 0.37;
+    if (wsp > 1e-3 && low * step(0.5, nrm.y) < 0.5)
+    {   // 走路：光點從路的四周讓開，不會撞到臉。牆上的只沿著表面讓（推進裡面會被擋住）；地面在腳下，不用讓。_DzFxV.w＝讓到前面幾公尺（算好之前牆不開洞）
+        vec3 r1 = rel + P - ov; float al = dot(r1, wd); vec3 q = r1 - wd * al; float pl = max(length(q), 1e-3);
+        q *= WAY * wsp * exp(-pl / WAY) * (1.0 - ss(4.0, 14.0, al)) * (1.0 - ss(_DzFxV.w - 1.0, _DzFxV.w + 0.01, al)) / pl; P += q - nrm * min(dot(q, nrm), 0.0);
+    }
+    vec3 sp = ov * 0.05 + gCopy * (0.37 * (1.0 - bed));
     vec3 flow = vec3(sin(sp.y * 1.7 + sp.z * 1.3 + t * 0.35), sin(sp.z * 1.9 + sp.x * 1.1 + t * 0.29 + 1.7), sin(sp.x * 1.5 + sp.y * 2.3 + t * 0.41 + 3.9));
     vec3 shim = vec3(sin(hp.y * 0.83 + t * 0.9 + h1 * 6.2832), sin(hp.z * 0.71 + t * 0.7 + h2 * 6.2832), sin(hp.x * 0.77 + t * 0.8 + h3 * 6.2832));
-    vec3 pc = wc + nrm * r0 + (P - ov) + (flow * (0.016 + 0.012 * d0) + shim * (0.010 + 0.006 * d0)) * (isFar > 0.5 ? 0.12 : 1.0);
+    vec3 off = (flow * (0.016 + 0.012 * d0) + shim * ((0.010 + 0.006 * d0) * mix(1.0, 0.15, bed))) * (isFar > 0.5 ? 0.12 : 1.0);
+    float dn = dot(off, nrm); off += nrm * ((mix(abs(dn), 0.0, bed) - dn) * max(low, step(0.5, nrm.y)));      // 抖進地面底下的會被地面擋住（一半的粒子就這樣不見）：翻回表面上
+    vec3 pc = wc + nrm * r0 + (P - ov) + off;
     if (gPulse + gEnv + abs(gRip) > 0.001)
     {
         vec3 ow = wc - uCamPos; ow.y = 0.0;
@@ -353,7 +368,7 @@ void main()
             c += Lrgb * (mix(alb, vec3(la), 0.5) + 0.04) * (sp1 * _DzLook.y);
         }
     }
-    c *= _DzBody.z * (0.7 + 0.6 * h2);
+    c *= _DzBody.z * (0.7 + 0.6 * h2) * mix(1.0, min(1.224 - 0.048 * _DzP3b.x, 0.95), bed);      // 鋪著的那幾份暗一點（13 份的時候 0.6）；份數少的時候鋪著的佔比高，就少暗一點 → 腳邊那一圈跟外面一樣亮
     vec3 tm = 1.0 - exp(-c);
     float mx0 = max(tm.r, max(tm.g, tm.b));
     c *= 1.0 + 2.6 * gPulse + 1.0 * max(gRip, 0.0);   // 0.53：1.2／0.5 → 2.6／1.0
@@ -416,25 +431,23 @@ void main()
 }`;
 
 // ---------------------------------------------------------------- 第 8 道：房子＋地面的實體（0.72：只寫深度，不算顏色；一粒一粒的洞跟以前一樣）
+//   0.86 走進來時一粒一粒地出現、走路時在人走的那條路上開洞（光點讓開多少就開多大）；以前每個像素還多算一個 20 公分一格的雜點和遠近，看不到的東西，不算了
 export const P8_VS = HEAD + ST + `
 layout(location = 0) in vec3 aV;
-out vec3 vWp; out vec3 vOp;
-void main() { vWp = aV + uObj; vOp = aV; gl_Position = uVP * vec4(vWp, 1.0); }`;
+out vec4 vQ;                                                                 // 離走的那條線（往哪邊、多遠）、沿著那條線前面幾公尺
+void main() { vec3 w = aV + uObj, r = w - uCamPos, a = _DzFxV.xyz / max(length(_DzFxV.xyz), 1e-4); float al = dot(r, a); vQ = vec4(r - a * al, al); gl_Position = uVP * vec4(w, 1.0); }`;
 export const SOLID_VS = `#version 300 es
 precision highp float; layout(location = 0) in vec3 aV; uniform vec3 uObj; uniform mat4 uVP;
 void main() { gl_Position = uVP * vec4(aV + uObj, 1.0); }`;
 export const SOLID_FS = `#version 300 es
 precision mediump float; out vec4 oC; void main() { oC = vec4(0.0); }`;
 export const P8_FS = HEAD + ST + `
-in vec3 vWp; in vec3 vOp;
+in vec4 vQ;
 out vec4 oC;
 void main()
 {
-    float ign = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
-    vec3 cell = floor(vOp * 5.0);
-    float cn = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-    float hole = sat(_DzFx.z) * (0.10 + 0.55 * ss(45.0, 200.0, length(vWp - uCamPos)));
-    if (1.0 - max(ss(0.0, 0.7, _DzFx.x), hole) * 1.02 - (ign * 0.70 + cn * 0.29) < 0.0) discard;
+    if (_DzFx.x > 0.0 && 1.0 - ss(0.0, 0.7, _DzFx.x) * 1.02 - fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) < 0.0) discard;
+    float wsp = length(_DzFxV.xyz); if (wsp > 1e-3) { float r = 2.2 * wsp * (1.0 - ss(4.0, 14.0, vQ.w)) * (1.0 - ss(_DzFxV.w - 1.0, _DzFxV.w + 0.01, vQ.w)); if (dot(vQ.xyz, vQ.xyz) < r * r && vQ.y > -1.0) discard; }
     oC = vec4(0.0);
 }`;
 

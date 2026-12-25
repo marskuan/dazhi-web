@@ -21,6 +21,7 @@ export class StreetLink {
     enter(o, d) { return this.call('enter', { o, d }); }
     enterHit(h) { return this.call('enterHit', { h }); }
     walk(eye, d, stand, dh, fix, lift) { return this.call('walk', { eye, d, stand, dh, fix, lift }); }
+    clear(a, d, s) { return this.call('clear', { a, d, s }); }           // 往 d 直直走（每公尺升高 s），幾公尺後碰到房子或坡坎
     build(pl) { return this.call('build', { pl }); }
     enterAt(x, z) { return this.call('enterAt', { x, z }); }
     sky(src) { return this.call('sky', { src }); }                       // 天空光照的資料 → 回傳模型正中央那一份；之後 build 都會附上那個位置的（skyT）

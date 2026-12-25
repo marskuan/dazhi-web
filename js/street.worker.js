@@ -7,21 +7,6 @@ import { LoadFar, FarOn, Overlook, HILLTOP } from './far.js';
 import { FarDay } from './farday.js';
 
 const V = v => [v.x, v.y, v.z];
-// Unity 的網格（每片 4 個頂點、每個頂點 40 bytes）→ 網頁版的資料（每顆 40 bytes：中心 3f、軸 a 3h、軸 b 3h、e 4h、顏色＋種類 4 bytes、飄多遠＋容不容易飄 2 個 16 位元）
-function toInst(b) {
-    const n = b.n, out = new ArrayBuffer(n * 40), oi = new Int32Array(out), ou = new Uint16Array(out);
-    const vi = new Int32Array(b.vbuf), vu = new Uint16Array(b.vbuf);
-    const put = (s, q) => {                              // q＝來源第幾片 → s＝寫到第幾顆
-        const f = q * 40, u = q * 80, o = s * 10, w = s * 20;
-        oi[o] = vi[f]; oi[o + 1] = vi[f + 1]; oi[o + 2] = vi[f + 2];
-        ou[w + 6] = vu[u + 8]; ou[w + 7] = vu[u + 9]; ou[w + 8] = vu[u + 10]; ou[w + 9] = vu[u + 12]; ou[w + 10] = vu[u + 13]; ou[w + 11] = vu[u + 14];
-        ou[w + 12] = vu[u + 16]; ou[w + 13] = vu[u + 17]; ou[w + 14] = vu[u + 18]; ou[w + 15] = vu[u + 19];
-        oi[o + 8] = vi[f + 3]; ou[w + 18] = b.h[q * 2]; ou[w + 19] = b.h[q * 2 + 1];
-    };
-    for (let s = 0; s < n; s++) put(s, s);
-    return { inst: out, n, nPt: b.nPt, seg: b.seg };
-}
-
 async function bytes(url, need = true) {
     try { return await fetchBytes(url); } catch (e) { if (need) throw e; return null; }
 }
@@ -104,8 +89,8 @@ async function build(pl) {
             pano = { url, maskUrl }; panoInfo = { yaw: p.yaw, gain: p.gain, who: p.who };
         } catch (e) { console.warn('實景照片讀不到', e); }
     }
-    const t1 = performance.now(), b = S.BuildData(eye, S.BUDGET, pp);
-    const t2 = performance.now(), r = toInst(b), occ = occl(eye), t3 = performance.now();
+    const t1 = performance.now(), b = S.BuildData(eye, S.BUDGET, pp, true);
+    const t2 = performance.now(), r = { inst: b.inst, n: b.n, nPt: b.nPt, seg: b.seg }, occ = occl(eye), t3 = performance.now();
     return {
         ...r, occ, edge: b.edge, spacing: b.A, eye: V(b.eye), stand: pl.stand, kind: pl.kind, houseAt: pl.houseAt || [0, 0, 0], isDefault: !!pl.isDefault, hill: FarOn() && stand.y > HILLTOP, src: pl, info: b.info, ms: b.stats.ms,
         pano, panoInfo, sky2: b.sky2, lumStand: lum(stand), lumEye: lum(eye), lightFactor: S.LightFactor(stand),
@@ -144,6 +129,12 @@ const ops = {
         const hit = S.Raycast(m.eye, m.d), has = !!hit && hit.ok !== false, h = has ? (hit.hit || hit) : { x: 0, y: 0, z: 0 };
         const r0 = S.PlaceToward(m.stand, has, h, m.dh), r = r0.ok ? hill(r0, 12) : r0;
         return { ok: r.ok, ...place(r, r.at), far: Math.hypot(r.stand.x - m.stand[0], r.stand.z - m.stand[2]), thru: through(m.stand, r.stand) };
+    },
+    // 從 a 往 d 直直走，幾公尺後碰到房子（左右各 0.6 公尺；20 公尺內沒有＝99）
+    clear(m) {      // 往 d 直直走（每公尺升高 s），幾公尺後碰到房子、或地面高過眼睛下面 0.6 公尺（擋土牆、坡坎）
+        const [dx, dz] = m.d, y = m.a[1] - 0.6;
+        for (let t = 0; t <= 20; t += 0.25) for (let k = -1; k < 2; k++) { const x = m.a[0] + dx * t - dz * 0.6 * k, z = m.a[2] + dz * t + dx * 0.6 * k; if (!S.OpenAt(x, z, 0) || !k && S.Ground(x, z) > y + m.s * t) return t; }
+        return 99;
     },
     async build(m) { const r = await build(m.pl); r.skyT = skyOn ? SkyGlow.Trace(skyP(m.pl.stand)) : null; r.dl = NETLOG.splice(0); return r; },
     // 天空光照（sky.js 的 SkyGlow.Trace）：在這裡算，主畫面才不會停一下

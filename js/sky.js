@@ -321,9 +321,10 @@ export const K = {
     WIN: 1.6, BODY: 0.85, BLOOM: 0.45, DOT_A: 0.9, SPARK: 5, LINE: 1.8, LINE_GLOW: 1.1, SOLID: 0.12, SHADOW: 0.85,
     FX_ENTER: 4.5, REST: 1, PT_SIZE: 0.8, PT_GAIN: 1.6, VEIL_C: 0, VEIL_A: 0, HARD: 1,
     DENS: 1, DENS_DARK: 0.9, PT_PX: 0.7, COPIES: 13,
-    P3_WAVE: 0.5, P3_FAR: 4, P3_NEAR: 0.45, GRADE: 0.75, SPEC: 1.4, SPEC_N: 20, TURB: 1, EDGE_GLOW: 0.5, EDGE_HOLD: 0.6,
+    P3_WAVE: 0.5, P3_FAR: 4, P3_NEAR: 1, GRADE: 0.75, SPEC: 1.4, SPEC_N: 20, TURB: 1, EDGE_GLOW: 0.5, EDGE_HOLD: 0.6,
     P3_R: 0.005, P3_RHO: 20000, P3_MINPX: 0.8, P3_MAXPX: 2.5, P3_GROW: 9, P3_LOOSE: 0.16, P3_SHADE: 1, P3_AMB: 0.45, P3_DIF: 1.1,
     PAR_MAX: 1.2, PAR_BACK: 10,
+    TRAIL: 1.9,                                   // 0.86 拖影：光點走過的路留幾秒（0＝不留）
     E0: 0.0102, AE: 0.4, STAR_K: 2600, L_REF: 150, GLARE_L: 146,
     STAR_TEX_K: 1, SKY_AE: 0.45, SKY_AE0: 0.72, SKY_E0: 0.0087, STAR_EXTRA: 2.5,
     BLACK: 1.0, MW_GAIN: 8.5, VEIL: 0.011, GRAIN_ADD: 0.0028, GRAIN_MUL: 0.04, VIGNETTE: 0.30, FOG_M: 1500,
@@ -337,7 +338,7 @@ const REAL_HOME = [1.0, 0.80, 0.58, 1], REAL_SHOP = [1.0, 0.88, 0.72, 1], REAL_T
 export const St = { LM_LAMP_MAX: 1, LM_WIN_MAX: 1, LM_SKY_MAX: 1, LmMean: 0 };
 
 export const EnterMix = t => 1 - smooth(0, 1, t / K.FX_ENTER);
-export const WalkDur = dist => clamp(dist / 9, 5.5, 8);
+export const TripDur = (dist, real = false) => real ? clamp(1.9 + dist / 130, 2, 3.2) : clamp(1.8 + dist / 250, 1.9, 2.6);      // 0.86 走到下一個地方幾秒（以前 5.5～8 秒，而且要先等算完）。原貌照實走完，久一點
 export const GlareL = f => K.GLARE_L * Math.max(f, 0);
 export const GlareView = camUp => lerpC(1, 0.4, camUp);
 export const AdaptTarget = (sqm, f, camUp) => Math.pow(10, -0.4 * (sqm - 22)) + GlareL(f) * GlareView(camUp);

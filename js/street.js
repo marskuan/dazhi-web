@@ -57,7 +57,7 @@ const LM_NONE = { x: f(2045.5 / LM), y: f(2045.5 / LM) };
 const EDGE_WMAX = 3.5, EC = 4;
 export const BUDGET = 240000;
 const HB = 2048, HR = 800;
-const T_DOT = 0, T_SQ = 1, T_SPARK = 2, T_GS = 3, T_STREAK = 6, T_WIN = 7, T_WGLOW = 8, T_LAMP = 9;
+const T_DOT = 0, T_SQ = 1, T_GND = 2, T_GS = 3, T_STREAK = 6, T_WIN = 7, T_WGLOW = 8, T_LAMP = 9;
 export const Kind = { Street: 0, House: 1, Hill: 2 };
 export const KindName = ['Street', 'House', 'Hill'];
 
@@ -986,6 +986,7 @@ export function Place(hit, snap = true) {
     if (house) { stand = NearestOpen(hit.x, hit.z, 50, 5); if (!Open(stand.x | 0, stand.z | 0, 5)) stand = NearestOpen(hit.x, hit.z, 90, 2); }
     else if (!Open(i, j, 2)) stand = NearestOpen(hit.x, hit.z, 90, 2);
     else stand = V3(i + 0.5, 0, j + 0.5);
+    if (Ledge(stand.x | 0, stand.z | 0)) { const s = NearestOpen(stand.x, stand.z, 6, 2, true); if (!Ledge(s.x | 0, s.z | 0)) stand = s; }
     stand.y = Ground(stand.x, stand.z);
     return { stand, kind: house ? Kind.House : stand.y > HILL ? Kind.Hill : Kind.Street };
 }
@@ -1030,6 +1031,12 @@ export function DefaultStand() {
     return bp;
 }
 
+// 0.86 旁邊那一格高出 1 公尺以上（擋土牆、坡坎）：貼著站的話牆就在眼前半公尺，光點離眼睛太近會縮小，整片露出黑縫 → 6 公尺內有離得開的地方就換過去站
+function Ledge(i, j) {
+    const g = hG[j * NX + i];
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const x = i + di, y = j + dj; if (x >= 0 && y >= 0 && x < NX && y < NY && f(hG[y * NX + x] - g) > 1) return true; }
+    return false;
+}
 // 這格四周 r m 內沒有房子
 function Open(i, j, r) {
     for (let dj = -r; dj <= r; dj++)
@@ -1042,7 +1049,7 @@ function Open(i, j, r) {
         }
     return true;
 }
-function NearestOpen(x, z, maxR, clear) {
+function NearestOpen(x, z, maxR, clear, flat = false) {      // flat：也要離開坡坎
     const ci = clamp(x | 0, 0, NX - 1), cj = clamp(z | 0, 0, NY - 1);
     let best = 3.4028234663852886e38; const bp = V3(ci + 0.5, 0, cj + 0.5);
     for (let r = 0; r <= maxR; r++) {
@@ -1050,7 +1057,7 @@ function NearestOpen(x, z, maxR, clear) {
             for (let di = -r; di <= r; di++) {
                 if (Math.max(Math.abs(di), Math.abs(dj)) !== r) continue;
                 const i = ci + di, j = cj + dj;
-                if (i < 0 || j < 0 || i >= NX || j >= NY || !Open(i, j, clear)) continue;
+                if (i < 0 || j < 0 || i >= NX || j >= NY || !Open(i, j, clear) || flat && Ledge(i, j)) continue;
                 const ex = f(f(i + 0.5) - x), ez = f(f(j + 0.5) - z), d = f(f(ex * ex) + f(ez * ez));
                 if (d < best) { best = d; bp.x = i + 0.5; bp.z = j + 0.5; }
             }
@@ -1311,26 +1318,27 @@ export function LampHeight(k) { return f(lp[k * 3 + 1] - lampBase[k]); }
 
 // ---------------------------------------------------------------- 潑濺
 // 這個點主要被哪個方向的街燈照到 → 小球的亮面朝那邊；結果放在 _lx、_ly、_lz
-let _lx = 0, _ly = 0, _lz = 0;
+let _lx = 0, _ly = 0, _lz = 0, nearLamp = null, nearOf = null;      // nearLamp＝每一格 28 公尺內有哪些燈（用到才列；換一份資料就重來）
+function LampsBy(c, ci, cj) {
+    const L = [], rc = 5, x0 = ci * LC - 28.1, x1 = (ci + 1) * LC + 28.1, z0 = cj * LC - 28.1, z1 = (cj + 1) * LC + 28.1;         // rc＝CeilToInt(28 / LC)
+    for (let y = Math.max(cj - rc, 0); y <= Math.min(cj + rc, LNY - 1); y++) for (let x = Math.max(ci - rc, 0); x <= Math.min(ci + rc, LNX - 1); x++) {
+        const a = y * LNX + x; for (let q = lcStart[a]; q < lcStart[a + 1]; q++) { const k = lcItems[q] * 3; if (lp[k] > x0 && lp[k] < x1 && lp[k + 2] > z0 && lp[k + 2] < z1) L.push(k); }
+    }
+    return nearLamp[c] = Int32Array.from(L);
+}
 function LampDir(px, py, pz, nx, ny, nz) {
-    const ci = clamp(f(px / LC) | 0, 0, LNX - 1), cj = clamp(f(pz / LC) | 0, 0, LNY - 1);
+    const ci = clamp(f(px / LC) | 0, 0, LNX - 1), cj = clamp(f(pz / LC) | 0, 0, LNY - 1), cell = cj * LNX + ci;
+    if (nearOf !== lcItems) { nearOf = lcItems; nearLamp = new Array(LNX * LNY).fill(null); }
+    const near = nearLamp[cell] || LampsBy(cell, ci, cj);
     let sx = 0, sy = 0, sz = 0;
-    const R2 = 784, rc = 5;         // rc＝CeilToInt(28 / LC)
-    for (let dj = -rc; dj <= rc; dj++) {
-        const y = cj + dj; if (y < 0 || y >= LNY) continue;
-        for (let di = -rc; di <= rc; di++) {
-            const x = ci + di; if (x < 0 || x >= LNX) continue;
-            const c = y * LNX + x;
-            for (let q = lcStart[c]; q < lcStart[c + 1]; q++) {
-                const k = lcItems[q] * 3;
-                const dx = f(lp[k] - px), dy = f(lp[k + 1] - py), dz = f(lp[k + 2] - pz), r2 = f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz));
-                if (r2 > R2 || r2 < f(1e-4)) continue;
-                const inv = f(1 / f(sqrt(r2))), cs = f(f(f(f(nx * dx) + f(ny * dy)) + f(nz * dz)) * inv);
-                if (cs <= f(0.02)) continue;
-                const w = f(f(f(inv * cs) / f(r2 + 4)) * f(1 - f(r2 / R2)));
-                sx = f(sx + f(dx * w)); sy = f(sy + f(dy * w)); sz = f(sz + f(dz * w));
-            }
-        }
+    const R2 = 784;
+    for (let q = 0; q < near.length; q++) {
+        const k = near[q], dx = f(lp[k] - px), dy = f(lp[k + 1] - py), dz = f(lp[k + 2] - pz), r2 = f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz));
+        if (r2 > R2 || r2 < f(1e-4)) continue;
+        const inv = f(1 / f(sqrt(r2))), cs = f(f(f(f(nx * dx) + f(ny * dy)) + f(nz * dz)) * inv);
+        if (cs <= f(0.02)) continue;
+        const w = f(f(f(inv * cs) / f(r2 + 4)) * f(1 - f(r2 / R2)));
+        sx = f(sx + f(dx * w)); sy = f(sy + f(dy * w)); sz = f(sz + f(dz * w));
     }
     if (f(f(f(sx * sx) + f(sy * sy)) + f(sz * sz)) > f(1e-12)) {
         const m = f(sqrt(f(f(f(sx * sx) + f(sy * sy)) + f(sz * sz))));
@@ -1479,12 +1487,13 @@ class SpList {
 }
 // 候選點的清單：每點 9 個 float（位置 3、法線 3、間距、地面高、邊緣）＋3 個 int（是不是房子、哪一棟、哪個三角形）
 class CdList {
-    constructor(cap = 8192) { this.f = new Float32Array(cap * 9); this.i = new Int32Array(cap * 3); this.n = 0; this.bare = 0; this.cap = cap; }
+    constructor(cap = 8192) { this.f = new Float32Array(cap * 9); this.i = new Int32Array(cap * 3); this.g = new Float32Array(cap * 2); this.feet = 0; this.n = 0; this.bare = 0; this.near = 0; this.cap = cap; }
     add(px, py, pz, nx, ny, nz, sp, gz, ef, bld, b, tri) {
+        if (sp < 0.04) this.near += 1 - sp * sp * 625;
         if (this.n >= this.cap) {
             const cap = this.cap * 2;
             const nf = new Float32Array(cap * 9); nf.set(this.f.subarray(0, this.n * 9)); this.f = nf;
-            const ni = new Int32Array(cap * 3); ni.set(this.i.subarray(0, this.n * 3)); this.i = ni; this.cap = cap;
+            const ni = new Int32Array(cap * 3); ni.set(this.i.subarray(0, this.n * 3)); this.i = ni; this.cap = cap; const ng = new Float32Array(cap * 2); ng.set(this.g.subarray(0, this.n * 2)); this.g = ng;
         }
         const F = this.f, o = this.n * 9, I = this.i, q = this.n * 3;
         F[o] = px; F[o + 1] = py; F[o + 2] = pz; F[o + 3] = nx; F[o + 4] = ny; F[o + 5] = nz; F[o + 6] = sp; F[o + 7] = gz; F[o + 8] = ef;
@@ -1495,7 +1504,7 @@ class CdList {
         let w = 0;
         for (let i = 0; i < this.n; i++) {
             if (pred(i)) continue;
-            if (w !== i) { this.f.copyWithin(w * 9, i * 9, i * 9 + 9); this.i.copyWithin(w * 3, i * 3, i * 3 + 3); }
+            if (w !== i) { this.f.copyWithin(w * 9, i * 9, i * 9 + 9); this.i.copyWithin(w * 3, i * 3, i * 3 + 3); this.g.copyWithin(w * 2, i * 2, i * 2 + 2); }
             w++;
         }
         this.n = w;
@@ -1667,7 +1676,7 @@ export function PanoSky(panoPix) {
     for (let y = 0; y < 128; y++) for (let x = 0; x < 256; x++) { let s = 0; for (let j = 0; j < sy; j++) for (let i = 0; i < sx; i++) s += a[(y * sy + j) * w + x * sx + i]; o[y * 256 + x] = Math.min(255, s / (sx * sy) * 255 + 0.5) | 0; }
     return o;
 }
-export function BuildData(eye, budget = BUDGET, panoPix = null) {
+export function BuildData(eye, budget = BUDGET, panoPix = null, inst = false) {      // inst＝直接寫成網頁要的「一顆一筆」（40 bytes：中心 3f、軸 a 3h、軸 b 3h、e 4h、顏色＋種類 4 bytes、飄多遠＋容不容易飄 2 個 16 位元）；不然是 Unity 的頂點（跟 App 對答案用）
     const t0 = now();
     eye = inV3(eye);
     const pano = normPano(panoPix);
@@ -1687,11 +1696,11 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
         cd = new CdList(ST > 1 ? budget >> 2 : budget + (budget >> 1));
         const r0 = new NetRandom(20261215);
         Collect(bv, bt, true, eye, A, H, r0, cd, ST);
-        Collect(gv, gt, false, eye, A, H, r0, cd, ST);
+        feetR = 0; Feet(eye, A, H, cd, ST); Collect(gv, gt, false, eye, A, H, r0, cd, ST);
         if (gsOn) { const F = cd.f; cd.removeAll((i) => Hz(F[i * 9], F[i * 9 + 2], GsSpot) < gsCut); }
         trees = SCAN ? Trees(eye, A, H, ST) : null;
         if (gsOn && trees !== null) { const F = trees.f; trees.removeAll((i) => Hz(F[i * 13], F[i * 13 + 2], GsSpot) < gsCut); }
-        free = Math.min(cd.bare * ST, budget * 0.05); nD = cd.n * ST - free; nT = trees !== null ? trees.n * ST : 0;
+        free = Math.min(cd.bare * ST, budget * 0.05) + Math.min(cd.near * ST, budget * 0.25); nD = cd.n * ST - free; nT = trees !== null ? trees.n * ST : 0;
         const cap = Math.max(treeMax, f(want - nD));      // 樹林深處看得到的房子和地面太少：剩下的份額給樹，總數還是滿的
         if (ST === 1 && nT > cap) {
             const kt = f(cap / trees.n); let ti = 0;
@@ -1831,7 +1840,7 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     const n = list.n, LF = list.f, LCc = list.c;
     // 平均重疊幾層（整圈 360° 平均）→ 估手機要填多少像素（只寫在 info 裡）
     let cover = 0;
-    for (let i = 0; i < nDot; i++) {
+    if (!inst) for (let i = 0; i < nDot; i++) {
         const o = i * 13, dx = f(LF[o] - ex), dy = f(LF[o + 1] - ey), dz = f(LF[o + 2] - ez), d2 = f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz));
         const ax = LF[o + 3], ay = LF[o + 4], az = LF[o + 5], bx = LF[o + 6], by = LF[o + 7], bz = LF[o + 8];
         const nx = f(f(ay * bz) - f(az * by)), ny = f(f(az * bx) - f(ax * bz)), nz = f(f(ax * by) - f(ay * bx)), ar = f(sqrt(f(f(f(nx * nx) + f(ny * ny)) + f(nz * nz))));
@@ -1847,6 +1856,7 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     }
     sortKeysItems(key, ord);
     const arr = Arrange(ord, n, LF, LCc, ex, ey, ez);
+    const st = { nGs, nDot, nTree, nCand, nGlow, nLight, nLampDot, nStreak, nPhoto, nShell, nOrtho, nEdgeSeg, cover, horizonMs: tH }; if (inst) { const B = Pack(ord, n, LF, LCc, arr.h, ex, ey, ez); curPano = null; return { inst: B, n, nPt: arr.nPt, seg: arr.seg, eye, A, edge: fa ? fa.edge : null, sky2, stats: { ...st, ms: Math.round(now() - t0) }, info: '粒子 ' + n + '（樹 ' + nTree + '、遠景 ' + (n - nBase) + '）、間距係數 ' + A.toFixed(4) + '、' + Math.round(now() - t0) + ' ms' }; }
     const vbuf = new ArrayBuffer(n * 4 * 40), vf = new Float32Array(vbuf), vu = new Uint16Array(vbuf), vb = new Uint8Array(vbuf);
     const idx = new Uint32Array(n * 6);
     const P1 = Half(1), M1 = Half(-1);
@@ -1871,10 +1881,22 @@ export function BuildData(eye, budget = BUDGET, panoPix = null) {
     curPano = null;
     return {
         vbuf, idx, n, nPt: arr.nPt, h: arr.h, seg: arr.seg, eye, A, edge: fa ? fa.edge : null, sky2,
-        stats: { nGs, nDot, nTree, nCand, nGlow, nLight, nLampDot, nStreak, nPhoto, nShell, nOrtho, nEdgeSeg, cover, horizonMs: tH, ms: Math.round(now() - t0) },
+        stats: { ...st, ms: Math.round(now() - t0) },
         info: (fa ? '遠景 ' + (n - nBase) + '（面 ' + fa.nSurf + '、窗 ' + fa.nWin + '／' + fa.nWinAll + '、路燈 ' + fa.nLamp + '、' + tFar + ' ms）、' : '') + '潑濺 ' + n + '（真實 3DGS ' + nGs + '、點 ' + nDot + '、樹 ' + nTree + '／候選 ' + nCand + '、亮窗的光 ' + nGlow + '、燈 ' + nLight + '（光暈 ' + nLampDot + ' 顆）、往上的光 ' + nStreak
             + (pano !== null ? '、取到照片顏色 ' + nPhoto + '、照片補景 ' + nShell + '、空拍影像上色 ' + nOrtho : '') + '、折線 ' + nEdgeSeg + ' 段）間距係數 ' + A.toFixed(4) + '、整圈平均重疊 ' + cover.toFixed(2) + ' 層' + '、地平線 ' + tH + ' ms、共 ' + Math.round(now() - t0) + ' ms',
     };
+}
+
+// 一顆一筆（網頁用）
+function Pack(ord, n, L, C, h, ex, ey, ez) {
+    const buf = new ArrayBuffer(n * 40), F = new Float32Array(buf), W = new Uint16Array(buf), B = new Uint8Array(buf);
+    for (let s = 0; s < n; s++) {
+        const q = ord[s], o = q * 13, c = q * 4, a = s * 10, w = s * 20, b = s * 40;
+        F[a] = f(L[o] - ex); F[a + 1] = f(L[o + 1] - ey); F[a + 2] = f(L[o + 2] - ez);
+        for (let k = 0; k < 10; k++) W[w + 6 + k] = Half(L[o + 3 + k]);
+        B[b + 32] = C[c]; B[b + 33] = C[c + 1]; B[b + 34] = C[c + 2]; B[b + 35] = C[c + 3]; W[w + 18] = h[s * 2]; W[w + 19] = h[s * 2 + 1];
+    }
+    return buf;
 }
 
 // 頂點配置（跟 Unity 的 Mesh 一樣；對應 DzStreet.shader 的 a2v）：
@@ -1941,7 +1963,7 @@ export function WorldMesh() {
 }
 
 const B8 = (x) => clamp(f(x * 255), 0, 255) | 0;
-const Spacing = (d, A) => clamp(f(d * A), f(0.04), 12);
+const Spacing = (d, A) => clamp(f(d * A), f(0.012), 12);
 
 // 表面取樣：背面丟掉 → 三角形切到「每一小塊離眼睛的距離差不多」→ 每一小塊在它的平面上排蜂巢格（格距＝那個距離的間距）、每格抖一點
 const _st = new Float32Array(9 * 8200);
@@ -1959,7 +1981,7 @@ function Collect(v, t, bld, eye, A, H, rng, list, ST = 1) {      // ST＞1：只
     const ex = eye.x, ey = eye.y, ez = eye.z, st = _st;
     const SCAN = cfg.SCAN, JIT = SCAN ? 1 : f(0.56);
     const C13 = f(1.3), C035 = f(0.35), C03 = f(0.3), C02 = f(0.2), C06 = f(0.6), CP = f(1.0746), CR = f(0.8660);
-    let pn = 0;
+    let pn = 0; const fr = f(f(feetR) - C035), fr2 = f(fr * fr), inR = (x, z) => { const dx = f(x - ex), dz = f(z - ez); return f(f(dx * dx) + f(dz * dz)) < fr2; };
     for (let i = 0; i < t.length; i += 3) {
         const ia = t[i] * 3, ib = t[i + 1] * 3, ic = t[i + 2] * 3;
         const ax = v[ia], ay = v[ia + 1], az = v[ia + 2], bx = v[ib], by = v[ib + 1], bz = v[ib + 2], cx = v[ic], cy = v[ic + 1], cz = v[ic + 2];
@@ -1979,13 +2001,17 @@ function Collect(v, t, bld, eye, A, H, rng, list, ST = 1) {      // ST＞1：只
         const txx = _t0, txy = _t1, txz = _t2, tyx = _t3, tyy = _t4, tyz = _t5;
         const w0 = f(f(f(ax * nx) + f(ay * ny)) + f(az * nz));
         const ofx = f(nx * f(0.1)), ofy = f(ny * f(0.1)), ofz = f(nz * f(0.1));
+        const eh = f(f(f(f(ex * nx) + f(ey * ny)) + f(ez * nz)) - w0);                  // 眼睛離這個平面多遠
+        const inF = !bld && ny >= 0.5 && feetR > 0;      // 腳邊那一圈由 Feet 排，這裡跳過
         st[0] = ax; st[1] = ay; st[2] = az; st[3] = bx; st[4] = by; st[5] = bz; st[6] = cx; st[7] = cy; st[8] = cz;
         let sn = 1, guard = 0;
-        while (sn > 0 && guard++ < 4000) {
+        while (sn > 0 && guard++ < 8000) {
             const top = (sn - 1) * 9; sn--;
             const pax = st[top], pay = st[top + 1], paz = st[top + 2], pbx = st[top + 3], pby = st[top + 4], pbz = st[top + 5], pcx = st[top + 6], pcy = st[top + 7], pcz = st[top + 8];
+            if (inF && inR(pax, paz) && inR(pbx, pbz) && inR(pcx, pcz)) continue;
             const da = dist3(pax, pay, paz, ex, ey, ez), db = dist3(pbx, pby, pbz, ex, ey, ez), dc = dist3(pcx, pcy, pcz, ex, ey, ez);
-            const dmin = mn(da, mn(db, dc)), dmax = mx(da, mx(db, dc));
+            const dmax = mx(da, mx(db, dc)), mX = f(f(f(pax + pbx) + pcx) / 3), mY = f(f(f(pay + pby) + pcy) / 3), mZ = f(f(f(paz + pbz) + pcz) / 3), dm = dist3(mX, mY, mZ, ex, ey, ez);
+            const dmin = mn(mn(da, mn(db, dc)), mx(f(dm - f(sqrt(mx(sqr3(pax - mX, pay - mY, paz - mZ), mx(sqr3(pbx - mX, pby - mY, pbz - mZ), sqr3(pcx - mX, pcy - mY, pcz - mZ)))))), eh));      // 離眼睛最近的地方可能在三角形中間，不能只看三個角（0.86）
             const eab = sqr3(pbx - pax, pby - pay, pbz - paz), ebc = sqr3(pcx - pbx, pcy - pby, pcz - pbz), eca = sqr3(pax - pcx, pay - pcy, paz - pcz), emax = mx(eab, mx(ebc, eca));
             const sMin = Spacing(mx(dmin, C035), A);
             if (dmax > f(C13 * mx(dmin, C035)) && emax > f(f(9 * sMin) * sMin)) {   // 距離差太多：把最長的邊對半切
@@ -2006,8 +2032,7 @@ function Collect(v, t, bld, eye, A, H, rng, list, ST = 1) {      // ST＞1：只
                 sn += 2;
                 continue;
             }
-            const mX = f(f(f(pax + pbx) + pcx) / 3), mY = f(f(f(pay + pby) + pcy) / 3), mZ = f(f(f(paz + pbz) + pcz) / 3);
-            const s = Spacing(mx(dist3(mX, mY, mZ, ex, ey, ez), C035), A);
+            const s = Spacing(mx(dm, C035), A);
             let area;
             {
                 const ux = f(pbx - pax), uy = f(pby - pay), uz = f(pbz - paz), wx = f(pcx - pax), wy = f(pcy - pay), wz = f(pcz - paz);
@@ -2033,7 +2058,8 @@ function Collect(v, t, bld, eye, A, H, rng, list, ST = 1) {      // ST＞1：只
                 for (let q = 0; q < k; q++) {
                     const r1 = f(sqrt(f(rng.NextDouble()))), r2 = f(rng.NextDouble());
                     const wa = f(1 - r1), wb = f(r1 * f(1 - r2)), wc = f(r1 * r2);
-                    Emit(f(f(f(pax * wa) + f(pbx * wb)) + f(pcx * wc)), f(f(f(pay * wa) + f(pby * wb)) + f(pcy * wc)), f(f(f(paz * wa) + f(pbz * wb)) + f(pcz * wc)),
+                    const X = f(f(f(pax * wa) + f(pbx * wb)) + f(pcx * wc)), Z = f(f(f(paz * wa) + f(pbz * wb)) + f(pcz * wc)); if (inF && inR(X, Z)) continue;
+                    Emit(X, f(f(f(pay * wa) + f(pby * wb)) + f(pcy * wc)), Z,
                         nx, ny, nz, s, bld, comp, tri, ex, ey, ez, H, list);
                 }
                 continue;
@@ -2050,7 +2076,8 @@ function Collect(v, t, bld, eye, A, H, rng, list, ST = 1) {      // ST＞1：只
                     const du = f(u - uc), dw = f(w - vc);
                     const l1 = f(f(f(vbc * du) + f(ucb * dw)) * inv), l2 = f(f(f(vca * du) + f(uac * dw)) * inv), l3 = f(f(1 - l1) - l2);
                     if (l1 < 0 || l2 < 0 || l3 < 0) continue;
-                    Emit(f(f(f(txx * u) + f(tyx * w)) + f(nx * w0)), f(f(f(txy * u) + f(tyy * w)) + f(ny * w0)), f(f(f(txz * u) + f(tyz * w)) + f(nz * w0)),
+                    const X = f(f(f(txx * u) + f(tyx * w)) + f(nx * w0)), Z = f(f(f(txz * u) + f(tyz * w)) + f(nz * w0)); if (inF && inR(X, Z)) continue;
+                    Emit(X, f(f(f(txy * u) + f(tyy * w)) + f(ny * w0)), Z,
                         nx, ny, nz, s, bld, comp, tri, ex, ey, ez, H, list);
                 }
             }
@@ -2069,9 +2096,51 @@ function Bare(px, pz, ex, ez) {
     const dx = f(px - ex), dz = f(pz - ez), k = smoothStep(0, 1, inverseLerp(7, 22, f(sqrt(f(f(dx * dx) + f(dz * dz))))));
     return HI(floor(f(px * 29)), floor(f(pz * 29)), 7, 170) >= k;
 }
+
+// 0.86 腳邊的地面：以人為中心一圈一圈排，每一格在畫面上看起來一樣大（離眼睛的角度相等）→ 從腳底到 FEET 公尺都一樣滿，不會腳邊空、遠一點又太擠
+//   以前照三角形排：間距只看距離，低頭看腳邊時一格太大（黑），幾公尺外斜著看又疊很多層。坡地上看起來變大的格子再切開
+const FEET = 6; let feetR = 0;
+function Feet(eye, A, H, list, ST) {
+    const ex = eye.x, ey = eye.y, ez = eye.z, a = A, h = EYE, R1 = FEET + 1, G = Math.ceil(R1) * 2 + 1, half = Math.ceil(R1), box = [];
+    for (let i = 0; i < G * G; i++) box.push([]);
+    for (let i = 0; i < gt.length; i += 3) {
+        const A3 = gt[i] * 3, B3 = gt[i + 1] * 3, C3 = gt[i + 2] * 3, ax = gv[A3] - ex, az = gv[A3 + 2] - ez, bx = gv[B3] - ex, bz = gv[B3 + 2] - ez, cx = gv[C3] - ex, cz = gv[C3 + 2] - ez;
+        const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx), z0 = Math.min(az, bz, cz), z1 = Math.max(az, bz, cz);
+        if (x1 < -R1 || x0 > R1 || z1 < -R1 || z0 > R1) continue;
+        const ay = gv[A3 + 1] - ey, ux = bx - ax, uy = gv[B3 + 1] - gv[A3 + 1], uz = bz - az, wx = cx - ax, wy = gv[C3 + 1] - gv[A3 + 1], wz = cz - az;
+        let nx = -(uy * wz - uz * wy), ny = -(uz * wx - ux * wz), nz = -(ux * wy - uy * wx); const m = sqrt(nx * nx + ny * ny + nz * nz); if (m < 1e-6 || ny / m < 0.5) continue; nx /= m; ny /= m; nz /= m;
+        const t = { ax, ay, az, nx, ny, nz, i: i / 3, e: [bx - ax, bz - az, cx - bx, cz - bz, ax - cx, az - cz], p: [ax, az, bx, bz, cx, cz] };
+        for (let z = Math.max(0, Math.floor(z0) + half); z <= Math.min(G - 1, Math.floor(z1) + half); z++) for (let x = Math.max(0, Math.floor(x0) + half); x <= Math.min(G - 1, Math.floor(x1) + half); x++) box[z * G + x].push(t);
+    }
+    const find = (x, z) => {              // 這個位置最上面那一片地
+        const b = box[(Math.floor(z) + half) * G + Math.floor(x) + half]; if (!b) return null; let best = null, by = -1e9;
+        for (const t of b) { const e = t.e, p = t.p; if (e[0] * (z - p[1]) - e[1] * (x - p[0]) < -1e-6 || e[2] * (z - p[3]) - e[3] * (x - p[2]) < -1e-6 || e[4] * (z - p[5]) - e[5] * (x - p[4]) < -1e-6) continue;
+            const y = t.ay - (t.nx * (x - t.ax) + t.nz * (z - t.az)) / t.ny; if (y > by && y < -0.15) { by = y; best = t; } }
+        fy = by; return best;
+    };
+    let fy = 0, cnt = 0; const J = Math.max(4, Math.round(Math.atan(FEET / h) / a)), da = Math.atan(FEET / h) / J;
+    for (let j = 0; j < J; j++) {
+        const ps = (j + 0.5) * da, r0 = h * Math.tan(j * da), r1 = h * Math.tan((j + 1) * da), rm = (r0 + r1) * 0.5, n = Math.max(3, Math.round(TAU * Math.sin(ps) / da)), off = HI(j, 5, 9, 11), wt = TAU * rm / n;
+        for (let k = 0; k < n; k++) {
+            if ((cnt++ % ST) !== 0) continue;
+            const an = (k + off) / n * TAU, c = Math.cos(an), s = Math.sin(an), t = find(c * rm, s * rm); if (!t) continue;
+            const sr = -(t.nx * c + t.nz * s) / t.ny, x = c * rm, z = s * rm, d = sqrt(rm * rm + fy * fy), sl = sqrt(1 + sr * sr), lr = (r1 - r0) * sl, vr = Math.abs(t.nx * x + t.ny * fy + t.nz * z) / d;      // vr＝這片地有多正對著眼睛
+            const mr = clamp(Math.round(lr * Math.min(1, vr * sl) / (d * da)), 1, 8), mt = clamp(Math.round(wt / (d * da)), 1, 4);
+            for (let q = 0; q < mr; q++) for (let u = 0; u < mt; u++) {
+                const r = r0 + (r1 - r0) * (q + 0.5) / mr, a2 = an + ((u + 0.5) / mt - 0.5) * TAU / n, c2 = Math.cos(a2), s2 = Math.sin(a2), px = c2 * r, pz = s2 * r, py = t.ay - (t.nx * (px - t.ax) + t.nz * (pz - t.az)) / t.ny, n0 = list.n;
+                Emit(f(px + ex), f(py + ey), f(pz + ez), f(t.nx), f(t.ny), f(t.nz), f(Math.max(sqrt(px * px + py * py + pz * pz), 0.35) * a), false, -1, t.i, ex, ey, ez, H, list);
+                if (list.n > n0) { list.g[n0 * 2] = (r1 - r0) / mr; list.g[n0 * 2 + 1] = TAU * r / n / mt; list.feet++; }
+            }
+        }
+    }
+    feetR = FEET;
+}
+// 0.86 多近、比眼睛低多少（0…1）：這種地方的縫隙後面是黑的，不是天空 → 要排滿
+const LowNear = (px, py, pz, ex, ey, ez) => { const d = f(sqrt(f(f(f(px - ex) * f(px - ex)) + f(f(pz - ez) * f(pz - ez))))); return f(clamp01(f(f(f(ey + f(0.3)) - py) / f(0.8))) * clamp01(f(f(18 - d) / 10))); };
 function Emit(px, py, pz, nx, ny, nz, s, bld, comp, tri, ex, ey, ez, H, list) {
     if (sqr3(px - ex, py - ey, pz - ez) < f(f(0.35) * f(0.35)) || !Inside(px, pz)) return;
-    const gz = Ground(px, pz);
+    let gz = Ground(px, pz);
+    if (!bld && ny < 0.5) gz = mn(gz, mn(Ground(f(px + f(nx * 0.75)), f(pz + f(nz * 0.75))), Ground(f(px + f(nx * 1.5)), f(pz + f(nz * 1.5)))));      // 0.86 坡坎、擋土牆的立面：跟前面那一側的地面比（以前跟上面那一階比，整片被當成埋在地下丟掉，看過去是一塊黑）
     if (bld ? py < f(gz + f(0.08)) : py < f(gz - f(0.3))) return;      // 房子埋在地下的部分、被地形蓋住的底板
     if (!Visible(H, ex, ey, ez, f(px + f(nx * f(0.1))), f(py + f(ny * f(0.1))), f(pz + f(nz * f(0.1))), 0.25)) return;
     const wall = bld && abs(ny) <= f(0.7);
@@ -2092,7 +2161,7 @@ function Emit(px, py, pz, nx, ny, nz, s, bld, comp, tri, ex, ey, ez, H, list) {
             const rc = HI(floor(f(f(f(px * hy) - f(pz * hx)) / f(0.45))), rnd(f(hx * 50)), rnd(f(hy * 50)), 91);
             const SW = f(cfg.SCAN_WALL);
             let keepW = f(SW + f(f(1 - SW) * f(Math.pow(t, f(f(0.9) + f(f(4.5 * rc) * f(sqrt(rc))))))));
-            keepW = lerp(keepW, 1, ef);                 // 牆角、牆腳附近不往下散（輪廓要留著）
+            keepW = lerp(lerp(keepW, 1, ef), 1, LowNear(px, py, pz, ex, ey, ez));                 // 牆角、牆腳附近不往下散（輪廓要留著）
             if (HI(floor(f(px * 37)), floor(f(py * 37)), floor(f(pz * 37)), 92) > keepW) return;
         } else if (!bld && TreeAt(px, pz) > 0) { if (!Bare(px, pz, ex, ez)) return; list.bare++; }      // 樹底下的地面：換成樹冠的點（Trees）
     }
@@ -2111,7 +2180,7 @@ function Emit(px, py, pz, nx, ny, nz, s, bld, comp, tri, ex, ey, ez, H, list) {
         const ca = f(Math.cos(ang)), sa = f(Math.sin(ang));
         const p2x = f(px + f(f(f(txx * ca) + f(tyx * sa)) * rad)), p2y = f(py + f(f(f(txy * ca) + f(tyy * sa)) * rad)), p2z = f(pz + f(f(f(txz * ca) + f(tyz * sa)) * rad));
         if (!Inside(p2x, p2z)) continue;
-        const g2 = Ground(p2x, p2z);
+        const g2 = !bld && ny < 0.5 ? gz : Ground(p2x, p2z);
         if (bld ? p2y < f(g2 + f(0.08)) : p2y < f(g2 - f(0.3))) continue;
         if (!bld && TreeAt(p2x, p2z) > 0) { if (!Bare(p2x, p2z, ex, ez)) continue; list.bare++; }
         list.add(p2x, p2y, p2z, nx, ny, nz, s, g2, ef, bld, comp, tri);
@@ -2157,12 +2226,16 @@ function Dot(cd, ci, eye, rng, list) {
     const s1 = f(sg * el), s2 = f(sg / el);
     let axx = f(f(f(txx * ca) + f(tyx * sa)) * s1), axy = f(f(f(txy * ca) + f(tyy * sa)) * s1), axz = f(f(f(txz * ca) + f(tyz * sa)) * s1);
     let ayx = f(f(f(tyx * ca) - f(txx * sa)) * s2), ayy = f(f(f(tyy * ca) - f(txy * sa)) * s2), ayz = f(f(f(tyz * ca) - f(txz * sa)) * s2);
-    const type = T_DOT;
+    const gR = cd.g[ci * 2], type = gR > 0 ? T_GND : T_DOT;
+    if (gR > 0) {   // 腳邊：兩條軸＝那一格的長和寬（著色器把 13 份平均分在 ±1.7 軸的範圍裡）
+        const dx = cpx - ex, dz = cpz - ez, m = sqrt(dx * dx + dz * dz), c = m > 1e-4 ? dx / m : 1, s = m > 1e-4 ? dz / m : 0, kr = gR / 3.4, kt = cd.g[ci * 2 + 1] / 3.4;
+        axx = f(c * kr); axy = f(-(nx * c + nz * s) / ny * kr); axz = f(s * kr); ayx = f(-s * kt); ayy = f((nx * s - nz * c) / ny * kt); ayz = f(c * kt); px = cpx; py = cpy; pz = cpz;
+    }
     let vdx = f(cpx - ex), vdy = f(cpy - ey), vdz = f(cpz - ez);
     { const m = f(sqrt(f(f(f(vdx * vdx) + f(vdy * vdy)) + f(vdz * vdz)))); if (m > KEPS) { vdx = f(vdx / m); vdy = f(vdy / m); vdz = f(vdz / m); } else { vdx = 0; vdy = 0; vdz = 0; } }
     const ndv = abs(f(f(f(nx * vdx) + f(ny * vdy)) + f(nz * vdz)));
     const u = rng.NextDouble();
-    if (!detail && ndv < f(0.4) && u < 0.3) {
+    if (!detail && type === T_DOT && ndv < f(0.4) && u < 0.3) {
         const dvn = f(f(f(vdx * nx) + f(vdy * ny)) + f(vdz * nz));
         let tgx = f(vdx - f(nx * dvn)), tgy = f(vdy - f(ny * dvn)), tgz = f(vdz - f(nz * dvn));
         if (f(f(f(tgx * tgx) + f(tgy * tgy)) + f(tgz * tgz)) > f(1e-6)) {
@@ -2197,7 +2270,7 @@ function Dot(cd, ci, eye, rng, list) {
         return;
     }
     let cr, cg, cbl;
-    if (zone === 3) { const g = f(f(0.8) + f(f(0.4) * f(rng.NextDouble()))); cr = B8(f(f(0.030) * g)); cg = B8(f(f(0.036) * g)); cbl = B8(f(f(0.048) * g)); shade = f(f(0.6) + shade); }   // 玻璃：很暗、映一點天空
+    if (zone === 3) { const g = f(f(f(0.8) + f(f(0.4) * f(rng.NextDouble()))) * f(1 + f(f(1.4) * LowNear(cpx, cpy, cpz, ex, ey, ez)))); cr = B8(f(f(0.030) * g)); cg = B8(f(f(0.036) * g)); cbl = B8(f(f(0.048) * g)); shade = f(f(0.6) + shade); }   // 玻璃：很暗、映一點天空
     else if (zone === 2) { const g = f(f(0.8) + f(f(0.4) * f(rng.NextDouble()))); cr = B8(f(f(0.15) * g)); cg = B8(f(f(0.15) * g)); cbl = B8(f(f(0.16) * g)); }                       // 窗框
     else if (pm === 0) { nPhoto++; cr = B8(pcx); cg = B8(pcy); cbl = B8(pcz); }
     else if (pm === 1 && !cbld && ny > f(0.6) && (cgz <= HILL || sqr3(cpx - ex, 0, cpz - ez) < 49)) {   // 被拍照的車頂擋住的路面：用這張照片裡路面的顏色（山路：腳邊 7 公尺內）

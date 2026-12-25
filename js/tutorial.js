@@ -4,10 +4,10 @@
 //   版面（0.63）：圓角同心（外角 72 − 留白 48 ＝ 內角 24）；字級與間距照黃金比例：頁碼 22 → 內文 36 → 標題 58
 //   換頁動態（0.64）：手指拖著內容走（插圖在框裡滑、文字只走 30% 而且淡得快）；放開後滑出去、下一頁從另一邊滑進來；
 //     不夠遠就彈回原位；第一頁再往右拉有阻力；頁點跟著滑動的進度變亮
-//   0.72 教學的字全部用手寫字：清松手寫體1（作者 游清松 Jason Yu Ching Sung，SIL Open Font License 1.1），裁成用到的字、改名 DzHand；改了文字、有新的字要重新裁一次（data/README.md）
+//   0.86 教學的字跟整個介面同一種字體、同一套字級（標題 58 粗體、內文 36、頁碼 29）；圖維持素描
 import { icon } from './icons.js';
 import { manLines, STAND, heldPose, gaitPose, movePose, jumpAt, MAN_FPS } from './man.js';
-const HAND = 'DzHand, "Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif', HAND_URL = new URL('../data/DzHand3.woff', import.meta.url).href;
+const FONT = '"Source Han Sans TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';      // 插圖裡的字，跟 dock.js 的 .dz 一樣
 const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const lerp = (a, b, t) => a + (b - a) * t;
 const Ph = (t, a, b) => clamp01((t - a) / (b - a));
@@ -207,7 +207,7 @@ function draw(ctx, n, a, txt, g) {
         if (n.kind !== 'text') { if (!txt) ink(ctx, n, ca, rev); }
         else if (txt && n.text) {
             ctx.scale(1, -1); ctx.fillStyle = css(Al(n.col, ca * rev));
-            ctx.font = `${n.size * 1.12}px ${HAND}`;
+            ctx.font = `${n.size}px ${FONT}`;
             ctx.textAlign = n.right ? 'right' : n.left ? 'left' : 'center'; ctx.textBaseline = 'middle'; ctx.fillText(n.text, 0, 0);
         }
     }
@@ -580,18 +580,17 @@ export const U = () => Math.min(Math.max(Math.min(innerWidth, innerHeight) / 108
 const STW = 600, STH = 440, PAD = 42, TUT_R = 74;
 const TTL_H = 80, NUM_W = 140, BODY_H = 230, G2 = 20, G4 = 26, G5 = 34;   // G4、G5＝扣掉字上下本來就有的空，看得到的都是 42
 const CSS = `
-@font-face { font-family: DzHand; src: url("${HAND_URL}") format('woff'); font-display: swap; }
 #dz-tbtn { left: calc(42 * var(--u) + env(safe-area-inset-left)); top: calc(42 * var(--u) + env(safe-area-inset-top)); width: calc(84 * var(--u)); height: calc(84 * var(--u)); display: grid; place-items: center; padding: 0; color: rgb(245,245,247); cursor: pointer; z-index: 39; }
 #dz-tbtn .dz-ic { width: calc(42 * var(--u)); height: calc(42 * var(--u)); }
-#dz-tut { font-family: ${HAND}; font-synthesis: none; inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: none; }
+#dz-tut { inset: 0; z-index: 60; background: rgba(0,0,0,.6); display: none; }
 @media (orientation: landscape) { body.dz-tuton > .dz:not(#dz-tut) { opacity: 0 !important; pointer-events: none !important; } }
 #dz-tut .pn { position: absolute; left: 50%; top: 50%; border-radius: calc(${TUT_R} * var(--u)); touch-action: none; }
 #dz-tut .st { position: absolute; background: rgb(28,28,30); border-radius: calc(32 * var(--u)); overflow: hidden; }
 #dz-tut .st canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #dz-tut .tx { position: absolute; white-space: pre; }
-#dz-tut .num { font-size: calc(34 * var(--u)); line-height: calc(${TTL_H + 30} * var(--u)); color: rgb(161,161,166); text-align: right; font-variant-numeric: tabular-nums; }
-#dz-tut .ttl { font-size: calc(66 * var(--u)); font-weight: 400; line-height: calc(${TTL_H} * var(--u)); color: rgb(245,245,247); }
-#dz-tut .bd { font-size: calc(40 * var(--u)); line-height: var(--lb); color: rgb(245,245,247); }
+#dz-tut .num { font-size: var(--t1); line-height: calc(${TTL_H + 30} * var(--u)); color: rgb(161,161,166); text-align: right; font-variant-numeric: tabular-nums; }
+#dz-tut .ttl { font-size: var(--t5); font-weight: 700; line-height: calc(${TTL_H} * var(--u)); color: rgb(245,245,247); }
+#dz-tut .bd { font-size: var(--t3); line-height: var(--lb); color: rgb(245,245,247); }
 #dz-tut .nb { position: absolute; width: calc(116 * var(--u)); height: calc(116 * var(--u)); margin: calc(-58 * var(--u)) 0 0 calc(-58 * var(--u)); border: 0; padding: 0; background: none; cursor: pointer; }
 #dz-tut .nb svg { width: 100%; height: 100%; display: block; overflow: visible; }
 #dz-tut .dots { position: absolute; width: 0; height: 0; }
@@ -648,7 +647,7 @@ export function makeTutorial({ el, H, makeSwipe, onOpen }) {
         w = STW * sc;
         // 網頁的視窗比例不一定像手機（例如電腦上的瀏覽器）：放不下就整塊等比縮小，比例不變
         fit = Math.min(1, (innerWidth / U() - 2 * PAD) / PW, (innerHeight / U() - 2 * PAD) / PH);
-        num.style.fontSize = fit < 1 ? `calc(${(34 / fit).toFixed(2)} * var(--u))` : '';       // 縮小的時候頁碼還是最小字級
+        num.style.fontSize = fit < 1 ? `calc(${(29 / fit).toFixed(2)} * var(--u))` : '';       // 縮小的時候頁碼還是最小字級
         const dpr = Math.min(devicePixelRatio || 1, 3), px = Math.round(STW * sc * U() * fit * dpr), py = Math.round(STH * sc * U() * fit * dpr);
         if (cv.width !== px || cv.height !== py) { cv.width = px; cv.height = py; }
     }
@@ -661,7 +660,7 @@ export function makeTutorial({ el, H, makeSwipe, onOpen }) {
     }
     function open() {
         if (on) return;
-        onOpen?.(); font();
+        onOpen?.();
         off = offV = 0; anim = 0; drag = false; fid = null;
         on = true; ov.style.display = 'block'; shut(true); layout(); show(0); H.tap();
     }
@@ -678,8 +677,6 @@ export function makeTutorial({ el, H, makeSwipe, onOpen }) {
     }
     function step(d) { if (drag || now() - dragEnd < 0.15) return; go(d); }   // 剛剛是拖曳放開，不算按鈕
     btn.addEventListener('click', open);
-    const font = () => document.fonts?.load('40px DzHand', '教學').then(() => { sheetKey = ''; }).catch(() => { });      // 手寫字先下載好（90 KB），打開教學才不會先看到別的字體；載到了把插圖裡的字重畫一次
-    setTimeout(font, 2500);
     let ovDown = false; ov.addEventListener('pointerdown', e => { ovDown = e.target === ov; });
     ov.addEventListener('click', e => { if (e.target === ov && ovDown) close(); });   // 點面板外面：關掉（從面板裡拖到外面才放開的不算）
     // 左右滑換頁：拖著走（Mathf.SmoothDamp 換成一樣的公式）
