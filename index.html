@@ -3,16 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
 <title>大直的夜空・光害模型</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="gl"></canvas>
+<video id="cam0" playsinline muted></video>
 
 <!-- 調光的按鈕列、滑桿卡、狀態膠囊、提示、街景的說明框／回到模型／刻度尺／指北針：js/dock.js 建（照 App 的介面） -->
 
 <div id="load" class="glass">載入中…</div>
 <pre id="timing"></pre>
+<script>
+// 手機、平板：網頁一打開，第一件事就是跟瀏覽器要相機 → 程式還在下載的時候就看得到畫面（之後 js/ar.js 接著用同一個）
+//   電腦的鏡頭對著人，維持先看模型。?cam＝一定開、?nocam＝不要自己開
+(function () {
+    var q = new URLSearchParams(location.search), md = navigator.mediaDevices, v = document.getElementById('cam0');
+    window.__phone = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0;
+    window.__auto = q.has('cam') || window.__phone && !['nocam', 'rec', 'shot', 'x', 'street'].some(function (k) { return q.has(k); });
+    if (!window.__auto || !md || !md.getUserMedia) return;
+    window.__cam0 = md.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } });
+    window.__cam0.then(function (s) { v.srcObject = s; return v.play(); }).then(function () { document.body.classList.add('cam0'); }).catch(function () { });
+})();
+</script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

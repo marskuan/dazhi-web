@@ -6,7 +6,7 @@ export const NET = 256, HM = 64;
 //   shade＝新的對位方法：看房頂、牆、路的明暗，不看稜線（透明塑膠的稜線幾乎看不到）；四片只擺一片也可以，焦距自己校正
 export const MODELS = {
     T21: { track: 'T21_track', region: 'T21_region', height: 'T21_height', net: 'kpnet', params: {} },
-    M50: { track: 'M52_model', region: null, height: 'M50b_height', net: 'kpnet54c', shade: true, params: { shade: 1, hm_fit: 1, pnp_grav: 1, sh_focal: 1, trust_n: 5, gyro_sec: 0.4, apart: 1 } },
+    M50: { track: 'M52_model', region: null, height: 'M50b_height', net: 'kpnet57', shade: true, params: { shade: 1, hm_fit: 1, pnp_grav: 1, sh_focal: 1, trust_n: 5, gyro_sec: 0.4, apart: 1 } },
 };
 
 export class Engine {

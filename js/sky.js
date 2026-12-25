@@ -325,7 +325,7 @@ export const K = {
     P3_R: 0.005, P3_RHO: 20000, P3_MINPX: 0.8, P3_MAXPX: 2.5, P3_GROW: 9, P3_LOOSE: 0.16, P3_SHADE: 1, P3_AMB: 0.45, P3_DIF: 1.1,
     PAR_MAX: 1.2, PAR_BACK: 10,
     TRAIL: 1.9, HOLD: 0.9, DIM: 0.35, STIR_ON: 4, STIR_GAP: 12, STIR: -1,      // 0.86 拖影：抖的時候光點走過的路留幾秒（0＝完全不留）；平常點狀的時候留幾秒、留幾成亮（只墊在縫裡）；隔多久抖一次、抖多久（trail.js 的 Stir）；STIR＝測試用，0 一直點狀、1 一直抖
-    E0: 0.0102, AE: 0.4, STAR_K: 2600, L_REF: 150, GLARE_L: 146,
+    BRIGHT_SHOW: 0.65, E0: 0.0102, AE: 0.4, STAR_K: 2600, L_REF: 150, GLARE_L: 146,
     STAR_TEX_K: 1, SKY_AE: 0.45, SKY_AE0: 0.72, SKY_E0: 0.0087, STAR_EXTRA: 2.5,
     BLACK: 1.0, MW_GAIN: 8.5, VEIL: 0.011, GRAIN_ADD: 0.0028, GRAIN_MUL: 0.04, VIGNETTE: 0.30, FOG_M: 1500,
     GLARE: 0.32, SPIKE: 0.16, GLARE_PX: 20,
@@ -354,10 +354,12 @@ export function StreetL(lum, camUp) {
     // 注意：Unity 的 Mathf.SmoothStep(0.1, 0.9, t)＝0.1 到 0.9 之間的平滑內插（不是著色器的 smoothstep）
     return v * K.STREET_ALBEDO / K.NAT * K.LM_GAIN * K.STREET_ADAPT * lerp(1, 0.03, 0.1 + 0.8 * smooth(0, 1, camUp));
 }
+// 相機本來會把亮度的變化補掉將近九成 → 補完再乘 亮度^BRIGHT_SHOW（100% 時＝1），拉滑桿才看得出來（App 0.53 同一套）
 export function AdaptCombine(Lsky, Lstreet) {
-    if (Lstreet <= 1e-3) return Lsky;
+    const kL = Math.pow(Math.max(U._DzBright, 0.05), -K.BRIGHT_SHOW / K.AE);
+    if (Lstreet <= 1e-3) return Lsky * kL;
     const es = Exposure(Lsky), et = K.S0 * Math.pow(Lstreet, -K.AS), e = 1 / (1 / es + 1 / et);
-    return Math.pow(K.E0 / e, 1 / K.AE);
+    return Math.pow(K.E0 / e, 1 / K.AE) * kL;
 }
 export function LensGlobals(sqm, f, tint, Ladapt, camUp, time) {
     U._DzLens = 1;

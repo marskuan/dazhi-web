@@ -228,7 +228,8 @@ function buildPages() {
     const NewPage = (title, body, len) => { const p = { title, body, len, stage: SNode(null), tick: null }; pages.push(p); return p; };
     // 1 對準模型
     {
-        const p = NewPage('對準模型', '按右上角的相機，把手機對著實體模型，\n' + (/[?&]m=21\b/.test(location.search) ? '' : '一片到四片都行，') + '哪個角度都可以。\n上方出現「已對準」之後，\n光點就會貼在模型上。', 4.6);
+        const p = NewPage('對準模型', '', 4.6), any = /[?&]m=21\b/.test(location.search) ? '' : '一片到四片都行，';
+        Object.defineProperty(p, 'body', { get: () => (document.getElementById('dz-cam')?.classList.contains('on') ? '把手機鏡頭對著實體模型，\n' : '按右上角的相機，把手機對著實體模型，\n') + any + '哪個角度都可以。\n上方出現「已對準」之後，\n光點就會貼在模型上。' });      // 相機開著（手機一打開就是）：跟 App 一樣；沒開：先說要按哪裡
         const s = p.stage, gy = -150;
         SetSeg(SLine(s, 3, Al(W, 0.5)), V(-270, gy), V(270, gy));
         const rnd = Rng(3), dots = [];
@@ -418,7 +419,7 @@ function buildPages() {
     }
     // 8 手勢
     {
-        const p = NewPage('在模型上用手指玩', '兩指張開：放大畫面（沒開相機時）\n兩指轉：光點轉成漩渦，放開慢慢轉回來\n單指滑過：撥開光點，後面留下波紋\n點一下：炸開一圈波紋', 8.0);
+        const p = NewPage('在模型上用手指玩', '兩指張開：放大畫面\n兩指轉：光點轉成漩渦，放開慢慢轉回來\n單指滑過：撥開光點，後面留下波紋\n點一下：炸開一圈波紋', 8.0);
         const s = p.stage, g = SNode(s), rnd = Rng(5), dts = [], bs = [];
         for (let i = 0; i < 40; i++) {
             const a = rnd.next() * Math.PI * 2, r = Math.sqrt(rnd.next()), b = V(Math.cos(a) * 210 * r, Math.sin(a) * 120 * r + 10);

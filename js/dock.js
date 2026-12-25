@@ -180,7 +180,7 @@ body[data-mode=street] .dz-sky, body.dz-demo[data-mode=table] #dz-dial { opacity
 #dz-info dd { color: ${C.t}; word-break: keep-all; overflow-wrap: anywhere; }
 #dz-info .d { display: block; }
 /* 橫拿：地名和時間同一行；下面數字在左、出處在右，中間一條直線（兩邊各留 42）→ 矮很多，不會壓到按鈕列 */
-#dz-info.side { display: grid; grid-template-columns: max-content 1fr; width: max-content; max-width: calc(100vw - ${2 * M} * var(--u) - env(safe-area-inset-left) - env(safe-area-inset-right)); }
+#dz-info.side { display: grid; grid-template-columns: max-content 1fr; width: max-content; max-width: min(calc(100vw - ${2 * M} * var(--u) - env(safe-area-inset-left) - env(safe-area-inset-right)), clamp(1470 * var(--u), 71vw, 1710 * var(--u))); }
 #dz-info.side .hd { grid-column: 1 / 3; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 calc(${G} * var(--u)); white-space: nowrap; }
 #dz-info.side .n { margin: calc(${G} * var(--u)) 0 0; align-self: center; gap: calc(${M} * var(--u)); }
 #dz-info.side .n div { flex: none; }
@@ -189,7 +189,6 @@ body[data-mode=street] .dz-sky, body.dz-demo[data-mode=table] #dz-dial { opacity
 #dz-line { position: absolute; left: calc(12 * var(--u)); width: calc(6 * var(--u)); height: calc(96 * var(--u)); margin-top: calc(-48 * var(--u)); border-radius: calc(3 * var(--u)); background: ${C.t}; }
 #dz-cam { right: calc(${M} * var(--u) + env(safe-area-inset-right)); top: calc(${M} * var(--u) + env(safe-area-inset-top)); width: calc(${HT} * var(--u)); height: calc(${HT} * var(--u)); display: none; place-items: center; padding: 0; color: ${C.t}; cursor: pointer; z-index: 39; }
 #dz-cam .dz-ic { width: calc(${HT / 2} * var(--u)); height: calc(${HT / 2} * var(--u)); }
-#dz-cam.on { background: ${ACC}; color: ${C.s}; box-shadow: none; }
 body[data-mode=table]:not(.dz-demo) #dz-cam { display: grid; }
 #dz-exit { height: calc(${HT} * var(--u)); padding: 0 calc(${M} * var(--u)); font: inherit; font-size: var(--t3); color: ${C.t}; white-space: nowrap; cursor: pointer; z-index: 38; align-items: center; }
 #dz-exit { display: none; padding-left: calc(${M - 16} * var(--u)); gap: calc(2 * var(--u)); }   /* 箭頭看得到的左緣離框 42、右緣離字 21 */

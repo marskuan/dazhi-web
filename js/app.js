@@ -35,7 +35,7 @@ const st = {
     fixedCopies: Q.has('copies') ? +Q.get('copies') : 0, fixedTime: Q.has('t') ? +Q.get('t') : -1,
 };
 let link = null, table = null, ar = null, real = null;      // real＝「原貌」（白天真正的樣子）
-// 畫面有三種：start＝載入中、table＝桌上模型的光點（用手轉著看；按右上角的相機可以對著實體模型看）、street＝走進街景
+// 畫面有三種：start＝載入中、table＝桌上模型的光點（手機一打開就是相機，對著實體模型看；沒開相機就用手轉著看）、street＝走進街景
 st.mode = 'start'; st.streetReady = false; st.tcam = null;
 const orb = { az: 0, el: 45, zoom: 1, va: 0, ve: 0, held: false };                      // 沒開相機時的觀看角度（跟 Unity 出圖用的一樣：從南邊斜 45° 看；距離看 seatNow）
 // 桌上是哪個模型（預設＝最新列印的四塊 A1 A2 B1 B2，共 50×50 公分；網址加 ?m=21＝原本的 T21）。座標同一套：原點在 T21 的西南角，所以新的往南多 15 公分
@@ -51,11 +51,13 @@ const winAt = (x, z) => WIN.length ? WIN.reduce((a, b) => winEdge(b, x, z) > win
 const winFile = (w, n) => 'data/' + (w.name ? 'w/' + w.name : 'tex/T21') + '_' + n.replace('.', (w.b || '') + '.');      // b＝0.78 加了山路路燈、重新烘過光照的視窗（檔名換掉，瀏覽器才不會拿到舊的）
 const gpos = (pl, p) => [p[0] + pl.org[0], p[1], p[2] + pl.org[1]];              // 視窗裡的座標 → 整區的座標
 const BOARD = [(BOX.x0 + BOX.x1) / 2, 0.008, (BOX.z0 + BOX.z1) / 2], I4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+// 手機、平板：一打開就直接用相機，跟 App 一樣（12-25 使用者）。電腦的鏡頭對著人，維持先看模型，要用再按右上角的相機。?cam＝一定開、?nocam＝不要自己開（index.html 判斷的，相機在那裡就先要了）
+const PHONE = !!window.__phone, AUTO = !!window.__auto;
 if (Q.has('utc')) test.utcMs = Date.parse(Q.get('utc'));
 if (Q.has('snap') || Q.has('t')) test.snap = true;
 
 let ui = null;   // App 的介面（dock.js）
-function toast(msg, ms = 2600) { ui?.toast(msg, ms); }
+function toast(msg, ms = 1000) { ui?.toast(msg, ms); }
 // 載入中的字；下載時每 0.3 秒在下面補一行「已下載幾 MB」（手機上才看得出是慢慢在下載，還是卡住了）
 const LD = { msg: '', b0: 0, tick: 0 };
 function status(msg) { LD.msg = msg; drawLoad(); }
@@ -128,50 +130,64 @@ async function init() {
     status('');
     $('load').classList.add('off');
     if (Q.has('x') || Q.has('street')) await startStreetOnly();
-    else { await startTable(); if (Q.has('rec')) toggleCam(); }                      // 12-22 使用者：一開始不用問有沒有相機，直接進去
+    else { if (AUTO) camOn(); await startTable(); if (Q.has('rec')) camOn(); }
 }
 
-// ---- 桌上模型：一打開就進來，用手轉著看。順序：光點（約 2 MB）先下載、先顯示 → 再預先載街景（一個一個來，光點才不會跟大檔搶網路）
-async function startTable() {
-    $('load').onclick = null; $('load').classList.remove('off');
-    TM.start(); loadTicker(true); st.tableOn = true;
+// ---- 桌上模型的光點（約 2 MB）。手機跟相機、辨識同時載，相機一好就看得到畫面（camOn）；沒有相機就光點載好先顯示。街景等這些都好了才預先載，不跟它們搶網路
+let tableP = null;
+function startTable() { return tableP = loadTable(); }
+async function loadTable() {
+    $('load').onclick = null; if (st.mode === 'start') $('load').classList.remove('off');
+    if (!TM.t0) TM.start(); loadTicker(true); st.tableOn = true;
     try {
         await table.load('data/', status, MODEL);
         loadTicker(false);
         if (Q.has('style')) applyStyle(+Q.get('style'));
         for (const [k, v] of Q) if (k.startsWith('tp.')) tablePrm[k.slice(3)] = +v;
-        setMode('table');
-        $('load').classList.add('off');
-        TM.mark('看到桌上光點');
-        if (!Q.has('shot') && !Q.has('rec')) toast('拖曳旁邊可以轉；在模型上點兩下可以走進街景', 5000);
-        if (!Q.has('rec')) prefetchStreet();
-    } catch (e) {                                                  // 下載失敗：留在載入中的畫面，點一下再試
-        console.error(e); loadTicker(false); status('下載不完整，檢查網路後點這裡再試一次'); $('load').onclick = () => startTable();
+        const cam = (ar || st.arPending)?.camP;                       // 相機正在開（或在等使用者允許）：等它，不要先閃一下別的畫面；8 秒還沒好就先看模型
+        if (st.mode === 'start' && cam) { status('正在打開相機…'); await Promise.race([cam.catch(() => { }), new Promise(r => setTimeout(r, 8000))]); }
+        showTable(); TM.mark('光點可以用');
+        if (st.camMsg) { toast(st.camMsg, 5000); st.camMsg = ''; } else if (!Q.has('shot') && !Q.has('rec') && !ar) toast('拖曳旁邊可以轉；在模型上點兩下可以走進街景', 5000);
+        if (!Q.has('rec') && !ar && !st.arPending) prefetchStreet();
+    } catch (e) {                                                  // 下載失敗：點一下再試
+        console.error(e); loadTicker(false); status('下載不完整，檢查網路後點這裡再試一次'); $('load').classList.remove('off'); $('load').onclick = () => startTable();
     }
 }
-// ---- 右上角的相機：對著實體模型看（AR），再按一次關掉。辨識（AI＋辨識資料，約 9 MB）按了才下載，好了自動切到相機
+function showTable() { if (st.mode === 'start') setMode('table'); if (st.mode === 'table') $('load').classList.add('off'); }
+// ---- 相機：對著實體模型看（AR）。手機一打開就自動開；右上角的相機＝關掉（換成用手轉著看）、再打開
+//   相機一好，畫面馬上就是相機；辨識（AI＋辨識資料，約 9 MB）同時下載，好了就開始認。開不起來（不允許、沒有相機）：用手轉著看
 async function toggleCam() {
-    if (ar || st.arPending) { const a = st.arPending || ar; ar = st.arPending = null; a.stop(); ui.setCam(false); H.double(); ui.setStatus(''); return; }
-    const pend = st.arPending = new AR(gl, T), off = () => st.arPending !== pend; ui.setCam(true); H.heavy();
+    const a = ar || st.arPending; if (a) { ar = st.arPending = null; a.stop(); ui.setCam(false); H.double(); ui.setStatus(''); return; }
+    H.heavy(); await camOn(true);
+}
+async function camOn(press) {                                         // press＝手指按的；不是的話就是一打開自動開的（不震，iPhone 的方向感測器也還不能問）
+    const a = st.arPending = new AR(gl, T); ui.setCam(true);
     try {
-        if (!Q.has('rec')) { await pend.askOrientation(); pend.openCam().catch(() => { }); }      // iPhone：方向感測器要在按按鈕的當下問；相機也當下就先開
-        if (off()) { pend.stop(); return; }
-        toast('辨識資料下載中，好了會自動切到相機', 4000); TM.start();
-        if (Q.has('hfov')) pend.hfov = +Q.get('hfov');
-        if (Q.has('sensor')) pend.sensor = Q.get('sensor');
-        pend.onStatus = () => { };
-        await pend.start({ rec: Q.get('rec'), model: MODEL });
-        if (off()) { pend.stop(); return; }
-        st.arPending = null; ar = pend; TM.mark('辨識可以用', pend.dl);
-        if (!Q.has('shot')) toast('在模型上點兩下可以走進街景', 5000);
+        if (press) { await a.askOrientation(); if (a.dead) return; }  // iPhone：方向感測器要在按按鈕的當下問
+        if (press || !TM.t0) TM.start();
+        if (Q.has('hfov')) a.hfov = +Q.get('hfov');
+        if (Q.has('sensor')) a.sensor = Q.get('sensor');
+        a.onStatus = () => { };
+        const go = a.start({ rec: Q.get('rec'), model: MODEL }); go.catch(() => { });      // 辨識的資料馬上開始下載，不用等相機
+        if (!Q.has('rec')) { await a.openCam(); if (a.dead) return; st.arPending = null; ar = a; st.camWas = true; showTable(); TM.mark('看到相機畫面'); }
+        await go; if (a.dead) return;
+        st.arPending = null; ar = a; TM.mark('辨識可以用', a.dl);
     } catch (e) {
-        pend.stop(); if (off()) return;                            // 下載到一半自己關掉的：不用說什麼
-        st.arPending = null; ui.setCam(false); console.error(e); TM.mark('辨識失敗');
+        if (a.dead) return; a.stop();                              // 下載到一半自己關掉的：不用說什麼
+        ar = st.arPending = null; ui.setCam(false); console.error(e); TM.mark('辨識失敗');
         const why = { NotAllowedError: '（沒有開相機的權限）', SecurityError: '（沒有開相機的權限）', NotFoundError: '（找不到相機）', OverconstrainedError: '（找不到相機）', NotReadableError: '（相機正被別的程式使用）' }[e.name] || '';
         const cam = why || e instanceof DOMException || /相機/.test(e.message);   // 相機的錯誤是 DOMException；下載和辨識執行緒的錯誤都包成 Error
-        toast(cam ? '相機開不起來，先用手轉著看' + why : '辨識資料載不下來，先用手轉著看', 5000);   // 細節在 console，畫面上只講原因和接下來會怎樣
-    } finally { prefetchStreet(); }
+        const msg = !navigator.mediaDevices?.getUserMedia ? '這個瀏覽器開不了相機，換 Safari 或 Chrome 打開；先用手轉著看' : cam ? '相機開不起來，先用手轉著看' + why : '辨識資料載不下來，先用手轉著看';   // 細節在 console，畫面上只講原因和接下來會怎樣
+        if (st.mode === 'start') st.camMsg = msg; else toast(msg, 5000);      // 還在載入：畫面出來再說（loadTable），不然會被下一句蓋掉
+    } finally { if (!Q.has('rec')) Promise.resolve(tableP).then(prefetchStreet); }
 }
+// ---- 螢幕不要自己暗掉（App 也是）：拿著手機看的時候手指沒碰螢幕，瀏覽器放一下就會關掉螢幕、相機也跟著停。切出去再回來要重新要一次
+let wake = null, hidT = 0;
+async function keepAwake() { if (!PHONE || document.hidden || wake && !wake.released || Q.has('shot')) return; try { wake = await navigator.wakeLock.request('screen'); } catch { } }
+document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) { hidT = performance.now(); return; } keepAwake();
+    const a = ar; if (a && performance.now() - hidT > 500 && await a.resume() === false && ar === a) { ar = null; a.stop(); ui.setCam(false); ui.setStatus(''); toast('相機沒有回來，按右上角再開一次', 5000); }
+});
 function prefetchStreet() { loadStreet().catch(e => { console.error(e); }); }
 // 各種資料都只載一次；失敗就清掉，下次要用的時候再載（不然網路斷過一次就再也進不去）
 let skyP = null, planP = null, streetP = null;
@@ -279,7 +295,7 @@ async function startStreetOnly() {
         st.place = await makePlace(await link.build(pl));
         st.fxIn = Q.has('nofx') ? 99 : 0;
         st.ready = true; setMode('street'); $('load').classList.add('off');
-        if (!Q.has('shot')) toast('往想去的方向點兩下，就會走過去', 4000);
+        if (!Q.has('shot')) toast('往想去的方向點兩下，就會走過去', 1800);
     } catch (e) { console.error(e); status('街景載入失敗，檢查網路後重新整理'); }
 }
 // 進街景／在街景裡走路共用。find()＝問背景執行緒要站在哪裡（沒有就回傳 null）；在模型畫面＝走進街景、已經在街景＝走過去
@@ -294,14 +310,14 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         if (!st.streetReady) { toast('街景資料下載中…', 20000); await loadStreet(); }   // 還沒預先載完（或上次沒載成功）就現在載
         const inS = st.mode === 'street' && !!st.place, walk = inS && !jump && !hop, from = st.place; if (hop) toast(inS ? '跳過去…' : '跳進街景…', 20000);
         if (to !== win) {
-            if (!hop) toast(jump || (inS ? '走到下一區…' : '載入這一區的街景…'), 20000);
+            if (!hop) toast(jump || (inS ? '走到下一區，載入街景…' : '載入這一區的街景…'), 20000);
             if (walk) trip = tripStart(from, add(gpos(from, from.eye), mul(norm(st.dir), 50)), from.stand[1]);      // 還不知道會站在哪裡：先往那個方向走
             nw = await openWin(to);
         }
         const lk = nw ? nw.link : link, pl = await find(lk, to);
         if (!pl) { if (trip) trip.back = true; toast(miss); return; }
         const eye = [pl.stand[0] + to.ox, pl.stand[1] + 1.6 + (pl.lift || 0), pl.stand[2] + to.oz]; if (walk && !nw) trip = tripStart(from, eye, pl.stand[1], pl.thru);
-        if (!hop) toast(jump || (walk ? nw ? '走到下一區…' : say(pl) : '走進街景…'), jump || walk ? 20000 : 6000);
+        if (!hop) toast(jump || (walk ? nw ? '走到下一區，載入街景…' : say(pl) : '走進街景…'), jump || walk ? 20000 : 6000);
         const tb = TM.now(), bd = await lk.build(pl), tm = bd.tm, tc = TM.now(), gone = () => walk && st.trip !== trip; if (gone()) return; const np = await makePlace(bd, to);      // gone＝走到一半離開街景了：後面的（上傳、載照片）都不用做，馬上可以再去別的地方
         if (Real.on) { let ok = false; Promise.resolve(real.prepare(np)).catch(() => { }).then(() => { ok = true; }); for (const t = performance.now(); !ok && !gone() && performance.now() - t < 6000;) await new Promise(r => setTimeout(r, 20)); }
         if (jump) { if (!drop?.() && st.mode === 'street') { ui.toastOff(); st.leave = 0.001; for (let i = 0; i < 50 && st.leave < 1; i++) await new Promise(r => setTimeout(r, 30)); } if (drop?.() || st.mode !== 'street') { st.leave = 0; ui.toastOff(); freePlace(np); return; } }
@@ -315,7 +331,8 @@ async function travel(find, { miss, say = () => '走過去…', fail = '進不�
         if (inS) { if (over && pl.look) face(...pl.look); else if (over) faceOpen(pl.open); done?.(); return; }      // 小人丟到山上：看著山下
         const g = gpos(np, np.stand); cam.az = (Math.atan2(Plan.A.x0 + Plan.A.w / 2 - g[0], Plan.A.z0 + Plan.A.h / 2 - g[2]) / D2R + 360) % 360; cam.alt = 4; cam.zoom = 1;
         st.aim = { look: !!pl.look, open: pl.open }; if (pl.look) face(pl.look[0], pl.look[1]); else cam.az = openAz(pl.open, cam.az);      // 站到山上：一開始就看著山下的城市；正對著牆：轉到開闊的那邊。手機拿著看的也一樣（oriTick），轉到那邊再跟著手機轉
-        setMode('street');
+        setMode('street'); if (history.state?.dz !== 'street') history.pushState({ dz: 'street' }, '');      // 手機的返回鍵＝回到模型（popstate），不是離開網頁
+        toast('往想去的方向點兩下，就會走過去', 1800);
     } catch (e) { console.error(e); if (trip) trip.back = true; toast(fail + '，檢查網路後再試一次', 4000); }
     finally { nw?.link.stop(); st.busy = st.going = false; if (hop && !done1) ui.land(false); if (came && Real.on && st.mode === 'street') realWait(false); }      // 沒去成：他還是掉完，回到原來站的地方
 }
@@ -464,7 +481,8 @@ function setMode(m) {
     upAsk = m === 'street' && !Q.has('shot') ? performance.now() : 0; if (upOn) { upOn = 0; ui.look(false); }
     if (m === 'street') { document.body.dataset.from = st.mode === 'table' ? 'table' : 'direct'; ui.enterStreet(st.mode === 'table'); }
     ui.skyHide = m === 'street'; lookReset();
-    st.mode = m; document.body.dataset.mode = m;
+    if (ar && m === 'table' && st.mode === 'street') { ar.pose = null; ar.alpha = 0; }      // 從街景回來：先看到現在的相機畫面，不要閃一下進去之前的舊畫面；光點認到再淡入
+    st.mode = m; document.body.dataset.mode = m; keepAwake();
     TouchPlay.reset(); orb.va = orb.ve = 0;
     if (m !== 'street') cam.sensor = false;                                      // 街景每次進去都重新開始跟（oriTick）
 }
@@ -570,7 +588,7 @@ function camBasis() {
         cam.F = norm(X(cam.F)); cam.Up = X(cam.Up); cam.R = norm(cross(cam.Up, cam.F)); cam.Up = cross(cam.F, cam.R);
     }
     const portrait = canvas.height > canvas.width;
-    const fov0 = Q.has('fov') ? +Q.get('fov') : portrait ? 72 : 55;
+    const fov0 = Q.has('fov') ? +Q.get('fov') : PHONE ? (portrait ? 68.4 : 2 * Math.atan(Math.tan(34.2 * D2R) * canvas.height / canvas.width) / D2R) : portrait ? 72 : 55;
     cam.fov = 2 * Math.atan(Math.tan(fov0 * D2R / 2) / cam.zoom) / D2R;
     const vp = G.viewProj(cam.R, cam.Up, cam.F, cam.fov, canvas.width / canvas.height, 0.1, 3000);
     camU = { uVP: vp.m, uP11: vp.p11, uTan: vp.tan, uCamPos: [0, 0, 0], uCamR: cam.R, uCamU: cam.Up, uCamF: cam.F, uScreen: [canvas.width, canvas.height] };
@@ -853,7 +871,7 @@ function frameTable(tNow, dt) {
     if (!orb.held && Math.abs(orb.va) + Math.abs(orb.ve) > 0.05) { const k = Math.exp(-dt * 3.6); orb.az = (orb.az + orb.va * dt + 360) % 360; orb.el = Math.min(Math.max(orb.el + orb.ve * dt, 8), 89.5); orb.va *= k; orb.ve *= k; }
     if (ar) ar.tick();
     const lit = ar ? ar.fade(dt) : 1, c = st.tcam = ar ? ar.camera(target.w, target.h) : orbitCam();
-    if (c) { table.setPieces(ar ? ar.pieces : 15, dt, !ar || !st.arSeen, lit, ar ? ar.pm : null); table.sim(c, I4, tNow); } st.arSeen = !!(ar && c);      // 桌上有哪幾片就畫哪幾片；光點先算好再開始畫
+    if (c && table.ready) { table.setPieces(ar ? ar.pieces : 15, dt, !ar || !st.arSeen, lit, ar ? ar.pm : null); table.sim(c, I4, tNow); } st.arSeen = !!(ar && c);      // 桌上有哪幾片就畫哪幾片；光點先算好再開始畫
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb); gl.viewport(0, 0, target.w, target.h);
     gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND);
     if (ar) ar.drawVideo(target.w, target.h); else { gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
@@ -908,8 +926,8 @@ function placeText() {
 function refreshUI() {
     if (st.mode === 'table') {
         if (ar && Q.has('debug')) ui.setStatus(`辨識 ${ar.stats.fps.toFixed(1)} 次／秒　引擎 ${ar.stats.engMs.toFixed(0)} ms　AI ${ar.stats.netMs.toFixed(0)} ms　信心 ${ar.stats.conf.toFixed(2)}`, ar.stats.state ? 1 : 0);
-        else if (ar) ui.setStatus(!ar.ready ? '辨識準備中…' : ar.alpha > 0 ? '已對準　用手指撥撥看光點' : '把手機對著模型，哪個角度都可以', ar.ready && ar.alpha > 0 ? 1 : 0);
-        else ui.setStatus(st.arPending ? '辨識準備中…先用手轉著看' : '');
+        else if (ar) { const ok = ar.ready && table.ready; ui.setStatus(!ok ? '辨識準備中…' : ar.pose && ar.sure ? '已對準　用手指撥撥看光點' : '把手機對著模型，哪個角度都可以', ok && ar.pose && ar.sure ? 1 : 0); }
+        else ui.setStatus(st.arPending ? '等相機打開…先用手轉著看' : '');
         return;
     }
     if (!frame.sim) return;
@@ -923,10 +941,12 @@ function refreshUI() {
     ui.setInfo('<div class="hd"><b class="h">' + esc(placeText()) + '</b><span class="d">' + (lt.getMonth() + 1) + '/' + lt.getDate() + ' ' + when + '</span></div>'
         + '<div class="n">' + num(frame.sqm.toFixed(1), '', '天空暗度') + num(Nelm(frame.eyeSqm).toFixed(1), '等', '最暗看得到的星') + (st.stars ? num(st.visible, '顆', '看得到的星') : '') + '</div><dl>'
         + (Plan.On && !ui.demo ? row('我的設計', '照明分區＋全臺北夜空額度，往上的光約四成') : '')
-        + (pl && pl.panoInfo ? row('實景照片', pl.panoInfo.who + '／Panoramax，CC\u00a0BY\u2011SA\u00a04.0' + (Real.on ? '；車頂用電腦換成路面、暗的地方調亮' : '')) : '')
+        + (pl && pl.panoInfo ? row('實景照片', pl.panoInfo.who + '／Panoramax，CC\u00a0BY\u2011SA\u00a04.0') + (Real.on ? row('', '車頂用電腦換成路面、暗的地方調亮') : '') : '')
         + (drawn ? row('牆面剪自', 'Irvin Chen、LisbethW1130／Panoramax，CC\u00a0BY\u2011SA\u00a04.0') : '')
         + (win.name || drawn ? row('地面顏色', 'Copernicus Sentinel\u20112 衛星影像（10\u00a0公尺一格）') + row('樹高', 'Meta／World Resources Institute，CC\u00a0BY\u00a04.0') + row('地形、房子', '內政部') : '') + (!win.name || drawn ? row('空拍影像', '內政部國土測繪中心（NLSC）') : '') + (WIN.length ? row(Real.on ? '道路、遠景' : '遠景', '內政部 20 公尺 DTM、©\u00a0OpenStreetMap 貢獻者（ODbL）') : '') + row('星空', 'NASA Scientific Visualization Studio') + '</dl>');
 }
+function exitStreet() { if (st.mode !== 'street') return; demoWant = ''; demoBack = null; setMode('table'); if (Real.on) realWait(false); }
+addEventListener('popstate', () => { if (history.state?.dz !== 'street') exitStreet(); });      // 按了返回鍵、或按「回到模型」
 function bindUI() {
     // App 的調光介面（下方七顆鈕＋上方滑桿卡）：亮度、大小（光點大小／密度／線條）、特效、白平衡、彩度、色相、動態
     //   網址上的 ?bright= ?density= ?temp= ?sat= ?hue= 蓋過存下來的（對照截圖用）
@@ -934,7 +954,7 @@ function bindUI() {
     ui = makeUI({
         onReal: on => { if (on) realWait(); else { realNo++; ui.toastOff(); } },
         store: !Q.has('shot') && !Q.has('nosave'),
-        onExit: () => { demoWant = ''; demoBack = null; setMode('table'); if (Real.on) realWait(false); },
+        onExit: () => { if (history.state?.dz === 'street') history.back(); else exitStreet(); },
         onDemo: demoGo, onCam: toggleCam,
         mapPose, onPegDrop: pegDrop, zoneScreen, planStars, needPlan,
         onForward: walkForward,
@@ -953,7 +973,7 @@ function bindUI() {
     // 手指／滑鼠。街景：拖曳看四周、兩指放大、點兩下往那裡走。
     //   桌上模型：碰到模型的手指交給 TouchPlay（撥光點、波紋、兩指轉成漩渦）；沒開相機時，從模型外面開始拖＝轉視角，兩指捏合／滾輪＝拉近
     const dpr = () => canvas.width / Math.max(canvas.clientWidth, 1);
-    let drag = null, lastTap = 0, lastTapXY = [0, 0], pinch = null; const pts = new Map(); let orbDrag = null, z0 = 1;
+    let drag = null, lastTap = 0, lastTapXY = [0, 0], pinch = null; const pts = new Map(); let orbDrag = null, z0 = 1, u0 = [0, 0];
     const tp = (fn, e) => {
         const h = tableHit(e.clientX, e.clientY), g = h && tableHit(e.clientX + 6, e.clientY), mpp = g ? Math.hypot(g[0] - h[0], g[1] - h[1]) / 6 : 0;
         TouchPlay[fn](e.pointerId, h ? h[0] : null, h ? h[1] : null, e.clientX * dpr(), e.clientY * dpr(), mpp);
@@ -963,7 +983,13 @@ function bindUI() {
     TouchPlay.hitTest = (sx, sy) => tableHit(sx / dpr(), sy / dpr());
     TouchPlay.onToast = m => toast(m, 900);
     TouchPlay.onHaptic = k => { if (k === 'tick') swT.hit(); else if (k === 'touch') H.touch(); };      // 兩指縮放、轉漩渦：每一格一下；一根手指撥光點的在下面 pointermove
-    TouchPlay.onPinch = (k, mid, begin) => { if (ar) return; if (begin) z0 = orb.zoom; orb.zoom = Math.min(Math.max(z0 * k, 0.6), 5); };
+    TouchPlay.onPinch = (k, mid, begin) => {
+        if (ar) {      // 開著相機：整個畫面一起放大，手指中間那一點跟著手指走（App 的 DzTouchPlay.TwoFingers）
+            const x = mid[0] / canvas.width, y = 1 - mid[1] / canvas.height; if (begin) { z0 = ar.zoom; u0 = [(x - ar.pan[0]) / z0, (y - ar.pan[1]) / z0]; }
+            const z = Math.min(Math.max(z0 * k, 1), 4); ar.setZoom(z, x - u0[0] * z, y - u0[1] * z); if (!begin) toast('放大 ' + ar.zoom.toFixed(1) + '×', 1000); return;
+        }
+        if (begin) z0 = orb.zoom; orb.zoom = Math.min(Math.max(z0 * k, 0.6), 5); if (!begin) toast('放大 ' + orb.zoom.toFixed(1) + '×', 1000);
+    };
     // 模型上點一下、點兩下：照手指真的按下、放開的時間算（不是每一格畫面看一次）→ 畫面頓一下也不會漏掉
     let tapD = null, tapL = null;
     const tapDown = e => { tapD = pts.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp, far: 0 } : null; };
@@ -994,7 +1020,7 @@ function bindUI() {
         if (!pts.has(e.pointerId)) return;
         const pr = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
         if (st.mode === 'table') { if (tapD) tapD.far += Math.hypot(e.clientX - pr[0], e.clientY - pr[1]); if (pts.size === 1) { const l = Math.hypot(e.clientX - pr[0], e.clientY - pr[1]); if ((pr.far = (pr[2] || 0) + l) > 8) swT.move(l / uiUnit()); pts.get(e.pointerId)[2] = pr.far; } const q = e.getCoalescedEvents?.(); for (const c of q?.length ? q : [e]) tp('move', c); return; }      // 手指快的時候一格不只一個點：每一點都用，軌跡才圓
-        if (pts.size === 2 && pinch) { const a = [...pts.values()]; cam.zoom = Math.min(Math.max(pinch.z * Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) / Math.max(pinch.d, 1), 1), 8); const s = Math.floor(Math.log2(cam.zoom / pinch.z) * 4 + 1e-6); if (s !== pinch.step) { pinch.step = s; swL.hit(); } return; }
+        if (pts.size === 2 && pinch) { const a = [...pts.values()]; cam.zoom = Math.min(Math.max(pinch.z * Math.hypot(a[0][0] - a[1][0], a[0][1] - a[1][1]) / Math.max(pinch.d, 1), 1), 8); toast('放大 ' + cam.zoom.toFixed(1) + '×', 1000); const s = Math.floor(Math.log2(cam.zoom / pinch.z) * 4 + 1e-6); if (s !== pinch.step) { pinch.step = s; swL.hit(); } return; }
         if (!drag) return;
         let dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
         if (drag.wait) { drag.ax += dx; drag.ay += dy; drag.t = e.timeStamp; return; } if (drag.ax || drag.ay) { dx += drag.ax; dy += drag.ay; drag.ax = drag.ay = 0; }
@@ -1007,7 +1033,7 @@ function bindUI() {
         if (st.mode === 'table') { tp('up', e); drag = null; tapUp(e); return; }
         if (drag && drag.moved < 8 && pts.size === 0) {
             const t = e.timeStamp;
-            if (t - lastTap < 350 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 40) { lastTap = 0; H.double(); walkTo(e.clientX, e.clientY); }
+            if (t - lastTap < 450 && Math.hypot(e.clientX - lastTapXY[0], e.clientY - lastTapXY[1]) < 40) { lastTap = 0; H.double(); walkTo(e.clientX, e.clientY); }
             else { lastTap = t; lastTapXY = [e.clientX, e.clientY]; }
         }
         if (pts.size === 0) { look.held = false; if (!drag || drag.moved < 8 || e.type !== 'pointerup' || e.timeStamp - drag.t > 80) look.vx = look.vy = 0; drag = null; }      // 停住才放開：不滑；甩一下：慢慢停
@@ -1043,7 +1069,7 @@ function oriStart() {
     ori.on = true; const abs = 'ondeviceorientationabsolute' in window; addEventListener(abs ? 'deviceorientationabsolute' : 'deviceorientation', onOri);
     if (abs) setTimeout(() => { if (!ori.F) addEventListener('deviceorientation', onOri); }, 1500);      // 沒有指南針的手機：左右還是跟著轉，只是不知道哪邊是真的北方
 }
-for (const n of ['touchend', 'click']) addEventListener(n, () => { if (st.mode === 'street' || st.busy) oriStart(); }, true);
+for (const n of ['touchend', 'click']) addEventListener(n, () => { keepAwake(); if (st.mode === 'street' || st.busy) oriStart(); else ar?.askLater(); }, true);
 // 街景每幀：鏡頭跟上手機
 // 抬頭提示：剛進街景、手機還朝著下面（低於水平 25°）→ 請他舉起來；舉到差不多平了就收掉。用手指滑、開 DEMO、過 15 秒也收
 let upAsk = 0, upOn = 0;
@@ -1055,8 +1081,8 @@ function lookUp(now) {
 function oriTick(dt) {
     if (!ori.F) return;
     if (cam.sensor) { const k = 1 - Math.exp(-dt * 18); cam.sF = norm(lerp3(cam.sF, ori.F, k)); cam.sU = cross(cam.sF, norm(cross(norm(lerp3(cam.sU, ori.Up, k)), cam.sF))); return; }
-    // 剛進街景：左右照手機指的方向，上下先是平的（手機拿低的時候不會先看到地板）；手機抬起來就慢慢還回去（camBasis），之後手機指哪裡就是看哪裡
-    const a = cam.az, p = cam.alt; lookReset(); cam.sF = ori.F.slice(); cam.sU = ori.Up.slice(); cam.sensor = true; look.pitch = p - elev(cam.sF);
+    // 剛進街景：手機指哪裡就是看哪裡（跟 App 一樣）。手機還朝著桌面，就先看到地面，提示會請他抬起頭；站到山上的時候先看著山下的城市，手機抬起來再慢慢還回去（camBasis）
+    const a = cam.az, p = cam.alt; lookReset(); cam.sF = ori.F.slice(); cam.sU = ori.Up.slice(); cam.sensor = true; look.pitch = st.aim?.look ? p - elev(cam.sF) : 0;
     const v = headVec(cam.sF, cam.sU), h = (Math.atan2(v[0], v[2]) / D2R + 360) % 360, to = st.aim?.look ? a : openAz(st.aim?.open, h); st.aim = null;      // to＝一開始要看哪邊：山上看著城市；平常就是手機指的方向，正對著牆才轉開
     look.yaw = wrap180(to - h); if (st.fxIn > 0.3) { look.yaw = wrap180(a - h); look.ease = wrap180(a - to); }
 }

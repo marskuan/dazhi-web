@@ -10,8 +10,8 @@ const D2R = Math.PI / 180;
 const VIDEO_FS = `#version 300 es
 precision highp float;
 in vec2 vUV; out vec4 o;
-uniform sampler2D uTex; uniform vec2 uCover; uniform float uDim;
-void main() { vec2 uv = 0.5 + (vUV - 0.5) * uCover; o = vec4(texture(uTex, vec2(uv.x, 1.0 - uv.y)).rgb * uDim, 1.0); }`;
+uniform sampler2D uTex; uniform vec2 uCover, uOff; uniform float uDim;
+void main() { vec2 uv = 0.5 + (vUV - 0.5) * uCover + uOff; o = vec4(texture(uTex, vec2(uv.x, 1.0 - uv.y)).rgb * uDim, 1.0); }`;
 const EDGE_VS = `#version 300 es
 layout(location = 0) in vec3 aV; uniform mat4 uVP;
 void main() { gl_Position = uVP * vec4(aV, 1.0); }`;
@@ -30,6 +30,7 @@ export class AR {
         this.ori = null; this.oriOk = false; this.stats = { fps: 0, engMs: 0, netMs: 0, state: 0, conf: 0, source: 0 }; this.lastDone = 0;
         this.c2d = document.createElement('canvas'); this.ctx = this.c2d.getContext('2d', { willReadFrequently: true });
         this.onStatus = () => { }; this.edges = null; this.showEdges = false; this.sensor = 'gyro';
+        this.zoom = 1; this.pan = [0, 0];                         // 兩指放大（App 的 DzZoom）：畫面點 s＝原本的點 u × zoom ＋ pan（0…1、y 朝上）
         this.pieces = 15; this.pm = null; this.focT = 0;          // pieces：新四塊現在看得到哪幾片（1 A1、2 A2、4 B1、8 B2）
     }
     // 顯示卡上的東西（被收回之後會再呼叫一次）
@@ -71,10 +72,11 @@ export class AR {
     openCam() { this.camP ??= this._openCamera(); return this.camP; }
     async _openCamera() {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('這個瀏覽器開不了相機（要用 https 或 localhost）');
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } });
+        const first = window.__cam0; window.__cam0 = null;         // 手機一打開網頁就先要的那一次（index.html）：接著用
+        const stream = await (first || navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } } }));
         if (this.dead) { stream.getTracks().forEach(t => t.stop()); throw new Error('相機已經關掉'); }      // 鏡頭還沒開好就按了關
-        const v = document.createElement('video'); v.playsInline = true; v.muted = true; v.srcObject = stream;
-        await v.play(); this.video = v; this.stream = stream;
+        const v = document.getElementById('cam0') || document.createElement('video'); v.playsInline = true; v.muted = true; if (v.srcObject !== stream) v.srcObject = stream;
+        this.stream = stream; await v.play(); this.video = v; if (this.dead) { stream.getTracks().forEach(t => t.stop()); throw new Error('相機已經關掉'); }
         this._listenOrientation();
     }
     async _openRec(url) {
@@ -84,9 +86,17 @@ export class AR {
         const frames = new Uint8Array(await (await fetch(url + 'frames.u8')).arrayBuffer());
         this.rec = { w, h, fx, fy, cx, cy, frames, n: Math.floor(frames.length / (w * h)), gyro: csv(await txt('gyro.csv')), meta: csv(await txt('meta.csv')).slice(1), i: 0, t0: performance.now(), fps: 15, loop: true, step: -1 };
     }
+    // 切到別的 App、關螢幕再回來：瀏覽器會停掉相機。先叫它繼續，1.2 秒內沒有新畫面就重開一次；位置重新認（手機已經移動過了）。回傳 false＝相機沒有回來
+    async resume() {
+        const v = this.video; if (!v || this.dead) return true; this.reset();
+        const t = v.currentTime; v.play().catch(() => { }); await new Promise(r => setTimeout(r, 1200));
+        if (this.dead || document.hidden || v !== this.video || v.currentTime !== t && this.stream.getVideoTracks().every(k => k.readyState === 'live')) return true;
+        this.stream.getTracks().forEach(k => k.stop()); this.camP = null;
+        try { await this.openCam(); return true; } catch (e) { if (this.dead) return true; console.warn('相機沒有回來', e); return false; }
+    }
     stop() {
         if (this.dead) return; this.dead = true; removeEventListener('deviceorientation', this.oriFn);
-        this.stream?.getTracks().forEach(t => t.stop()); this.worker?.terminate(); this.netWorker?.terminate(); this.video = null; this.rec = null; this.worker = null; this.ready = false; this.pose = null;
+        this.stream?.getTracks().forEach(t => t.stop()); if (this.video && this.video.srcObject === this.stream) this.video.srcObject = null; document.body.classList.remove('cam0'); this.worker?.terminate(); this.netWorker?.terminate(); this.video = null; this.rec = null; this.worker = null; this.ready = false; this.pose = null;
         for (const t of [this.texA, this.texB]) this.gl.deleteTexture(t);
     }
 
@@ -95,7 +105,13 @@ export class AR {
         try { if (typeof DeviceOrientationEvent !== 'undefined' && DeviceOrientationEvent.requestPermission) return (await DeviceOrientationEvent.requestPermission()) === 'granted'; } catch (e) { return false; }
         return true;
     }
+    // 一打開就自動開相機的時候不能問（要手指點下去才行）：第一次碰畫面再問。沒有方向感測器也認得到，只是手歪著拿比較難認
+    askLater() {
+        if (this.asked || typeof DeviceOrientationEvent === 'undefined' || !DeviceOrientationEvent.requestPermission) return; this.asked = true;
+        DeviceOrientationEvent.requestPermission().then(r => { if (r === 'granted' && !this.dead) this._listenOrientation(); }, () => { this.asked = false; });      // 被擋掉（不算點下去）：下一次碰再問
+    }
     _listenOrientation() {
+        if (this.oriFn) removeEventListener('deviceorientation', this.oriFn);
         this.oriFn = e => { if (e.beta !== null && e.gamma !== null) { this.ori = [e.alpha || 0, e.beta, e.gamma]; this.oriOk = true; } };
         addEventListener('deviceorientation', this.oriFn);
     }
@@ -204,6 +220,11 @@ export class AR {
         this.pose = { R, t, state: 1, conf: 1 }; this.sure = true; this.alpha = 1;
     }
 
+    // ---- 兩指放大：整個畫面（相機＋光點）一起放大，對位不會跑掉。1～4 倍，拉回 1 倍就回到原本的樣子
+    setZoom(z, x, y) {
+        z = Math.min(Math.max(z, 1), 4); if (z <= 1.001) { this.zoom = 1; this.pan = [0, 0]; return; }
+        const c = v => Math.min(Math.max(v, 1 - z), 0); this.zoom = z; this.pan = [c(x), c(y)];
+    }
     // ---- 畫相機畫面（填滿畫布，多的裁掉），回傳裁切比例給投影用
     cover(cw, ch) {
         const Av = this.shownSize[0] / this.shownSize[1], Ac = cw / ch;
@@ -212,15 +233,18 @@ export class AR {
     drawVideo(cw, ch, dim = 1) {
         const gl = this.gl;
         gl.disable(gl.DEPTH_TEST); gl.depthMask(false); gl.disable(gl.BLEND);
-        G.use(gl, this.pVideo, {}, this.T, { uTex: this.texA, uCover: this.cover(cw, ch), uDim: dim });
+        const cv = this.cover(cw, ch), z = this.zoom, off = i => ((0.5 - this.pan[i]) / z - 0.5) * cv[i];
+        G.use(gl, this.pVideo, {}, this.T, { uTex: this.texA, uCover: [cv[0] / z, cv[1] / z], uOff: [off(0), off(1)], uDim: dim });
         gl.bindVertexArray(this.quad); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (!this.seen && this.shownSize[0] > 1) { this.seen = true; document.body.classList.remove('cam0'); }      // 從這一張開始由這裡畫，一打開先放著的那個影片收起來
     }
     // 現在顯示的那一張的相機（給光點的著色器用；世界＝光點座標，x 東、y 上、z 北，單位＝實體公尺）
     camera(cw, ch, near = 0.01, far = 20) {
         const p = this.pose; if (!p) return null;
         const R = p.R, t = p.t, [sx, sy] = this.cover(cw, ch), k = p.f ? p.f / this.fx : 1, fx = this.fx * k, fy = this.fy * k;
         const Rc = [R[0], R[1], -R[2], R[3], R[4], -R[5], R[6], R[7], -R[8]];      // X_cam＝Rc·X_content＋t
-        const A = 2 * fx / (this.w * sx), B = (2 * (this.cx + 0.5) / this.w - 1) / sx, C = 2 * fy / (this.h * sy), D = (2 * (this.cy + 0.5) / this.h - 1) / sy;
+        const z = this.zoom, zx = z + 2 * this.pan[0] - 1, zy = z + 2 * this.pan[1] - 1;      // 放大：x'＝z·x＋zx、y'＝z·y＋zy（−1…1 的座標）
+        const A = 2 * fx / (this.w * sx) * z, B = (2 * (this.cx + 0.5) / this.w - 1) / sx * z + zx, C = 2 * fy / (this.h * sy) * z, D = (2 * (this.cy + 0.5) / this.h - 1) / sy * z - zy;
         const a = (far + near) / (far - near), b = -2 * far * near / (far - near);
         // clip＝P·(Rc·X＋t)：P 的四列＝(A,0,B,0)、(0,−C,−D,0)、(0,0,a,b)、(0,0,1,0)
         const row = (k0, k1, k2, k3) => [k0 * Rc[0] + k1 * Rc[3] + k2 * Rc[6], k0 * Rc[1] + k1 * Rc[4] + k2 * Rc[7], k0 * Rc[2] + k1 * Rc[5] + k2 * Rc[8], k0 * t[0] + k1 * t[1] + k2 * t[2] + k3];

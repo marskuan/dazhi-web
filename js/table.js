@@ -436,7 +436,7 @@ export const TouchPlay = (() => {
     let touchP = [0, 0, 0], vel = [0, 0, 0], lastP = [0, 0, 0], haveLast = false;
     let strength = 0, lastRipT = 0, moved = 0, tBegin = 0;
     let scene1 = false, lastTapT = -9, lastTapPos = [0, 0];
-    let hapMoved = 0, hapStep = null;                    // 滑過多少像素、上次喀的那一格
+    let hapStep = null;                                  // 上次喀的那一格
     let scene2 = false, mode2 = 0, d0 = 0, a0 = 0, twistAng = 0, twistTo = 0, twistRad = 120, twistC = [0, 0], press = 0;
     const touches = new Map();                           // id → 這根手指（順序＝按下的先後，等同 Input.GetTouch(0)、(1)）
     const api = {
@@ -472,10 +472,9 @@ export const TouchPlay = (() => {
     function addRipple(p, s, now) { rips[ripNext * 4] = p[0]; rips[ripNext * 4 + 1] = p[2]; rips[ripNext * 4 + 2] = now; rips[ripNext * 4 + 3] = s; ripNext = (ripNext + 1) % NR; }
 
     function oneFinger(t, dt, now) {
-        if (t.phase === BEGAN) { scene1 = true; moved = 0; tBegin = now; haveLast = false; hapMoved = 0; api.onScene?.(); api.onHaptic?.('touch'); }
+        if (t.phase === BEGAN) { scene1 = true; moved = 0; tBegin = now; haveLast = false; api.onScene?.(); api.onHaptic?.('touch'); }
         if (!scene1) return;
-        const step = Math.hypot(t.sx - t.px, t.sy - t.py); moved += step; hapMoved += step;
-        if (hapMoved > 140) { hapMoved = 0; api.onHaptic?.('tick'); }                  // 撥光點：每滑一段喀一下
+        const step = Math.hypot(t.sx - t.px, t.sy - t.py); moved += step;                        // 撥光點的震動在 app.js 的 pointermove（跟著手指真的滑的距離），這裡不再震一次
         const tap = t.phase === ENDED && moved < 25 && now - tBegin < 0.35;
         if (tap) {   // 點兩下
             if (now - lastTapT < 0.45 && Math.hypot(t.sx - lastTapPos[0], t.sy - lastTapPos[1]) < 90) { lastTapT = -9; api.onHaptic?.('double'); api.onDoubleTap?.(t.sx, t.sy, t.hit ? t.x : null, t.hit ? t.z : null); }
@@ -764,7 +763,9 @@ export class Table {
         if (F.dirty) { F.dirty = false; gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.flowTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, F.N, F.N, gl.RGBA, gl.FLOAT, F.data); }
         const ex = { _DzFlowTex: this.flowTex, _DzFlowCam: [cam.uCamPos[0] / U._DzMeter, cam.uCamPos[1] / U._DzMeter, cam.uCamPos[2] / U._DzMeter, 0.008 / U._DzMeter], uVP: V, uCamPos: cam.uCamPos, uCamR: cam.uCamR, uCamU: cam.uCamU, uObjToWorld: objToWorld, uTime: time, _DzLineK: 1, uScreen: [W, H], _DzLineW: LINE_PX * Math.max(Math.min(W, H) / 1080, 0.7) / 2, uZw: [a, V[14] - a * V[15]], _DzPieces: this.fadeA < 1 ? this.pieces.map(k => k * this.fadeA) : this.pieces };
         if (this.model !== 'T21') {                      // 新四塊大一倍，要站遠看：離超過 0.55 m 就少畫一些點（每顆自己的亂數決定，走近又全部回來），不然整片擠成白的
-            const c = cam.uCamPos, d = Math.hypot(c[0] - 0.25, c[1], c[2] - 0.1); ex._DzDensity = U._DzDensity * clamp(0.55 / d, 0.35, 1);
+            const c = cam.uCamPos, pm = this.pm; let o = [0.25, 0, 0.1];
+            if (pm && pm.some(m => m)) { const q = [0, 0, 0]; let n = 0; for (let i = 0; i < 4; i++) if (this.pieces[i] > 0) { const m = pm[i]; for (let j = 0; j < 3; j++) q[j] += m ? m[j] * 0.25 + m[8 + j] * 0.1 + m[12 + j] : o[j]; n++; } if (n) o = q.map(v => v / n); }      // 分開擺：離桌上那幾片多遠（DzModel50.Step）
+            const d = Math.hypot(c[0] - o[0], c[1] - o[1], c[2] - o[2]); ex._DzDensity = U._DzDensity * clamp(0.55 / d, 0.35, 1);
         }
         const lineOn = (U._DzLine ?? 0) > 0.001;         // 線條亮度 0 的時候畫了也是加 0，就不畫
         // 要畫的那幾段（從第幾個開始、幾個）：桌上有的每一片各一段；跨交界的線（第五組）只要有一片在就要畫。算好的東西會緊緊排在一起，後面還是一次畫完
