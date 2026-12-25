@@ -324,7 +324,7 @@ export const K = {
     P3_WAVE: 0.5, P3_FAR: 4, P3_NEAR: 1, GRADE: 0.75, SPEC: 1.4, SPEC_N: 20, TURB: 1, EDGE_GLOW: 0.5, EDGE_HOLD: 0.6,
     P3_R: 0.005, P3_RHO: 20000, P3_MINPX: 0.8, P3_MAXPX: 2.5, P3_GROW: 9, P3_LOOSE: 0.16, P3_SHADE: 1, P3_AMB: 0.45, P3_DIF: 1.1,
     PAR_MAX: 1.2, PAR_BACK: 10,
-    TRAIL: 1.9,                                   // 0.86 拖影：光點走過的路留幾秒（0＝不留）
+    TRAIL: 1.9, HOLD: 0.9, DIM: 0.35, STIR_ON: 4, STIR_GAP: 12, STIR: -1,      // 0.86 拖影：抖的時候光點走過的路留幾秒（0＝完全不留）；平常點狀的時候留幾秒、留幾成亮（只墊在縫裡）；隔多久抖一次、抖多久（trail.js 的 Stir）；STIR＝測試用，0 一直點狀、1 一直抖
     E0: 0.0102, AE: 0.4, STAR_K: 2600, L_REF: 150, GLARE_L: 146,
     STAR_TEX_K: 1, SKY_AE: 0.45, SKY_AE0: 0.72, SKY_E0: 0.0087, STAR_EXTRA: 2.5,
     BLACK: 1.0, MW_GAIN: 8.5, VEIL: 0.011, GRAIN_ADD: 0.0028, GRAIN_MUL: 0.04, VIGNETTE: 0.30, FOG_M: 1500,

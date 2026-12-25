@@ -10,7 +10,7 @@ import { H, makeUI, makeSwipe } from './dock.js';
 import { U as uiUnit } from './tutorial.js';                 // 介面的單位（短邊 ÷ 1080）
 import { AR } from './ar.js';
 import { Real, RealScene, dayA, dotA } from './real.js';
-import { Trail } from './trail.js';
+import { Trail, Stir } from './trail.js';
 
 const $ = id => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
@@ -25,7 +25,7 @@ const clamp01 = x => Math.min(Math.max(x, 0), 1);
 const s01 = x => smooth(0, 1, x);
 
 const canvas = $('gl');
-let gl, T = {}, P = {}, target = null, low = null, quad, trail = null;       // low＝天空漸層用的 1/8 小圖
+let gl, T = {}, P = {}, target = null, low = null, quad, trail = null, stir = null;       // low＝天空漸層用的 1/8 小圖
 const cam = { az: +(Q.get('az') ?? 20), alt: +(Q.get('alt') ?? 4), zoom: 1, R: [1, 0, 0], Up: [0, 1, 0], F: [0, 0, 1], fov: 55, sensor: false, sF: [0, 0, 1], sU: [0, 1, 0] };   // sF、sU＝手機指的方向（感測器）
 const st = {
     ready: false, place: null,            // place＝現在站的地方（粒子、燈量、天空）
@@ -103,7 +103,7 @@ function makeGPU() {
     }
     P.p8 = G.program(gl, SH.P8_VS, SH.P8_FS, '房子實體'); P.solid = G.program(gl, SH.SOLID_VS, SH.SOLID_FS, '房子實體（實心）');
     quad = gl.createVertexArray(); real = new RealScene(gl, G, U, T, MODEL, { far: (eye, w) => link.farDay(eye, w), ground: () => st.world, tris: baseTris });
-    trail = K.TRAIL > 0 ? new Trail(gl, { ...G, FS_VS_SRC: SH.FS_VS }, U, T, quad) : null;
+    stir ??= new Stir(K); trail = K.TRAIL > 0 ? new Trail(gl, { ...G, FS_VS_SRC: SH.FS_VS }, U, T, quad) : null;
     T.__black = G.texSolid(gl, [0, 0, 0, 255]); T.uNoise = G.texNoise(gl, 256);
     T._DzSkyLocal = G.texFloat(gl, SkyGlow.AZ, SkyGlow.EL, SkyGlow.tex, { repeatU: true });
 
@@ -737,7 +737,7 @@ function frameAt(now) {
             if (!wk) { appendStreet(pl, [0, 0, 0], 1, enterMix, fxT, [0, 0, 0, 0], true); return; }
             [[wk.A, wk.a, wk.kOld], [wk.B, wk.b, wk.kNew]].filter(e => e[0] && e[2] > 0.002).sort((a, b) => b[2] - a[2]).forEach((e, i) => appendStreet(...e, enterMix, fxT, wk.v3, i === 0));      // 房子底照比較看得到的那一邊畫
         };
-        if (trail && dotsNow) { trail.begin(target, camU); dotsNow(); trail.end(dt, K.TRAIL * (1 - Math.max(0.8 * enterMix, wk ? 0.5 * wk.go : 0))); }      // 0.86 拖影：飛得很快的時候留短一點，不然整個畫面都是線
+        if (trail && dotsNow) { trail.begin(target, camU); dotsNow(); trail.end(dt, stir.tick(dt, camU.uCamF, wk ? wk.go : -1, enterMix)); }      // 0.86 平常是圓點、偶爾抖幾秒；移動的時候抖（帶拖影）
     }
     if (trail && !dotsNow) trail.clear();
 
@@ -1066,5 +1066,5 @@ window.__go = async (x, z, az, alt) => {   // 測試用：直接站到模型座�
     const p = await goTo(x, z), np = await makePlace(await link.build(p));      // 先換好視窗才問 link
     tripStop(); freePlace(st.place); st.place = np; if (az !== undefined) cam.az = az; if (alt !== undefined) cam.alt = alt; return np.info;
 };
-window.__st = st; window.__orb = orb; window.__real = Real; window.__rs = () => real; window.__cam = cam; window.__prm = prm; window.__ui = () => ui; window.__link = () => link; window.__ar = () => ar; window.__table = () => table; window.__walk = walkForward; window.__drop = pegDrop; window.__head = heading;
+window.__st = st; window.__orb = orb; window.__real = Real; window.__rs = () => real; window.__cam = cam; window.__prm = prm; window.__ui = () => ui; window.__link = () => link; window.__ar = () => ar; window.__table = () => table; window.__walk = walkForward; window.__stir = () => stir; window.__drop = pegDrop; window.__head = heading;
 init().catch(e => { console.error(e); status(/WebGL2/.test(e.message) ? '這個瀏覽器不支援 WebGL2' : '啟動失敗，檢查網路後重新整理'); });
